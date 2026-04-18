@@ -41,7 +41,7 @@ patch — feed native-resolution pixels.
 ImageSignal contents:
   width: Int
   height: Int
-  pixels: Bytes    # H · W · 3 raw RGB
+  pixels: Bytes    # H · W · 4 raw RGBA
 
 ImageEncoder.encode() output:
   [ dim_token,                           # metadata: Linear[2→d]([H/H_max, W/W_max])
@@ -49,11 +49,11 @@ ImageEncoder.encode() output:
     pixel(1, 0), ..., pixel(H-1, W-1) ]
   →  Float2D [1 + H·W, d]
 
-pixel(row, col) = Linear[3→d](RGB) + PositionEncode2D(row, col, H, W)
+pixel(row, col) = Linear[4→d](RGBA) + PositionEncode2D(row, col, H, W)
 ```
 
 **Learnable weights (tiny)**:
-- `Linear[3→1024]` pixel RGB → embedding: 4K params
+- `Linear[4→1024]` pixel RGBA → embedding: 5K params
 - `Linear[2→1024]` (H, W) → metadata token: 3K params
 - Position encoding: sinusoidal 2D (no learned weights) or small learnable MLP
   (~100K params)
@@ -70,11 +70,17 @@ encoding. Fourier features are another natural choice.
 
 ## Pixel storage and normalization
 
-**On-wire / Signal field**: `pixels: Bytes`, uint8 RGB in row-major scanline
-order (`H · W · 3` bytes). This is the most compact representation and
-matches what image libraries decode PNG/JPEG to. Alpha channel is stripped
-(RGBA → RGB) — transparency isn't meaningful for our training data or
-typical use cases; revisit only if a use case demands it.
+**On-wire / Signal field**: `pixels: Bytes`, uint8 RGBA in row-major scanline
+order (`H · W · 4` bytes). Alpha is kept because transparency genuinely
+matters for our target use cases:
+- GUI screenshots carry alpha on window chrome, icons, overlays
+- Synthesized training scenes can composite shapes with soft edges or
+  partial opacity as additional signal
+- PNG inputs preserve their alpha round-trip through the encoder
+
+If a source image lacks an alpha channel (JPEG, plain RGB), pad with
+`A = 255` (fully opaque). Cost is modest — 33% more storage per pixel and
+~1K more encoder params (`Linear[4→d]` vs `Linear[3→d]`).
 
 **Encoder entry**: uint8 → float32 → divide by 255 → `[0, 1]`. This simple
 global normalization works because:
@@ -87,7 +93,7 @@ global normalization works because:
 Alternative `[-1, 1]` (`2·x/255 - 1`) is interchangeable; preferred only if
 training shows convergence issues with `[0, 1]`.
 
-**Color space**: RGB, no HSV/Lab conversion. The Linear[3→d] layer learns
+**Color space**: RGBA, no HSV/Lab conversion. The Linear[4→d] layer learns
 whatever internal color representation is useful. HSV's hue wrap-around is
 awkward for neural nets, and ground-truth colors in shape synthesis are
 specified in RGB — no reason to convert.
@@ -106,13 +112,13 @@ struct ImageSignal(Signal):
     var subject_id: Optional[Int]
     var width: Int
     var height: Int
-    var pixels: Bytes             # H · W · 3 uint8, scanline
+    var pixels: Bytes             # H · W · 4 uint8 RGBA, scanline
 
     fn encode(self, reg) raises -> Float2D:
         return reg.image.encode(self.width, self.height, self.pixels)
 ```
 
-Encoder internally: uint8 → float32, `/255`, `Linear[3→d]`, add 2D position
+Encoder internally: uint8 → float32, `/255`, `Linear[4→d]`, add 2D position
 encoding, prepend metadata token, return `Float2D [1 + H·W, d]`.
 
 ## Training: synthetic geometric shapes
