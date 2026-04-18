@@ -112,23 +112,28 @@ $b_i^{\text{read}}$ 단조, $W_v + H_i^t$가 slow와 fast weight를 결합.
 3. Fast → slow 증류: $W_v \mathrel{+}= \alpha \cdot \text{avg}(H_i)$, $H_i \leftarrow (1-\beta) \cdot H_i$.
 4. 얕은 슬롯 부분 reset.
 
-### 2.7 Recursive Chain-of-Thought (Snapshot-Restore)
+### 2.7 Recursive Chain-of-Thought
+
+`react()`가 입력 signal을 받으면, 모델은 외부 응답을 내기 전 여러 내부 turn을 돌 수 있다. 각 iteration은 완전한 memory update (§2.3 + §2.4); 중간 `u_0_t`는 Thought 세그먼트 (§5.4)로 emit되며 다음 iteration의 입력으로 feedback. halt head가 발화하거나 iteration 예산이 소진되면 다음에 emit되는 세그먼트의 kind가 Speech로 전환 — 그것이 답.
 
 ```
-외부 턴 정상 처리 → snapshot(slots, H)
-
+input = signal
 for t in 1..B_max:
-    slots, H = restore(snapshot)                 # 복원
-    u_0^t = process_turn(u_0^{t-1}, slots, H)    # 내부 turn
-
-    p_halt = σ(w_halt · u_0^t + α·(1-m^t))
+    slots, H, u_0_t = forward(input, slots, H)
+    p_halt = σ(w_halt · u_0_t + α·(1-m^t))
     cum_halt += p_halt
-    if cum_halt > 0.99: break
-
-외부 출력: u_0^t (마지막)
+    if cum_halt > θ_halt OR t == B_max:
+        emit Signal(kind=Speech, text=decode(u_0_t))
+        break
+    emit Signal(kind=Thought, text=decode(u_0_t))
+    input = u_0_t
 ```
 
-**핵심**: 매 내부 턴 스냅샷에서 시작 → 마지막 턴의 update만 persistent. 사고는 `u_0` 연쇄에 축적, 슬롯은 외부 맥락 보존.
+**핵심**:
+- **Snapshot / restore 없음.** 모든 iteration의 slot·fast-weight update는 persistent. 사고는 실제로 agent의 상태를 바꾼다 — 인간 인지와 마찬가지로, 되돌아갈 "깨끗한" pre-deliberation 상태는 존재하지 않는다.
+- **Kind가 phase를 흡수.** Kind 시스템 (§5.4)이 별도 phase-2 mechanism이 할 일을 대신 처리: deliberation 중엔 Thought, 답변 결심 시 Speech.
+- **`B_max`가 deliberation 길이 제한.** 예산 소진 시 Speech 강제 emit. 모델이 사고에 무한히 갇힐 수 없음.
+- **Slot timescale이 deliberation 분할.** 단기 슬롯 ($v_1 ... v_3$)은 휘발성 사고 흡수, 장기 슬롯 ($v_6 ... v_8$)은 지속 결론 축적. Sleep consolidation (§2.6)이 의미 있는 것만 slow weight로 증류.
 
 ---
 

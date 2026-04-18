@@ -112,23 +112,28 @@ Every 1000 steps, an offline phase:
 3. Fast → slow distillation: $W_v \mathrel{+}= \alpha \cdot \text{avg}(H_i)$, $H_i \leftarrow (1-\beta) \cdot H_i$.
 4. Partial reset of shallow slots.
 
-### 2.7 Recursive Chain-of-Thought (Snapshot-Restore)
+### 2.7 Recursive Chain-of-Thought
+
+When `react()` ingests an input signal, the model may iterate several internal turns before committing to its external response. Each iteration is a full memory update (§2.3 + §2.4); each intermediate `u_0_t` is emitted as a `Thought` segment (§5.4) and fed back as the next iteration's input. When the halt head fires or the iteration budget is exhausted, the next segment emitted switches to `Speech` — that is the answer.
 
 ```
-Process external turn normally → snapshot(slots, H)
-
+input = signal
 for t in 1..B_max:
-    slots, H = restore(snapshot)                 # restore
-    u_0^t = process_turn(u_0^{t-1}, slots, H)    # internal turn
-
-    p_halt = σ(w_halt · u_0^t + α·(1-m^t))
+    slots, H, u_0_t = forward(input, slots, H)
+    p_halt = σ(w_halt · u_0_t + α·(1-m^t))
     cum_halt += p_halt
-    if cum_halt > 0.99: break
-
-External output: u_0^t (final)
+    if cum_halt > θ_halt OR t == B_max:
+        emit Signal(kind=Speech, text=decode(u_0_t))
+        break
+    emit Signal(kind=Thought, text=decode(u_0_t))
+    input = u_0_t
 ```
 
-**Key idea**: each internal turn starts from the snapshot — only the final turn's update is persistent. Thought accumulates in the `u_0` chain; slots preserve external context.
+**Key points**:
+- **No snapshot / restore.** Every iteration's slot and fast-weight update is persistent. Thinking genuinely alters what the agent is, just as human cognition does — there is no "clean" pre-deliberation state to roll back to.
+- **Kind subsumes phase.** The `Kind` system (§5.4) does the work a separate phase-2 mechanism would otherwise do: `Thought` segments during deliberation, `Speech` when the model commits to an answer.
+- **`B_max` bounds deliberation.** Exhausting the budget forces a `Speech` emission, so the model cannot be trapped in thought indefinitely.
+- **Slot timescales partition deliberation.** Short-term slots ($v_1 ... v_3$) absorb volatile thinking, long-term slots ($v_6 ... v_8$) register durable conclusions. Sleep consolidation (§2.6) distills what matters into slow weights.
 
 ---
 
