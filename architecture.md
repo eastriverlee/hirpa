@@ -177,20 +177,21 @@ Supporting the `Signal` / `Reaction` structure (§5.4), with `K = 128` max subje
 | ID | Token | Purpose |
 |---|---|---|
 | 128 | `<PAD>` | padding |
-| 129 | `<BOS>` | begin-of-sequence |
-| 130 | `<EOS>` | end-of-sequence |
-| 131 | `<UNK>` | unknown grapheme |
-| 132 | `<narr>` | Narration segment anchor (no subject) |
-| 133–260 | `<sp:1>` … `<sp:128>` | Speech segment (subject-indexed) |
-| 261–388 | `<thk:1>` … `<thk:128>` | Thought segment |
-| 389–516 | `<act:1>` … `<act:128>` | Action segment (tool calls, commands) |
-| 517–644 | `<data:1>` … `<data:128>` | Data segment (images, files, sensor values — bidirectional) |
+| 129 | `<EOS>` | end of Reaction stream |
+| 130 | `<UNK>` | unknown grapheme |
+| 131 | `<narration>` | Narration segment anchor (no subject) |
+| 132–259 | `<speech:1>` … `<speech:128>` | Speech segment (subject-indexed) |
+| 260–387 | `<thought:1>` … `<thought:128>` | Thought segment |
+| 388–515 | `<action:1>` … `<action:128>` | Action segment (tool calls, commands) |
+| 516–643 | `<data:1>` … `<data:128>` | Data segment (images, files, sensor values — bidirectional) |
 
-Total: 1 + 4 × 128 = **513** special tokens, occupying IDs 128–644. IDs 645–1023 reserved for future extension.
+Total: 3 + 1 + 4 × 128 = **516** special tokens, occupying IDs 128–643. IDs 644–1023 reserved for future extension.
+
+No `<BOS>` — every segment begins with a kind anchor (`<narration>` / `<speech:N>` / etc.), which doubles as the stream's begin marker. A separate `<BOS>` would be redundant.
 
 Design rules:
 - **Segment anchor only.** A kind token appears as the **first token** of a segment. Mid-segment content is pure graphemes. References to a subject in text (e.g. "Alice gasped") use the spelled-out name so the char-level model sees the characters that determine grammatical agreement (Korean postpositions, English articles, etc.).
-- **Per-document subject scope.** `<sp:1>` in document A has no relation to `<sp:1>` in document B — the mapping to a real name lives in a per-document `SubjectTable` sidecar.
+- **Per-document subject scope.** `<speech:1>` in document A has no relation to `<speech:1>` in document B — the mapping to a real name lives in a per-document `SubjectTable` sidecar.
 
 ---
 

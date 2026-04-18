@@ -177,16 +177,17 @@ Token ID는 UTF-8 스타일로 ASCII 영역을 identity 매핑:
 | ID | Token | 용도 |
 |---|---|---|
 | 128 | `<PAD>` | padding |
-| 129 | `<BOS>` | begin-of-sequence |
-| 130 | `<EOS>` | end-of-sequence |
-| 131 | `<UNK>` | unknown grapheme |
-| 132 | `<narr>` | Narration segment anchor (주체 없음) |
-| 133–260 | `<sp:1>` … `<sp:128>` | Speech segment (주체 색인) |
-| 261–388 | `<thk:1>` … `<thk:128>` | Thought segment |
-| 389–516 | `<act:1>` … `<act:128>` | Action segment (tool call, 명령) |
-| 517–644 | `<data:1>` … `<data:128>` | Data segment (이미지, 파일, 센서 값 — 양방향) |
+| 129 | `<EOS>` | Reaction 스트림 종료 |
+| 130 | `<UNK>` | unknown grapheme |
+| 131 | `<narration>` | Narration segment anchor (주체 없음) |
+| 132–259 | `<speech:1>` … `<speech:128>` | Speech segment (주체 색인) |
+| 260–387 | `<thought:1>` … `<thought:128>` | Thought segment |
+| 388–515 | `<action:1>` … `<action:128>` | Action segment (tool call, 명령) |
+| 516–643 | `<data:1>` … `<data:128>` | Data segment (이미지, 파일, 센서 값 — 양방향) |
 
-합계: 1 + 4 × 128 = **513** 특수 토큰, ID 128–644 점유. ID 645–1023은 향후 확장 예약.
+합계: 3 + 1 + 4 × 128 = **516** 특수 토큰, ID 128–643 점유. ID 644–1023은 향후 확장 예약.
+
+`<BOS>`는 없음 — 모든 세그먼트가 kind anchor 토큰 (`<narration>` / `<speech:N>` / 등)으로 시작하며, 스트림의 시작 마킹 역할을 겸함. 별도 `<BOS>`는 잉여.
 
 설계 규칙:
 - **세그먼트 anchor 전용.** kind 토큰은 세그먼트의 **첫 토큰**으로만 등장. 중간은 순수 grapheme. 텍스트에서 화자 언급 시 ("Alice가 웃었다") 이름을 철자로 씀 — char-level 모델이 문법 조사 (한국어 조사, 영어 관사) 결정에 쓰는 글자를 직접 보게 됨.
