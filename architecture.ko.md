@@ -172,7 +172,7 @@ Token ID는 UTF-8 스타일로 ASCII 영역을 identity 매핑:
 
 ### 3.5 특수 토큰
 
-`Signal` / `Reaction` 구조 (§5.4) 지원용. 화자 최대 K=128명/문서:
+`Signal` / `Reaction` 구조 (§5.4) 지원용. 화자/출처 최대 K=128명/문서:
 
 | ID | Token | 용도 |
 |---|---|---|
@@ -181,9 +181,12 @@ Token ID는 UTF-8 스타일로 ASCII 영역을 identity 매핑:
 | 130 | `<EOS>` | end-of-sequence |
 | 131 | `<UNK>` | unknown grapheme |
 | 132 | `<narr>` | Narration segment anchor (화자 없음) |
-| 133–260 | `<act:1>` … `<act:128>` | Action segment (화자 색인) |
-| 261–388 | `<sp:1>` … `<sp:128>` | Speech segment |
-| 389–516 | `<thk:1>` … `<thk:128>` | Thought segment |
+| 133–260 | `<sp:1>` … `<sp:128>` | Speech segment (화자 색인) |
+| 261–388 | `<thk:1>` … `<thk:128>` | Thought segment |
+| 389–516 | `<act:1>` … `<act:128>` | Action segment (tool call, 명령) |
+| 517–644 | `<data:1>` … `<data:128>` | Data segment (이미지, 파일, 센서 값 — 양방향) |
+
+합계: 1 + 4 × 128 = **513** 특수 토큰, ID 128–644 점유. ID 645–1023은 향후 확장 예약.
 
 설계 규칙:
 - **세그먼트 anchor 전용.** kind 토큰은 세그먼트의 **첫 토큰**으로만 등장. 중간은 순수 grapheme. 텍스트에서 화자 언급 시 ("Alice가 웃었다") 이름을 철자로 씀 — char-level 모델이 문법 조사 (한국어 조사, 영어 관사) 결정에 쓰는 글자를 직접 보게 됨.
@@ -316,14 +319,18 @@ Reaction:
     speakers: SpeakerTable      # 문서별 사이드카: {speaker_id → 실제 이름}
 ```
 
-Kind 종류:
+Kind ontology (5 kinds, 두 계열):
 
+**자연어 계열** (char-level grapheme 스트림):
 - **Narration** — scene-level 텍스트: 맥락, 셋업, 전환. speaker 없음.
 - **Speech** — 외부 agent (사람 또는 모델)를 향한 자연어 출력. speaker 귀속. 외부 가시.
 - **Thought** — 내부 추론 / chain-of-thought. speaker 귀속. 다른 kind와 함께 `segments` 스트림으로 emit되지만, caller가 `kind`로 구분해 발화가 아닌 trace / 사고 과정으로 취급.
-- **Action** — machine-level I/O 채널, speaker 귀속. **물리 AI / tool-use** 용도 — 현재는 구조화된 tool-call 출력 (JSON류 함수 호출), 향후 로봇/물리 배치 범위에서 binary sensor 입력 (이미지, raw telemetry) 예약. 소설류 "그녀는 고개를 돌렸다" 같은 서사적 동작 묘사용이 아님 — 그건 Narration에 들어감.
 
-자연어 kind (Narration, Speech, Thought)는 char-level grapheme 토큰화를 공유. Action도 현재 표면 형태는 동일 (tool call이 텍스트), 개념적으로 구별된 채널이며 향후 binary 처리로 바뀔 수 있음.
+**Machine-level 계열** (구조화 텍스트 또는 binary content):
+- **Action** — 환경에 대한 명령/효과. speaker 귀속. Tool call (JSON류 함수 호출), motor command, API 호출. **나가는** 방향이 전형적 (agent가 세계에 변화 유발). **물리 AI / tool-use** 용도. 소설류 "그녀는 고개를 돌렸다" 같은 서사적 동작 묘사용이 아님 — 그건 Narration에 들어감.
+- **Data** — content payload: 이미지, 파일, 센서 값, tool call 결과. speaker 귀속 (`speaker_id`는 출처/생산자 식별 — 카메라 id, tool id, 업로더, 생성 agent). **양방향** — 현재는 들어오는 방향만 (이미지 관측), 향후 나가는 방향도 1급 채널로 예약 (이미지 생성, 파일 생성). Action과 달리 Data는 *content*를 담고 Action은 *control*을 담음.
+
+자연어 kind는 grapheme tokenizer / embedding table 공유. Machine-level kind는 modality별 encoder를 거침 (§8의 `Signal` trait + encoder registry 참조).
 
 **1 turn = 1 Signal.** Memory는 세그먼트 경계에서 업데이트. Kind는 세그먼트 도중 바뀔 수 없음 — kind·speaker 전환은 새 `Signal`을 emit해야 함. 구조 명료성·세그먼트 내 문법 일관성 보장.
 

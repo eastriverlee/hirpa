@@ -172,7 +172,7 @@ The cut points `128` and `1024` leave room for special-token growth without renu
 
 ### 3.5 Special Tokens
 
-Supporting the `Signal` / `Reaction` structure (§5.4), with `K = 128` max speakers per document:
+Supporting the `Signal` / `Reaction` structure (§5.4), with `K = 128` max speakers/sources per document:
 
 | ID | Token | Purpose |
 |---|---|---|
@@ -181,9 +181,12 @@ Supporting the `Signal` / `Reaction` structure (§5.4), with `K = 128` max speak
 | 130 | `<EOS>` | end-of-sequence |
 | 131 | `<UNK>` | unknown grapheme |
 | 132 | `<narr>` | Narration segment anchor (no speaker) |
-| 133–260 | `<act:1>` … `<act:128>` | Action segment (speaker-indexed) |
-| 261–388 | `<sp:1>` … `<sp:128>` | Speech segment |
-| 389–516 | `<thk:1>` … `<thk:128>` | Thought segment |
+| 133–260 | `<sp:1>` … `<sp:128>` | Speech segment (speaker-indexed) |
+| 261–388 | `<thk:1>` … `<thk:128>` | Thought segment |
+| 389–516 | `<act:1>` … `<act:128>` | Action segment (tool calls, commands) |
+| 517–644 | `<data:1>` … `<data:128>` | Data segment (images, files, sensor values — bidirectional) |
+
+Total: 1 + 4 × 128 = **513** special tokens, occupying IDs 128–644. IDs 645–1023 reserved for future extension.
 
 Design rules:
 - **Segment anchor only.** A kind token appears as the **first token** of a segment. Mid-segment content is pure graphemes. References to a speaker in text (e.g. "Alice gasped") use the spelled-out name so the char-level model sees the characters that determine grammatical agreement (Korean postpositions, English articles, etc.).
@@ -316,14 +319,18 @@ Reaction:
     speakers: SpeakerTable      # per-document sidecar: {speaker_id → surface name}
 ```
 
-Kind ontology:
+Kind ontology (5 kinds, two families):
 
+**Natural-language family** (char-level grapheme stream):
 - **Narration** — scene-level text: context, setup, transitions. No speaker attribution.
 - **Speech** — natural-language output directed at another agent (human or model). Speaker-attributed. Externally visible.
 - **Thought** — internal reasoning / chain-of-thought. Speaker-attributed. Emitted in the `segments` stream alongside other kinds; the caller distinguishes it by `kind` and treats it as a trace / thinking-aloud rather than a spoken turn.
-- **Action** — machine-level I/O channel, speaker-attributed. Intended for **physical AI / tool-use** — current use is structured tool-call output (JSON-like function calls); future use reserves binary sensor input (images, raw telemetry) when robotic / physical deployment is in scope. Not meant for novel-style "she turned her head" prose — that goes into Narration.
 
-Natural-language kinds (Narration, Speech, Thought) share the char-level grapheme tokenization. Action currently uses the same surface form (tool calls are textual), but the channel is conceptually distinct and may adopt binary handling later.
+**Machine-level family** (structured or binary content):
+- **Action** — commands / effects directed at the environment. Speaker-attributed. Tool calls (JSON-like function-call output), motor commands, API invocations. Typically outgoing (agent effects change in the world). Reserved for **physical-AI / tool-use**, not novel-style body language — "she turned her head" belongs in Narration.
+- **Data** — content payload: images, files, sensor readings, tool-call results. Speaker-attributed (`speaker_id` identifies source / producer — camera id, tool id, uploader, generating agent). **Bidirectional** — currently inbound only (image perception), but reserved as a first-class output channel later (image generation, file production). Distinct from Action because Data carries *content*, Action carries *control*.
+
+Natural-language kinds share the grapheme tokenizer / embedding table. Machine-level kinds go through modality-specific encoders (see §8 for the `Signal` trait and encoder registry).
 
 **One turn = one Signal.** Memory updates at segment boundaries. Kind cannot change mid-segment — to switch kind or speaker, emit a new `Signal`. This enforces structural cleanliness and preserves char-level grammatical agreement within each segment.
 
