@@ -172,7 +172,7 @@ Token ID는 UTF-8 스타일로 ASCII 영역을 identity 매핑:
 
 ### 3.5 특수 토큰
 
-`Signal` / `Reaction` 구조 (§5.4) 지원용. 화자/출처 최대 K=128명/문서:
+`Signal` / `Reaction` 구조 (§5.4) 지원용. 주체 최대 K=128/문서:
 
 | ID | Token | 용도 |
 |---|---|---|
@@ -180,8 +180,8 @@ Token ID는 UTF-8 스타일로 ASCII 영역을 identity 매핑:
 | 129 | `<BOS>` | begin-of-sequence |
 | 130 | `<EOS>` | end-of-sequence |
 | 131 | `<UNK>` | unknown grapheme |
-| 132 | `<narr>` | Narration segment anchor (화자 없음) |
-| 133–260 | `<sp:1>` … `<sp:128>` | Speech segment (화자 색인) |
+| 132 | `<narr>` | Narration segment anchor (주체 없음) |
+| 133–260 | `<sp:1>` … `<sp:128>` | Speech segment (주체 색인) |
 | 261–388 | `<thk:1>` … `<thk:128>` | Thought segment |
 | 389–516 | `<act:1>` … `<act:128>` | Action segment (tool call, 명령) |
 | 517–644 | `<data:1>` … `<data:128>` | Data segment (이미지, 파일, 센서 값 — 양방향) |
@@ -311,19 +311,19 @@ enum Kind = Narration | Speech | Thought | Action | Data
 
 trait Signal:
     fn kind(self) -> Kind
-    fn speaker_id(self) -> Optional[Int]
+    fn subject_id(self) -> Optional[Int]
     fn encode(self, registry: EncoderRegistry) raises -> Float2D   # [T, d]
 
 struct TextSignal(Signal):
     var kind: Kind              # Narration / Speech / Thought / Action (tool-call JSON)
-    var speaker_id: Optional[Int]
+    var subject_id: Optional[Int]
     var text: String
     fn encode(self, reg) raises -> Float2D:
         return reg.text.encode(self.text)
 
 struct ImageSignal(Signal):
     var kind: Kind              # 주로 Data
-    var speaker_id: Optional[Int]
+    var subject_id: Optional[Int]
     var image: Bytes
     fn encode(self, reg) raises -> Float2D:
         return reg.image.encode(self.image)
@@ -339,7 +339,7 @@ struct EncoderRegistry:
 
 struct Reaction:
     var segments: Stream[Signal]   # 각 Signal = 한 outer turn
-    var speakers: SpeakerTable     # 문서별 사이드카: {speaker_id → 실제 이름}
+    var subjects: SubjectTable     # 문서별 사이드카: {subject_id → 실제 이름}
 
 fn react[S: Signal](self, signal: S) raises -> Reaction: ...
 ```
@@ -348,20 +348,22 @@ fn react[S: Signal](self, signal: S) raises -> Reaction: ...
 
 Kind ontology (5 kinds, 두 계열):
 
+각 kind는 `subject_id`를 가짐 — 세그먼트가 귀속되는 주체. `Narration`만 예외 (전지, 주체 없음).
+
 **자연어 계열** (char-level grapheme 스트림):
-- **Narration** — scene-level 텍스트: 맥락, 셋업, 전환. speaker 없음.
-- **Speech** — 외부 agent (사람 또는 모델)를 향한 자연어 출력. speaker 귀속. 외부 가시.
-- **Thought** — 내부 추론 / chain-of-thought. speaker 귀속. 다른 kind와 함께 `segments` 스트림으로 emit되지만, caller가 `kind`로 구분해 발화가 아닌 trace / 사고 과정으로 취급.
+- **Narration** — scene-level 텍스트: 맥락, 셋업, 전환. 주체 없음.
+- **Speech** — 외부 agent (사람 또는 모델)를 향한 자연어 출력. 주체 = 발화자. 외부 가시.
+- **Thought** — 내부 추론 / chain-of-thought. 주체 = 사고자. 다른 kind와 함께 `segments` 스트림으로 emit되지만, caller가 `kind`로 구분해 발화가 아닌 trace / 사고 과정으로 취급.
 
 **Machine-level 계열** (구조화 텍스트 또는 binary content):
-- **Action** — 환경에 대한 명령/효과. speaker 귀속. Tool call (JSON류 함수 호출), motor command, API 호출. **나가는** 방향이 전형적 (agent가 세계에 변화 유발). **물리 AI / tool-use** 용도. 소설류 "그녀는 고개를 돌렸다" 같은 서사적 동작 묘사용이 아님 — 그건 Narration에 들어감.
-- **Data** — content payload: 이미지, 파일, 센서 값, tool call 결과. speaker 귀속 (`speaker_id`는 출처/생산자 식별 — 카메라 id, tool id, 업로더, 생성 agent). **양방향** — 현재는 들어오는 방향만 (이미지 관측), 향후 나가는 방향도 1급 채널로 예약 (이미지 생성, 파일 생성). Action과 달리 Data는 *content*를 담고 Action은 *control*을 담음.
+- **Action** — 환경에 대한 명령/효과. 주체 = 행위 agent. Tool call (JSON류 함수 호출), motor command, API 호출. **나가는** 방향이 전형적 (agent가 세계에 변화 유발). **물리 AI / tool-use** 용도. 소설류 "그녀는 고개를 돌렸다" 같은 서사적 동작 묘사용이 아님 — 그건 Narration에 들어감.
+- **Data** — content payload: 이미지, 파일, 센서 값, tool call 결과. 주체 = 콘텐츠가 귀속되는 **agent** — 보통 assistant (tool 결과 수용, 이미지 지각), 혹은 서사 캐릭터 (Alice가 장면 관찰, Bob이 그림 생성). 장치·도구 이름 (카메라, WeatherAPI)은 payload 내부 메타데이터이지 주체 아님. **양방향** — 현재는 들어오는 방향만 (이미지 관측), 향후 나가는 방향도 1급 채널로 예약 (이미지 생성, 파일 생성). Action과 달리 Data는 *content*를 담고 Action은 *control*을 담음.
 
 자연어 kind는 grapheme tokenizer / embedding table 공유. Machine-level kind는 modality별 encoder를 거침 (§8의 `Signal` trait + encoder registry 참조).
 
-**1 turn = 1 Signal.** Memory는 세그먼트 경계에서 업데이트. Kind는 세그먼트 도중 바뀔 수 없음 — kind·speaker/source 전환은 새 `Signal`을 emit해야 함. 자연어 kind는 이 규칙 덕분에 segment 내 문법 일관성 (한국어 조사, 영어 관사 등)도 보장.
+**1 turn = 1 Signal.** Memory는 세그먼트 경계에서 업데이트. Kind는 세그먼트 도중 바뀔 수 없음 — kind·subject 전환은 새 `Signal`을 emit해야 함. 자연어 kind는 이 규칙 덕분에 segment 내 문법 일관성 (한국어 조사, 영어 관사 등)도 보장.
 
-A/B는 학습 **agent role**이지 고정 화자 아님. Self-play에서 A의 `Reaction.segments`가 B의 다음 `react(...)` 호출로 흘러들어감. Caller가 `kind` 기반으로 필터링해 무엇을 전달할지 고름 (보통 `Speech`·`Narration`, 선택적으로 `Data`).
+A/B는 학습 **agent role**이지 고정 주체 아님. Self-play에서 A의 `Reaction.segments`가 B의 다음 `react(...)` 호출로 흘러들어감. Caller가 `kind` 기반으로 필터링해 무엇을 전달할지 고름 (보통 `Speech`·`Narration`, 선택적으로 `Data`).
 
 비대화 케이스 포함: "책 읽고 감상 생성"은 여러 인물·출처의 narration·speech·thought·action (사실 조회 tool call)·data (표지 이미지, 발췌문)가 섞인 segments를 담은 `Reaction`.
 
