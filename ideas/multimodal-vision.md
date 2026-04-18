@@ -68,6 +68,53 @@ condition its processing on canvas dimensions.
 resolution-agnostic — model trained on 64² can handle 1024² with the same
 encoding. Fourier features are another natural choice.
 
+## Pixel storage and normalization
+
+**On-wire / Signal field**: `pixels: Bytes`, uint8 RGB in row-major scanline
+order (`H · W · 3` bytes). This is the most compact representation and
+matches what image libraries decode PNG/JPEG to. Alpha channel is stripped
+(RGBA → RGB) — transparency isn't meaningful for our training data or
+typical use cases; revisit only if a use case demands it.
+
+**Encoder entry**: uint8 → float32 → divide by 255 → `[0, 1]`. This simple
+global normalization works because:
+- It's intuitive (0 = black, 1 = white) and keeps the input bounded.
+- The synthetic shape generator controls the data distribution; no surprise
+  statistics need correction.
+- Standard ImageNet-style mean/std normalization assumes natural-image
+  statistics that don't match shape synthesis. Don't apply it.
+
+Alternative `[-1, 1]` (`2·x/255 - 1`) is interchangeable; preferred only if
+training shows convergence issues with `[0, 1]`.
+
+**Color space**: RGB, no HSV/Lab conversion. The Linear[3→d] layer learns
+whatever internal color representation is useful. HSV's hue wrap-around is
+awkward for neural nets, and ground-truth colors in shape synthesis are
+specified in RGB — no reason to convert.
+
+**Background variance**: if synthetic shapes on uniform backgrounds create
+a bias the model can't overcome, address it at the **data-generator** level
+by randomizing background colors (gray, pastels, noise), not at the
+normalizer. Per-image mean subtraction is a fallback if generator-side
+variance proves insufficient; not applied by default.
+
+**Concrete ImageSignal signature**:
+
+```mojo
+struct ImageSignal(Signal):
+    var kind: Kind                # typically Data
+    var subject_id: Optional[Int]
+    var width: Int
+    var height: Int
+    var pixels: Bytes             # H · W · 3 uint8, scanline
+
+    fn encode(self, reg) raises -> Float2D:
+        return reg.image.encode(self.width, self.height, self.pixels)
+```
+
+Encoder internally: uint8 → float32, `/255`, `Linear[3→d]`, add 2D position
+encoding, prepend metadata token, return `Float2D [1 + H·W, d]`.
+
 ## Training: synthetic geometric shapes
 
 The problem with from-scratch vision: where does training signal come from?
