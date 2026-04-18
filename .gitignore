@@ -1,0 +1,58 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual environments
+.venv/
+venv/
+env/
+.python-version
+
+# Build
+build/
+dist/
+*.egg-info/
+pip-wheel-metadata/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Project-specific: data, checkpoints, outputs
+data/
+out/
+outputs/
+checkpoints/
+*.bin
+*.safetensors
+*.pt
+*.ckpt
+*.pth
+
+# Logs & experiment tracking
+wandb/
+runs/
+logs/
+*.log
+
+# Notebooks
+.ipynb_checkpoints/
+
+# Modular / Mojo
+.magic/
+__modularcache__/
+
+# Hugging Face cache (if local)
+.cache/

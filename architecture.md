@@ -1,0 +1,502 @@
+# HIRPA: Architecture & Design Document
+
+**HIerarchical Recursive Plastic Architecture**
+
+**Status**: Design frozen for implementation (2026-04-18)
+**Target**: 0.5-0.8B non-transformer self-evolving LLM, char-level, brain-inspired
+
+---
+
+## 1. Project Overview
+
+### Goal
+소형(0.5-0.8B) non-transformer LLM을 **처음부터** 사전학습한다. 동기는 학습/이해 및 research bet — 대형 모델 브루트포스 스케일이 아닌 **아키텍처 novelty로 승부**.
+
+### Differentiators
+- **Char-level tokenization** (전처리 압축 없음)
+- **Memory array primitive** (상태 기반, transformer 아님)
+- **Fractal recursive** (inner·outer 동일 primitive, weight shared)
+- **Brain-inspired plasticity** (Hebbian fast weights + Predictive coding + Neuromodulation + Sleep consolidation)
+- **Recursive Chain-of-Thought** (snapshot-restore semantics)
+- **Embedding-space Self-play GAN** (두 모델 A⇄B + shared D)
+- **7-language multilingual** from scratch
+- **Long context** (1M~6M chars target)
+
+### Positioning
+OLMo 3 7B: 6T tokens, ~$500K compute. 우리: 10B tokens, ~$150. **600× 토큰 ↓, 3000× 비용 ↓**, 아키텍처 efficiency로 격차 메움 (학습·연구 목적).
+
+---
+
+## 2. Core Architecture
+
+### 2.1 Memory Array Primitive
+
+내부 상태를 **8개 슬롯의 벡터 어레이**로 표현. 각 슬롯은 서로 다른 timescale에 대응.
+
+```
+State: v = [v_0, v_1, v_2, ..., v_8],  v_i ∈ ℝ^d,  d=1024
+       v_0 = 외부 I/O 인터페이스
+       v_1~v_3 = 단기 (해마 대응, hippocampal-like)
+       v_4~v_5 = 중기
+       v_6~v_8 = 장기 (피질 대응, cortical-like)
+```
+
+### 2.2 Fractal Recursive Structure
+
+같은 primitive를 **두 level에 동일 가중치로 공유**:
+
+- **Outer level**: turn 간 (대화·입출력 사이클)
+- **Inner level**: 턴 내부 char 처리 (char → v_0 압축)
+- **가중치 완전 공유** (fractal, 실패 시 하이브리드 fallback)
+
+### 2.3 Update Rule (per slot i, per turn t)
+
+**Predictive Coding**:
+```
+predicted_{i-1}^t = Pred_i(v_i^t)
+error_{i-1}^t = v_{i-1}^t - predicted_{i-1}^t
+```
+
+**Hidden & candidate (slot별 MLP, 공유)**:
+```
+h_i^t = silu(W^in · (error_{i-1}^t ⊕ v_i^t))     # 2d hidden
+cand_i^t = W^out · h_i^t                          # d-dim
+s_i^t = w^gate · h_i^t                            # 스칼라
+```
+
+**Neuromodulation**:
+```
+m^t = σ(f_mod(||errors||, global_context))        # global 스칼라
+```
+
+**Gate (기본 + 턴 길이 비례)**:
+```
+g_i_raw = σ(s_i^t - b_i) · m^t
+g_i^t = 1 - (1 - g_i_raw)^(T_t / T_ref)          # T_ref=128, 길이 비례 compound
+```
+
+**Hebbian fast weight**:
+```
+H_i^{t+1} = (1 - η_i) · H_i^t + η_i · m^t · (v_{i-1}^t ⊗ cand_i^t)
+```
+
+**Slot update**:
+```
+v_i^{t+1} = (1 - g_i^t) · v_i^t + g_i^t · cand_i^t
+```
+
+### 2.4 Read (attention with fast weights)
+
+```
+q^t = W_q · v_0^t
+k_i^t = W_k · v_i^t
+attn_i^t = softmax_i((q^t · k_i^t) / √d + b_i^read)      # b_i^read 단조
+u_0^t = Σ_i attn_i^t · ((W_v + H_i^t) · v_i^t)            # slow + fast 결합
+```
+
+### 2.5 Hierarchy Induction (3 메커니즘 동시)
+
+- **(β)** 쓰기 경로 일방향 상행: `v_0 → v_1 → ... → v_N`
+- **(ε)** 읽기 가중치 단조: `b_i^read` 뒤 슬롯일수록 큼
+- **게이트 bias** `b_i` 단조 증가 (누적합 hard constraint)
+
+### 2.6 Sleep/Consolidation Phase
+
+매 1000 step마다 오프라인 단계:
+1. Replay sequence 생성 (얕은 슬롯·H로)
+2. Replay로 slow weights gradient step
+3. Fast → slow 증류: `W_v += α · avg(H_i)`, `H_i ← (1-β)·H_i`
+4. 얕은 슬롯 부분 reset
+
+### 2.7 Recursive Chain-of-Thought (Snapshot-Restore)
+
+```
+외부 턴 정상 처리 → snapshot(slots, H)
+
+for t in 1..B_max:
+    slots, H = restore(snapshot)                 # 복원
+    u_0^t = process_turn(u_0^{t-1}, slots, H)    # 내부 turn
+    
+    p_halt = σ(w_halt · u_0^t + α·(1-m^t))
+    cum_halt += p_halt
+    if cum_halt > 0.99: break
+
+외부 출력: u_0^t (마지막)
+```
+
+**핵심**: 매 내부 턴 스냅샷에서 시작 → 마지막 턴의 update만 persistent. 사고는 `u_0` 연쇄에 축적, 슬롯은 외부 맥락 보존.
+
+---
+
+## 3. Tokenization
+
+### 3.1 Char-level Pure
+
+- 1 grapheme cluster = 1 token
+- Unicode NFC 정규화
+- BPE/subword 없음, **전처리 압축도 없음** (Huffman/arithmetic 등)
+- 멀티바이트 문자 (한글, CJK, 이모지, Devanagari 등) 모두 단일 토큰
+
+### 3.2 Vocabulary
+
+- 7개 언어 커버: English, Chinese, Japanese, Korean, Spanish, French, Hindi
+- 약 30K~50K unique grapheme clusters 예상
+- 임베딩 테이블: ~50M params (vocab × d)
+
+### 3.3 근거
+
+- **"Language Modeling Is Compression"** (DeepMind, ICLR 2024): 모델이 압축기, 전처리 압축 불필요
+- **"Tokenization Is More Than Compression"** (Schmidt & Reddy, 2024): 토크나이저 압축률과 성능 상관 약함. 형태소 정합성이 중요.
+- → 1 grapheme = 가장 원자적 언어학 단위 → 최선의 보수적 선택
+
+---
+
+## 4. Training
+
+### 4.1 Paradigm: Embedding-Space Self-Play GAN
+
+**Option III**: 두 모델 A, B + 공유 Discriminator D.
+
+```
+Model A (메모리 어레이) ← 자극·반응 (embedding 공간)
+Model B (메모리 어레이) ← 반응·자극 (embedding 공간)
+Discriminator D ← real vs fake (A, B 생성물 vs 실제 데이터)
+```
+
+**Communication**: embedding 직전달 + cycle consistency loss
+- A의 u_0 → B의 v_0 입력 (gradient 직접)
+- Cycle loss: `||encode(decode(u_0)) - u_0||²`로 embedding space grounding
+
+### 4.2 4-Phase Curriculum
+
+| Phase | 목적 | Data | 토큰 | Loss |
+|---|---|---|---|---|
+| **0** Autoencoder | encoder·decoder embedding 정립 | Raw text (비대화 포함) | 1B | Reconstruction |
+| **1** MLE warm-up | 메모리 어레이 기본 동작 | 대화 데이터 + 실제 | 3B | Next-turn CE |
+| **2** GAN 본체 | 적대 학습, co-evolve | Phase 1 + A,B 생성 | 5B | L_adv + λ_MLE·L_MLE + λ_cycle·L_cycle + λ_R1 |
+| **3** Self-play | A·B 자체 생성 | 실제 최소 + A,B | 1B | Adversarial + self-consistency |
+
+**총 10B tokens**, 3개월 Pro+ 예상.
+
+### 4.3 Discriminator
+
+**Cross-Attention Pair Critic** (~35M params):
+
+```
+interaction_AB = CrossAttention(q=v_A, k=v_B, v=v_B)
+interaction_BA = CrossAttention(q=v_B, k=v_A, v=v_A)
+combined = concat(v_A, v_B, interaction_AB, interaction_BA)
+score = MLP(combined)                                           # scalar, linear output
+```
+
+- **WGAN-GP**: λ_gp=10, spectral normalization 전 linear layer
+- **D:G ratio = 5:1**
+- **Optimizers**: D Adam(β1=0, β2=0.9, lr=4e-4), G Adam(β1=0, β2=0.9, lr=1e-4)
+
+### 4.4 Cold Start
+
+- Phase 0 autoencoder warm-up (10% 예산)
+- Phase 1 MLE warm-up (30%)
+- Phase 2 시작 시 D 먼저 1000 step 사전학습
+- Curriculum: 짧은 턴 → 긴 턴 점진 확장
+
+### 4.5 Brain Features Warmup
+
+step 0~5000: 신규 요소 ramp (Pred_i, η_i, f_mod 0 → 목표값)
+step 5000~50000: full 활성 + Sleep phase 매 1000 step
+step 50000+: 안정화
+
+### 4.6 Hyperparameters (시작값)
+
+| 이름 | 값 | 비고 |
+|---|---|---|
+| `d` | 1024 | slot dim |
+| `N` | 8 | slot count |
+| `T_ref` | 128 chars | 턴 길이 기준 |
+| `B_max` | 16 | 재귀 CoT 최대 |
+| `halt_threshold` | 0.99 | 누적 halt prob |
+| `ε_ponder` | 0.001 | pondering cost |
+| Main LR | 2e-4 cosine + 1000 warmup | |
+| BPTT depth (outer) | 16 turns | truncated |
+| Gradient clip | 1.0 global, H_i 10.0 | |
+| Sleep 주기 | 매 1000 step, 100-turn replay | |
+
+---
+
+## 5. Data Strategy
+
+### 5.1 5-Level Synthesis Pipeline
+
+| Level | 방법 | 도구 |
+|---|---|---|
+| **1** | Grammar-aware slot filling | Python 규칙 엔진 |
+| **1.5** | Verifiable tasks (char reasoning, repetition, format, include/exclude) | Python generator / Claude + verifier |
+| **1.8** | Monologue → dialogue transformation | Python |
+| **2** | World model scenario simulation | Python + Scenario Cards (YAML) |
+| **3** | LLM rephrasing (BeyondWeb style) | Claude API |
+| **실** | 실제 데이터 혼합 | HF datasets |
+
+### 5.2 Language Mix
+
+| 언어 | 비중 | 합성:실제 |
+|---|---|---|
+| English | 24% | 70:30 |
+| Chinese | 18% | 70:30 |
+| Japanese | 14% | 70:30 |
+| Korean | 12% | 65:35 |
+| Spanish | 13% | 70:30 |
+| French | 12% | 70:30 |
+| Hindi | 7% | 50:50 (GLM 배제) |
+
+### 5.3 합성 금지 구역 (전 언어)
+
+어떤 Level에서도 합성 금지:
+- 속담·관용구·격언
+- 시·가사·문학 인용
+- 역사 인물 발언
+- 문화 레퍼런스 (명절, 음식, 지역 관습)
+- 법률·의료 팩트
+
+→ 반드시 실제 소스에서 (Project Gutenberg, OASST2, 특정 언어 코퍼스)
+
+### 5.4 Input/Output Reframe
+
+"대화"는 편의 명명. 실제로는 **(자극, 반응) 페어**. 책 읽고 감상 생성도 포함. A/B는 역할이지 고정 화자 아님.
+
+---
+
+## 6. Evaluation
+
+### 6.1 사전학습 단계 (<1B, instruction tuning 없음)
+
+표준 벤치 (최신 lm-eval-harness, lighteval):
+- **HellaSwag** — 상식
+- **ARC-Easy / ARC-Challenge** — 과학 QA
+- **PIQA** — 물리적 추론
+- **WinoGrande** — 공참조
+- **SciQ** — 과학 MCQ
+- **OpenBookQA**
+- **LAMBADA** — LM perplexity
+
+**제외** (<1B에선 random): MMLU, GSM8K, BBH, MATH, GPQA
+
+### 6.2 Char-level 강점 검증
+
+- **SimpleStrawberry** (custom 500): char count, substring, position
+- **IFEval** (Zhou 2023): verifiable instructions
+- **Korean**: 자모 count, 조사 제약, 한자어 금지
+
+### 6.3 Long-context
+
+- Needle in haystack (synthetic)
+- **Harry Potter 전권 QA** (자체 제작 벤치)
+- Long-term memory bench (2510.27246 참고)
+
+### 6.4 LLM-as-Judge
+
+- **Opus 4.7** 주력 (신뢰도)
+- Haiku 4.5로 1차 스크리닝
+- GLM 5.1 사용 금지 (누출·환각 관찰)
+
+---
+
+## 7. Scale & Budget
+
+### 7.1 Model Size
+
+- **Target**: 0.5-0.8B total params
+- Memory module: ~70M (slots + PC + Hebbian + gates)
+- Encoder/Decoder: ~400M (inner 재귀 공유)
+- Char embedding: ~50M (50K vocab × 1024)
+- Discriminator: ~35M
+- Misc (norms, biases): ~50M
+- **Total**: ~600M (타겟 중간)
+
+### 7.2 Training Budget
+
+| 항목 | 수치 |
+|---|---|
+| 총 토큰 | 10B |
+| 기간 | ~3개월 |
+| 플랫폼 | Colab Pro+ ($50/월) |
+| 총 비용 | ~$150 |
+| GPU | L4 (주력), A100 (주요 run) |
+
+Phase 배분: 10% / 30% / 50% / 10%
+
+### 7.3 Context Target
+
+- **기본**: 1M chars (해리포터 1-2권 규모)
+- **스트레치**: 6M chars (전 7권)
+- 구조적 가능 이유: state-based (O(1) per turn), 추론 비용 고정
+
+---
+
+## 8. Infrastructure & Stack
+
+### 8.1 Language
+
+- **Python 주력** (PyTorch + HF ecosystem)
+- **Mojo/MAX**: 핵심 커널 (selective scan 등) 성능 최적화 — Phase 3 이후 선택
+- `pip install modular` Colab 지원 (stable on A100/L4, nightly on T4)
+
+### 8.2 Dependencies
+
+```toml
+torch >= 2.4
+numpy
+transformers
+datasets
+tiktoken          # Unicode handling
+einops
+pyyaml
+tqdm
+huggingface-hub
+wandb
+# optional: modular (Mojo)
+# optional: lm-eval, lighteval
+```
+
+### 8.3 Checkpointing
+
+- HuggingFace Hub private repo에 매 N step 푸시
+- Sleep phase 전후 별도 snapshot
+- Colab 세션 끊김 대응 resume 스크립트
+
+---
+
+## 9. Implementation Plan
+
+### 9.1 Repo Structure
+
+```
+hirpa/
+├── architecture.md              # 이 문서
+├── ideas/                       # 설계 논의 아카이브
+├── pyproject.toml
+├── .gitignore
+├── README.md
+├── src/
+│   ├── model/
+│   │   ├── memory_array.py      # 2.3 update rule
+│   │   ├── brain_features.py    # PC, Hebbian, Neuromod, Sleep
+│   │   ├── encoder_decoder.py   # inner 재귀 (char ↔ v_0)
+│   │   ├── discriminator.py     # 4.3 cross-attn critic
+│   │   └── full_model.py        # 통합 + 재귀 CoT
+│   ├── data/
+│   │   ├── tokenizer.py         # char-level Unicode
+│   │   ├── slot_filling.py      # Level 1
+│   │   ├── verifiable_tasks.py  # Level 1.5
+│   │   ├── world_model.py       # Level 2
+│   │   ├── rephrasing.py        # Level 3
+│   │   └── loaders.py           # 실제 데이터
+│   ├── training/
+│   │   ├── phase0_autoencoder.py
+│   │   ├── phase1_mle.py
+│   │   ├── phase2_gan.py
+│   │   ├── phase3_selfplay.py
+│   │   ├── sleep.py
+│   │   └── utils.py             # BPTT, checkpointing
+│   ├── eval/
+│   │   ├── benchmarks.py
+│   │   ├── verifiable_eval.py
+│   │   ├── long_context_eval.py
+│   │   └── judge.py             # Opus 4.7 API
+│   └── sample.py                # 추론 (CoT 포함)
+├── configs/
+│   ├── phase0.yaml
+│   ├── phase1.yaml
+│   ├── phase2.yaml
+│   └── phase3.yaml
+├── notebooks/
+│   ├── colab_phase0.ipynb
+│   ├── colab_phase1.ipynb
+│   ├── colab_phase2.ipynb
+│   └── colab_phase3.ipynb
+├── scripts/
+│   ├── setup_colab.sh
+│   └── resume.sh
+└── data/                         # gitignore
+```
+
+### 9.2 Milestones
+
+**M1 (Week 1) — Skeleton + Primitive**
+- pyproject.toml, .gitignore, README
+- tokenizer.py, memory_array.py (base, no brain features)
+- Forward pass unit test
+
+**M2 (Week 2-3) — Brain Features**
+- brain_features.py (PC, Hebbian, Neuromod 단계 추가)
+- 각 feature 추가 시 sanity run
+
+**M3 (Week 3-4) — Full Model**
+- encoder_decoder.py, full_model.py (재귀 CoT 포함)
+- 작은 모델 (d=256, N=4) 로컬 Mac sanity
+
+**M4 (Week 4-5) — Data Pipeline**
+- slot_filling.py, verifiable_tasks.py, loaders.py
+- End-to-end 1M 샘플 생성 검증
+
+**M5 (Week 5-6) — Phase 0**
+- phase0_autoencoder.py
+- TinyStories 로컬 sanity → Colab 본학습 (1B tokens)
+
+**M6 (Week 6-9) — Phase 1**
+- phase1_mle.py + sleep.py
+- Colab 본학습 (3B tokens)
+
+**M7 (Week 9-14) — Phase 2**
+- discriminator.py, phase2_gan.py
+- WGAN-GP + cycle consistency, 신중 monitoring
+- Colab 본학습 (5B tokens)
+
+**M8 (Week 14-16) — Phase 3 + Eval**
+- phase3_selfplay.py, eval/*.py
+- 최종 평가, 벤치 비교, 문서화
+
+### 9.3 로컬 vs Colab 분담
+
+- **로컬 Mac (MPS)**: M1~M4 전체, M5 sanity, 디버깅
+- **Colab (L4/A100)**: M5+ 본학습, 대형 데이터 처리
+
+---
+
+## 10. Open Questions (구현 중 결정)
+
+- Scenario Card YAML 스키마 (Level 2 구현 시점)
+- 세부 하이퍼파라미터 (λ_MLE, λ_cycle 등 손실 가중치)
+- Sleep phase replay 생성 세부 방법
+- T_ref 실제 조정값 (데이터 통계 후)
+- Inner level N (outer N=8과 동일 유지? 가변?)
+- Mojo 커널 이식 시점 (Phase 3 이후 선택)
+
+---
+
+## 11. Reference to Idea Files
+
+이 문서는 상위 요약. 세부는 각 idea 파일 참조:
+
+- `ideas/tokenizer-char-level.md` — 토크나이저 결정 근거
+- `ideas/compression-as-tokenization.md` — LMIC / TIMC 논문 분석
+- `ideas/architecture-memory-array.md` — 메모리 primitive 수식
+- `ideas/architecture-fractal-recursive.md` — 프랙탈 설계
+- `ideas/architecture-brain-inspired.md` — PC/Hebbian/Neuromod/Sleep
+- `ideas/scale-dimensions-d-and-N.md` — d=1024, N=8 근거
+- `ideas/dialogue-as-primitive.md` — 대화 기본 설계
+- `ideas/pretrain-from-scratch-gan-like.md` — 경로 Y 방향
+- `ideas/training-embedding-space-gan.md` — Option III 결정 + D
+- `ideas/data-strategy.md` — 5-Level 데이터 파이프라인
+- `ideas/data-verifiable-tasks.md` — Level 1.5 상세 카테고리
+
+---
+
+## 12. 핵심 원칙 (implementation 판단 기준)
+
+1. **Occam's razor**: 단순한 것부터 시작, 필요시 복잡화
+2. **Ablation-ready**: 각 brain feature 켜고 끌 수 있게 (단계적 학습)
+3. **Fractal consistency**: inner·outer 동일 구조 우선 (실패 시만 분리)
+4. **합성 데이터는 프로그램 주도**: LLM은 보조 (GLM 5.1 trauma 기억)
+5. **Context 길이는 구조적**: hardcoded 제한 없음
+6. **Verifiable first, subjective second**: 가능한 모든 학습 신호는 검증 가능하게
+7. **Char-level 강점 활용**: BPE 모델 실패 영역에서 승부
