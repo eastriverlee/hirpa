@@ -31,10 +31,10 @@ pip-wheel-metadata/
 Thumbs.db
 
 # Project-specific: data, checkpoints, outputs
-data/
-out/
-outputs/
-checkpoints/
+/data/
+/out/
+/outputs/
+/checkpoints/
 *.bin
 *.safetensors
 *.pt
@@ -53,6 +53,14 @@ logs/
 # Modular / Mojo
 .magic/
 __modularcache__/
+.pixi/
+__mojocache__/
 
 # Hugging Face cache (if local)
 .cache/
+
+# Local tooling / per-machine state
+.agents/
+.claude/
+.factory/
+skills-lock.json
