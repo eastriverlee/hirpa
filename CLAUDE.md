@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **HIerarchical Recursive Plastic Architecture** — a 0.5–0.8B non-transformer LM trained from scratch, char-level across 7 languages, with a brain-inspired memory array instead of attention. Full design in `architecture.md` (English primary) / `architecture.ko.md` (Korean). Design discussion archives live in `ideas/`.
 
-Implementation currently sits at **Milestone 1** — memory array primitive, no brain features yet. Subsequent milestones layer PC → Hebbian → Neuromodulation → Sleep, then encoder/decoder, then the 4-phase training pipeline (Autoencoder → MLE → GAN → Self-play). See `architecture.md` §9.2. Milestones are deliverable-driven; there are no time estimates and the doc deliberately avoids week/month wording.
+Implementation currently sits at **Milestone 2a** — memory array primitive + Hebbian fast weights, wired through a trait-composed `HIRPA[R, U]` struct. Subsequent milestones layer PC → Neuromodulation → Sleep, then encoder/decoder, then the 4-phase training pipeline (Autoencoder → MLE → GAN → Self-play). See `architecture.md` §9.2. Milestones are deliverable-driven; there are no time estimates and the doc deliberately avoids week/month wording.
 
 ## Behavioral rules (load-bearing, read first)
 
@@ -29,8 +29,9 @@ Implementation currently sits at **Milestone 1** — memory array primitive, no 
 Everything runs through `pixi`. Don't invoke `mojo` directly — it won't find MAX kernels without the pixi env.
 
 ```bash
-# Run Mojo tests (all 4 tests in test_memory_array.mojo)
-pixi run mojo run -I . tests/test_memory_array.mojo
+# Run Mojo tests
+pixi run mojo run -I . tests/test_memory_array.mojo   # base HIRPA[] — 4 tests
+pixi run mojo run -I . tests/test_hebbian.mojo        # HIRPA[R=HebbianRead, U=HebbianPlasticity] — 4 tests
 
 # Run a single Mojo file
 pixi run mojo run -I . path/to/file.mojo
@@ -45,32 +46,61 @@ The `-I .` puts the repo root on the Mojo include path so `from src.model.memory
 
 `.vscode/settings.json` pins `mojo.lsp.includeDirs` to the workspace root so the LSP matches the CLI's `-I .`. After pulling or renaming packages, run `Mojo: Restart the Mojo LSP Server` from the command palette if "unable to locate module 'src'" appears.
 
-## Architecture of `src/model/memory_array.mojo`
+## Architecture: Layer 1 source layout
 
-This file is the M1 deliverable and sets the pattern for the rest of the project. When writing M2+ kernels, match its shape.
+```
+src/
+  tensor.mojo                     # shared types + generic kernels (project-agnostic)
+  model/
+    contracts.mojo                # traits: ReadStrategy, PlasticityUpdate
+    memory_array.mojo             # MemoryArrayBase, MemoryArrayScratch, DefaultRead, NoOpPlasticity, HIRPA[R,U]
+    brain/
+      hebbian.mojo                # HebbianRead (implements ReadStrategy) + HebbianPlasticity (implements PlasticityUpdate)
+```
 
-**LayoutTensor-first.** `LayoutTensor` is the primary abstraction for all kernels. Raw `UnsafePointer` storage is **only** held inside `MemoryArrayState` / `MemoryArrayScratch`; every other function takes `LayoutTensor` values. Do not pass pointers around in new code.
+**LayoutTensor-first.** `LayoutTensor` is the primary abstraction for all kernels. Raw `UnsafePointer` storage is **only** held inside `MemoryArrayBase`, `MemoryArrayScratch`, and feature strategies (e.g. `HebbianPlasticity._eta_raw_storage`). Every kernel takes `LayoutTensor` values. Do not pass pointers around in new code.
 
-**Two long-lived structs:**
-- `MemoryArrayState` — learned parameters (W_in, W_out, w_gate, gate_bias, W_q, W_k, W_v, read_bias). Constructed once per model.
-- `MemoryArrayScratch` — per-forward buffers sized to `(batch, N, d)`. Allocated once, reused across forward calls with matching batch.
+**Trait-composed forward.** `HIRPA[R: ReadStrategy = DefaultRead, U: PlasticityUpdate = NoOpPlasticity]` owns `base: MemoryArrayBase`, `scratch: MemoryArrayScratch`, `read: R`, `plasticity: U`. A single `forward(v_0, slots, new_slots, hebbian_in, hebbian_out, u_0, turn_length)` runs the fixed phase sequence and dispatches the read and plasticity-update hooks to the strategies. When using defaults, callers pass a dummy `Float4D` view (`_as_4d(single_float_storage, 1,1,1,1)`) for the hebbian tensors — `DefaultRead` and `NoOpPlasticity` ignore them.
 
-Both follow the same pattern: flat `FloatStorage` heap allocations, with accessor methods that wrap them in `LayoutTensor` views (`_as_1d` / `_as_2d` / `_as_3d`). `__del__(deinit self)` frees storage. Accessor methods construct fresh views per call — that's cheap, so no need to aggressively cache views in hot loops.
+**Constructing a model:**
 
-**Math routes through MAX-native kernels.** Matmul is `linalg.matmul` (wrapped as `_matmul`). Activations (silu, sigmoid, softplus, softmax) are hand-written over `LayoutTensor` with `std.math`. No PyTorch, no PythonObject — keep the math layer pure Mojo.
+```mojo
+# Base model (no brain features)
+var model = HIRPA(d, N, T_ref, init_scale, batch, DefaultRead(), NoOpPlasticity())
 
-**`forward()` orchestration** follows `architecture.md` §2.3–2.4:
+# M2a Hebbian variant — override both type parameters
+var model = HIRPA[R=HebbianRead, U=HebbianPlasticity](
+    d, N, T_ref, init_scale, batch,
+    HebbianRead(), HebbianPlasticity(N),
+)
+```
+
+**Math routes through MAX-native kernels.** Matmul is `linalg.matmul` (wrapped as `_matmul` in `src/tensor.mojo`). Activations (silu, sigmoid, softplus, softmax) are hand-written over `LayoutTensor` with `std.math`. No PyTorch, no PythonObject — keep the math layer pure Mojo.
+
+**`forward()` phase sequence** follows `architecture.md` §2.3–2.4:
 1. `_cumulative_softplus` reparameterizes `gate_bias_raw` and `read_bias_raw` into monotone cumulative biases (hard-enforced slot-index monotonicity, not a regularizer).
 2. `_build_mlp_input` concatenates previous-slot and current-slot state into `[B, N, 2d]`.
 3. `_run_slot_mlps` iterates per-slot — each slot owns its own `W_in`/`W_out`/`w_gate` (fractal primitive at slot granularity).
 4. `_compute_gate` + `_apply_gated_update` produce `new_slots` with length-compounded gate `g = 1 - (1 - g_raw)^(T_t / T_ref)`.
-5. Q/K/V projection + `_softmax_rows` + weighted sum produce `u_0`.
+5. `_compute_attention` (Q·K + softmax) produces attention weights.
+6. **Read hook** — `read.read(...)` dispatches to `DefaultRead` (`W_v · v`) or `HebbianRead` (`(W_v + H) · v`).
+7. **Plasticity hook** — `plasticity.update(...)` dispatches to `NoOpPlasticity` (empty) or `HebbianPlasticity` (rank-1 outer product on H).
 
-**Brain features are intentionally absent in M1.** When adding PC / Hebbian / Neuromodulation / Sleep (M2), place them in a separate `src/model/brain_features.mojo` and have `forward()` call into it optionally. Keep M1's code path runnable with features off (ablation-ready, per architecture principle #2).
+**Adding a new brain feature (pattern for M2b/c/d):**
+1. Create a new file under `src/model/brain/`, e.g. `predictive_coding.mojo`.
+2. Define a strategy struct implementing the relevant trait. Heap storage lives inside the strategy struct (own `__init__`, `__del__`, `__copyinit__`).
+3. If the feature needs a new phase hook (PC touches MLP-input construction), add the trait to `contracts.mojo` and a new type parameter to `HIRPA`. Provide a default implementation in `memory_array.mojo`.
+
+Keep the default path runnable (ablation-ready, per architecture principle #2). `HIRPA[]()` must always produce the base-model behavior with zero feature contribution.
 
 ## Tests
 
-`tests/test_memory_array.mojo` uses `std.testing.TestSuite`. Each test allocates `FloatStorage` directly (no tensor library), calls `forward()`, then frees. Tests cover: forward runs and produces finite outputs, `T_t=0` leaves slots unchanged, longer turns produce more drift, alternate `d`/`N`/`T_ref` configs work.
+Two test files, each with its own `TestSuite`:
+
+- `tests/test_memory_array.mojo` — exercises `HIRPA[]` (defaults). 4 tests: forward runs, `T_t=0` leaves slots unchanged, longer turns produce more drift, alternate `d`/`N`/`T_ref` configs work.
+- `tests/test_hebbian.mojo` — exercises `HIRPA[R=HebbianRead, U=HebbianPlasticity]`. 4 tests: forward runs, H=0 matches base read numerically (proves Hebbian read is a superset of Default), H≠0 diverges, Hebbian update from H=0 produces nonzero H_out.
+
+Each test allocates `FloatStorage` directly (no tensor library), instantiates a `HIRPA[]` variant, calls `.forward(...)`, then frees. Re-seed `random.seed()` before each `HIRPA` construction when you want two variants to share identical base parameters (see the `H=0` equivalence test).
 
 To add a test: write `def test_<name>() raises:` and register it in `main()` with `suite.test[test_<name>]()`.
 
@@ -101,6 +131,7 @@ Refactor corrections that have already happened in this repo:
 - `_softmax_2d_inplace` → `_softmax_rows` (was not actually in-place and the dimension suffix was redundant).
 - `_vector_dot_rows` → `_matvec` (it was a matrix-vector product, the name obscured that).
 - `scratch.__init__(batch, slot_count, dimension)` → `(batch, N, d)` (consistency with `State`).
+- `MemoryArrayState` + `forward`/`forward_with_hebbian` → `MemoryArrayBase` + `HIRPA[R, U]` with trait-dispatched `forward` (single entry point via `ReadStrategy` + `PlasticityUpdate`).
 
 ## Error handling
 
@@ -119,18 +150,24 @@ The user's global rule: **only raise for real errors** — external API failures
 - [ ] No redundant operations — nothing computed twice, nothing allocated then discarded.
 - [ ] No dead code or unused helpers.
 - [ ] Edge cases handled (empty batch, `T_t=0`, unusual `d`/`N`, etc.).
-- [ ] Matches surrounding Mojo patterns (LayoutTensor-first, State/Scratch structs, free kernels with `_` prefix).
+- [ ] Matches surrounding Mojo patterns (LayoutTensor-first, Base/Scratch structs, free kernels with `_` prefix, trait-dispatched strategies for pluggable hooks).
 - [ ] No `alias` — uses `comptime`.
-- [ ] Tests pass: `pixi run mojo run -I . tests/test_memory_array.mojo`.
+- [ ] Tests pass: both `test_memory_array.mojo` and `test_hebbian.mojo`.
 
 ## Mojo-specific gotchas that already cost time
 
 - `alias` is deprecated — use `comptime` for type/value aliases.
-- `owned self` is old syntax — use `deinit self` in destructors.
+- `owned self` is old syntax — use `deinit self` in destructors. `owned` on args is likewise replaced: for generic-typed args use `var path: Self.P`; for `Self` args use `deinit take: Self`.
 - `UnsafePointer.alloc` as a static method doesn't exist — use the free function `alloc[Scalar[F32]](count)` from `std.memory`.
 - LayoutTensor indexing returns `SIMD[F32, 1]`. Extract a scalar with `tensor[i, j][0]`, not `Float32(tensor[i, j])`.
 - `log1p` has a GPU-path bug that crashes with `XPC_ERROR_CONNECTION_INTERRUPTED`. Use `log(1 + exp(x))` explicitly.
 - On macOS 26.1+, if the Metal toolchain is missing: `xcodebuild -downloadComponent MetalToolchain`.
+- Traits held as generic fields must conform to `Movable, ImplicitlyDestructible` (and `Copyable` only if the impl can deep-copy). Bare `trait Foo: ...` fails with "self abandoned without being explicitly destroyed" when the impl is embedded.
+- Inside a generic struct, reference the struct's type parameters as `Self.P`, not bare `P`. Compiler rejects unqualified access.
+- `@fieldwise_init` auto-generates `__init__` from fields. Cleaner than hand-written for simple structs; conflicts with a hand-written `__init__` with the same signature.
+- `__copyinit__` source argument **must** be named `copy` — compiler rejects other names (e.g. `other`).
+- `__moveinit__(out self, deinit take: Self)` is the same signature as `__init__(out self, deinit take: Self)`. Define only one.
+- Default generic parameters work: `struct S[T: Trait = Default]`, callable as `S[]()` or with keyword override `S[R=Hebbian](...)`.
 
 ## Licensing
 

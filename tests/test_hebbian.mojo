@@ -1,4 +1,4 @@
-"""Mojo TestSuite for HIRPA brain-inspired features (M2)."""
+"""Mojo TestSuite for Hebbian fast weights (HIRPA[R=HebbianRead, U=HebbianPlasticity])."""
 
 from std.algorithm.functional import IndexList
 from std.math import isnan, isinf
@@ -6,25 +6,24 @@ from std.memory import alloc
 from std.random import random_float64, seed
 from std.testing import TestSuite, assert_true
 
-from layout import Layout, LayoutTensor, UNKNOWN_VALUE
-from layout.runtime_layout import RuntimeLayout
-
-from src.model.memory_array import (
+from src.tensor import (
     Float2D,
     Float3D,
     Float4D,
     FloatStorage,
-    Layout2D,
-    Layout3D,
-    Layout4D,
-    MemoryArrayScratch,
-    MemoryArrayState,
     Runtime2D,
     Runtime3D,
     Runtime4D,
-    forward,
-    forward_with_hebbian,
+    Layout2D,
+    Layout3D,
+    Layout4D,
 )
+from src.model.memory_array import (
+    DefaultRead,
+    HIRPA,
+    NoOpPlasticity,
+)
+from src.model.brain.hebbian import HebbianPlasticity, HebbianRead
 
 
 fn _allocate(count: Int) -> FloatStorage:
@@ -90,8 +89,10 @@ def test_forward_with_hebbian_runs() raises:
     var N = 4
     var d = 16
     seed(0)
-    var state = MemoryArrayState(d, N, Float32(8.0), Float32(0.02))
-    var scratch = MemoryArrayScratch(batch, N, d)
+    var model = HIRPA[R=HebbianRead, U=HebbianPlasticity](
+        d, N, Float32(8.0), Float32(0.02), batch,
+        HebbianRead(), HebbianPlasticity(N),
+    )
 
     var v_0_storage = _allocate(batch * d)
     var slots_storage = _allocate(batch * N * d)
@@ -104,15 +105,13 @@ def test_forward_with_hebbian_runs() raises:
     _fill_random(slots_storage, batch * N * d)
     _fill_zero(hebbian_in_storage, batch * N * d * d)
 
-    forward_with_hebbian(
+    model.forward(
         _as_2d(v_0_storage, batch, d),
         _as_3d(slots_storage, batch, N, d),
         _as_3d(new_slots_storage, batch, N, d),
         _as_4d(hebbian_in_storage, batch, N, d, d),
         _as_4d(hebbian_out_storage, batch, N, d, d),
         _as_2d(u_0_storage, batch, d),
-        state,
-        scratch,
         Float32(8.0),
     )
 
@@ -129,13 +128,10 @@ def test_forward_with_hebbian_runs() raises:
 
 
 def test_hebbian_read_matches_base_when_H_is_zero() raises:
-    """With H=0, forward_with_hebbian should produce the same u_0 as forward."""
+    """With H=0 the Hebbian read should match the Default read numerically."""
     var batch = 2
     var N = 4
     var d = 16
-    seed(1)
-    var state = MemoryArrayState(d, N, Float32(8.0), Float32(0.02))
-    var scratch = MemoryArrayScratch(batch, N, d)
 
     var v_0_storage = _allocate(batch * d)
     var slots_storage = _allocate(batch * N * d)
@@ -143,31 +139,43 @@ def test_hebbian_read_matches_base_when_H_is_zero() raises:
     var new_slots_hebbian = _allocate(batch * N * d)
     var hebbian_in_storage = _allocate(batch * N * d * d)
     var hebbian_out_storage = _allocate(batch * N * d * d)
+    var hebbian_dummy = _allocate(1)
     var u_0_base = _allocate(batch * d)
     var u_0_hebbian = _allocate(batch * d)
 
+    seed(1)
     _fill_random(v_0_storage, batch * d)
     _fill_random(slots_storage, batch * N * d)
     _fill_zero(hebbian_in_storage, batch * N * d * d)
 
-    forward(
+    # Re-seed before each model so their MemoryArrayBase init draws identical params.
+    seed(2)
+    var base_model = HIRPA(
+        d, N, Float32(8.0), Float32(0.02), batch,
+        DefaultRead(), NoOpPlasticity(),
+    )
+    seed(2)
+    var hebbian_model = HIRPA[R=HebbianRead, U=HebbianPlasticity](
+        d, N, Float32(8.0), Float32(0.02), batch,
+        HebbianRead(), HebbianPlasticity(N),
+    )
+
+    base_model.forward(
         _as_2d(v_0_storage, batch, d),
         _as_3d(slots_storage, batch, N, d),
         _as_3d(new_slots_base, batch, N, d),
+        _as_4d(hebbian_dummy, 1, 1, 1, 1),
+        _as_4d(hebbian_dummy, 1, 1, 1, 1),
         _as_2d(u_0_base, batch, d),
-        state,
-        scratch,
         Float32(8.0),
     )
-    forward_with_hebbian(
+    hebbian_model.forward(
         _as_2d(v_0_storage, batch, d),
         _as_3d(slots_storage, batch, N, d),
         _as_3d(new_slots_hebbian, batch, N, d),
         _as_4d(hebbian_in_storage, batch, N, d, d),
         _as_4d(hebbian_out_storage, batch, N, d, d),
         _as_2d(u_0_hebbian, batch, d),
-        state,
-        scratch,
         Float32(8.0),
     )
 
@@ -186,6 +194,7 @@ def test_hebbian_read_matches_base_when_H_is_zero() raises:
     new_slots_hebbian.free()
     hebbian_in_storage.free()
     hebbian_out_storage.free()
+    hebbian_dummy.free()
     u_0_base.free()
     u_0_hebbian.free()
 
@@ -194,9 +203,6 @@ def test_hebbian_read_differs_when_H_is_nonzero() raises:
     var batch = 2
     var N = 4
     var d = 16
-    seed(2)
-    var state = MemoryArrayState(d, N, Float32(8.0), Float32(0.02))
-    var scratch = MemoryArrayScratch(batch, N, d)
 
     var v_0_storage = _allocate(batch * d)
     var slots_storage = _allocate(batch * N * d)
@@ -204,31 +210,42 @@ def test_hebbian_read_differs_when_H_is_nonzero() raises:
     var new_slots_hebbian = _allocate(batch * N * d)
     var hebbian_in_storage = _allocate(batch * N * d * d)
     var hebbian_out_storage = _allocate(batch * N * d * d)
+    var hebbian_dummy = _allocate(1)
     var u_0_base = _allocate(batch * d)
     var u_0_hebbian = _allocate(batch * d)
 
+    seed(3)
     _fill_random(v_0_storage, batch * d)
     _fill_random(slots_storage, batch * N * d)
     _fill_random(hebbian_in_storage, batch * N * d * d)
 
-    forward(
+    seed(4)
+    var base_model = HIRPA(
+        d, N, Float32(8.0), Float32(0.02), batch,
+        DefaultRead(), NoOpPlasticity(),
+    )
+    seed(4)
+    var hebbian_model = HIRPA[R=HebbianRead, U=HebbianPlasticity](
+        d, N, Float32(8.0), Float32(0.02), batch,
+        HebbianRead(), HebbianPlasticity(N),
+    )
+
+    base_model.forward(
         _as_2d(v_0_storage, batch, d),
         _as_3d(slots_storage, batch, N, d),
         _as_3d(new_slots_base, batch, N, d),
+        _as_4d(hebbian_dummy, 1, 1, 1, 1),
+        _as_4d(hebbian_dummy, 1, 1, 1, 1),
         _as_2d(u_0_base, batch, d),
-        state,
-        scratch,
         Float32(8.0),
     )
-    forward_with_hebbian(
+    hebbian_model.forward(
         _as_2d(v_0_storage, batch, d),
         _as_3d(slots_storage, batch, N, d),
         _as_3d(new_slots_hebbian, batch, N, d),
         _as_4d(hebbian_in_storage, batch, N, d, d),
         _as_4d(hebbian_out_storage, batch, N, d, d),
         _as_2d(u_0_hebbian, batch, d),
-        state,
-        scratch,
         Float32(8.0),
     )
 
@@ -241,18 +258,21 @@ def test_hebbian_read_differs_when_H_is_nonzero() raises:
     new_slots_hebbian.free()
     hebbian_in_storage.free()
     hebbian_out_storage.free()
+    hebbian_dummy.free()
     u_0_base.free()
     u_0_hebbian.free()
 
 
 def test_hebbian_update_produces_rank_one_increment() raises:
-    """Starting from H=0, one step should produce H_out[b,i] = η · outer(v_prev, cand)."""
+    """From H=0, one Hebbian step must produce a non-zero H_out."""
     var batch = 1
     var N = 2
     var d = 8
-    seed(3)
-    var state = MemoryArrayState(d, N, Float32(8.0), Float32(0.02))
-    var scratch = MemoryArrayScratch(batch, N, d)
+    seed(5)
+    var model = HIRPA[R=HebbianRead, U=HebbianPlasticity](
+        d, N, Float32(8.0), Float32(0.02), batch,
+        HebbianRead(), HebbianPlasticity(N),
+    )
 
     var v_0_storage = _allocate(batch * d)
     var slots_storage = _allocate(batch * N * d)
@@ -265,15 +285,13 @@ def test_hebbian_update_produces_rank_one_increment() raises:
     _fill_random(slots_storage, batch * N * d)
     _fill_zero(hebbian_in_storage, batch * N * d * d)
 
-    forward_with_hebbian(
+    model.forward(
         _as_2d(v_0_storage, batch, d),
         _as_3d(slots_storage, batch, N, d),
         _as_3d(new_slots_storage, batch, N, d),
         _as_4d(hebbian_in_storage, batch, N, d, d),
         _as_4d(hebbian_out_storage, batch, N, d, d),
         _as_2d(u_0_storage, batch, d),
-        state,
-        scratch,
         Float32(8.0),
     )
 
