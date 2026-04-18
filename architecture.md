@@ -153,6 +153,37 @@ External output: u_0^t (final)
 - **"Tokenization Is More Than Compression"** (Schmidt & Reddy, 2024): tokenizer compression ratio correlates weakly with performance; morphological alignment is what matters.
 - → 1 grapheme = the most atomic linguistic unit → the safest conservative choice.
 
+### 3.4 Vocabulary Layout (ASCII-Compatible)
+
+Token IDs follow a UTF-8-like principle so that ASCII text is trivially re-expressible:
+
+| ID range | Contents |
+|---|---|
+| `0–127` | ASCII codepoints — token ID equals the ASCII value. `'A' = 65`, space `= 32`, tab `= 9`. All 128 slots reserved even for rarely-used control chars, to preserve identity mapping. |
+| `128–1023` | Special tokens (see §3.5). 389 used, rest reserved for future kinds/extensions. |
+| `1024+` | Non-ASCII grapheme clusters (Hangul syllables, CJK, emoji, Devanagari, etc.), assigned in canonical order. |
+
+The cut points `128` and `1024` leave room for special-token growth without renumbering the grapheme block.
+
+### 3.5 Special Tokens
+
+Supporting the `Signal` / `Reaction` structure (§5.4), with `K = 128` max speakers per document:
+
+| ID | Token | Purpose |
+|---|---|---|
+| 128 | `<PAD>` | padding |
+| 129 | `<BOS>` | begin-of-sequence |
+| 130 | `<EOS>` | end-of-sequence |
+| 131 | `<UNK>` | unknown grapheme |
+| 132 | `<narr>` | Narration segment anchor (no speaker) |
+| 133–260 | `<act:1>` … `<act:128>` | Action segment (speaker-indexed) |
+| 261–388 | `<sp:1>` … `<sp:128>` | Speech segment |
+| 389–516 | `<thk:1>` … `<thk:128>` | Thought segment |
+
+Design rules:
+- **Segment anchor only.** A kind token appears as the **first token** of a segment. Mid-segment content is pure graphemes. References to a speaker in text (e.g. "Alice gasped") use the spelled-out name so the char-level model sees the characters that determine grammatical agreement (Korean postpositions, English articles, etc.).
+- **Per-document speaker scope.** `<sp:1>` in document A has no relation to `<sp:1>` in document B — the mapping to a real name lives in a per-document `SpeakerTable` sidecar.
+
 ---
 
 ## 4. Training
@@ -263,9 +294,37 @@ Never synthesized, at any Level:
 
 → Must come from real sources (Project Gutenberg, OASST2, language-specific corpora).
 
-### 5.4 Input/Output Reframe
+### 5.4 Signal Structure (Input/Output)
 
-"Dialogue" is a convenience term. Really: **(stimulus, response) pairs**. Includes "read a book and generate an impression." A/B are roles, not fixed speakers.
+"Dialogue" is a convenience term. The model consumes and emits structured **`Signal`**s — one segment per outer turn.
+
+```
+enum Kind = Narration | Action | Speech | Thought
+
+Signal:
+    kind: Kind
+    speaker_id: Optional[Int]   # None iff kind = Narration, else 1..K
+    text: String                # pure grapheme stream, no kind tokens mid-segment
+
+Reaction:
+    segments: Stream[Signal]    # each Signal = one outer turn
+    speakers: SpeakerTable      # per-document sidecar: {speaker_id → surface name}
+```
+
+Kind ontology:
+
+- **Narration** — scene-level text: context, setup, transitions. No speaker attribution.
+- **Speech** — natural-language output directed at another agent (human or model). Speaker-attributed. Externally visible.
+- **Thought** — internal reasoning / chain-of-thought. Speaker-attributed. Emitted in the `segments` stream alongside other kinds; the caller distinguishes it by `kind` and treats it as a trace / thinking-aloud rather than a spoken turn.
+- **Action** — machine-level I/O channel, speaker-attributed. Intended for **physical AI / tool-use** — current use is structured tool-call output (JSON-like function calls); future use reserves binary sensor input (images, raw telemetry) when robotic / physical deployment is in scope. Not meant for novel-style "she turned her head" prose — that goes into Narration.
+
+Natural-language kinds (Narration, Speech, Thought) share the char-level grapheme tokenization. Action currently uses the same surface form (tool calls are textual), but the channel is conceptually distinct and may adopt binary handling later.
+
+**One turn = one Signal.** Memory updates at segment boundaries. Kind cannot change mid-segment — to switch kind or speaker, emit a new `Signal`. This enforces structural cleanliness and preserves char-level grammatical agreement within each segment.
+
+A/B in the self-play training setup are **agent roles**, not fixed speakers. A's `Reaction.external` stream feeds into B's `react(...)` input.
+
+Includes non-dialogue uses: "read a book and generate an impression" is a `Reaction` whose `segments` can mix narration, action, speech, and thought from many characters.
 
 ---
 

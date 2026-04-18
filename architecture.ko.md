@@ -153,6 +153,37 @@ for t in 1..B_max:
 - **"Tokenization Is More Than Compression"** (Schmidt & Reddy, 2024): 토크나이저 압축률과 성능 상관 약함. 형태소 정합성이 중요.
 - → 1 grapheme = 가장 원자적 언어학 단위 → 최선의 보수적 선택
 
+### 3.4 Vocabulary Layout (ASCII 호환)
+
+Token ID는 UTF-8 스타일로 ASCII 영역을 identity 매핑:
+
+| ID 범위 | 내용 |
+|---|---|
+| `0–127` | ASCII 코드포인트 — token ID = ASCII 값. `'A' = 65`, space `= 32`, tab `= 9`. 거의 안 쓰는 control char도 슬롯 유지해서 identity 보존. |
+| `128–1023` | 특수 토큰 (§3.5). 389개 사용, 나머지 확장 예약. |
+| `1024+` | 비ASCII grapheme cluster (한글 음절, CJK, 이모지, Devanagari 등). 정규 순서로 할당. |
+
+`128`·`1024` 경계는 특수 토큰 추가 여유를 두면서 grapheme 블록을 재번호하지 않게 함.
+
+### 3.5 특수 토큰
+
+`Signal` / `Reaction` 구조 (§5.4) 지원용. 화자 최대 K=128명/문서:
+
+| ID | Token | 용도 |
+|---|---|---|
+| 128 | `<PAD>` | padding |
+| 129 | `<BOS>` | begin-of-sequence |
+| 130 | `<EOS>` | end-of-sequence |
+| 131 | `<UNK>` | unknown grapheme |
+| 132 | `<narr>` | Narration segment anchor (화자 없음) |
+| 133–260 | `<act:1>` … `<act:128>` | Action segment (화자 색인) |
+| 261–388 | `<sp:1>` … `<sp:128>` | Speech segment |
+| 389–516 | `<thk:1>` … `<thk:128>` | Thought segment |
+
+설계 규칙:
+- **세그먼트 anchor 전용.** kind 토큰은 세그먼트의 **첫 토큰**으로만 등장. 중간은 순수 grapheme. 텍스트에서 화자 언급 시 ("Alice가 웃었다") 이름을 철자로 씀 — char-level 모델이 문법 조사 (한국어 조사, 영어 관사) 결정에 쓰는 글자를 직접 보게 됨.
+- **문서별 화자 스코프.** 문서 A의 `<sp:1>`은 문서 B의 `<sp:1>`과 무관. 실제 이름 매핑은 문서별 `SpeakerTable` 사이드카에 있음.
+
 ---
 
 ## 4. Training
@@ -263,9 +294,37 @@ step 50000+: 안정화
 
 → 반드시 실제 소스에서 (Project Gutenberg, OASST2, 특정 언어 코퍼스)
 
-### 5.4 Input/Output Reframe
+### 5.4 Signal 구조 (Input/Output)
 
-"대화"는 편의 명명. 실제로는 **(자극, 반응) 페어**. 책 읽고 감상 생성도 포함. A/B는 역할이지 고정 화자 아님.
+"대화"는 편의 명명. 모델은 구조화된 **`Signal`**을 소비·생성 — 한 세그먼트 = 한 outer turn.
+
+```
+enum Kind = Narration | Action | Speech | Thought
+
+Signal:
+    kind: Kind
+    speaker_id: Optional[Int]   # Narration이면 None, else 1..K
+    text: String                # 순수 grapheme 스트림, kind 토큰 중간 출현 없음
+
+Reaction:
+    segments: Stream[Signal]    # 각 Signal = 한 outer turn
+    speakers: SpeakerTable      # 문서별 사이드카: {speaker_id → 실제 이름}
+```
+
+Kind 종류:
+
+- **Narration** — scene-level 텍스트: 맥락, 셋업, 전환. speaker 없음.
+- **Speech** — 외부 agent (사람 또는 모델)를 향한 자연어 출력. speaker 귀속. 외부 가시.
+- **Thought** — 내부 추론 / chain-of-thought. speaker 귀속. 다른 kind와 함께 `segments` 스트림으로 emit되지만, caller가 `kind`로 구분해 발화가 아닌 trace / 사고 과정으로 취급.
+- **Action** — machine-level I/O 채널, speaker 귀속. **물리 AI / tool-use** 용도 — 현재는 구조화된 tool-call 출력 (JSON류 함수 호출), 향후 로봇/물리 배치 범위에서 binary sensor 입력 (이미지, raw telemetry) 예약. 소설류 "그녀는 고개를 돌렸다" 같은 서사적 동작 묘사용이 아님 — 그건 Narration에 들어감.
+
+자연어 kind (Narration, Speech, Thought)는 char-level grapheme 토큰화를 공유. Action도 현재 표면 형태는 동일 (tool call이 텍스트), 개념적으로 구별된 채널이며 향후 binary 처리로 바뀔 수 있음.
+
+**1 turn = 1 Signal.** Memory는 세그먼트 경계에서 업데이트. Kind는 세그먼트 도중 바뀔 수 없음 — kind·speaker 전환은 새 `Signal`을 emit해야 함. 구조 명료성·세그먼트 내 문법 일관성 보장.
+
+A/B는 학습 **agent role**이지 고정 화자 아님. Self-play에서 A의 `Reaction.external` 스트림이 B의 `react(...)` 입력으로 흘러들어감.
+
+비대화 케이스 포함: "책 읽고 감상 생성"은 여러 인물의 narration·action·speech·thought가 섞인 segments를 담은 `Reaction`.
 
 ---
 
