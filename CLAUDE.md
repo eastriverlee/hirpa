@@ -74,9 +74,18 @@ Both follow the same pattern: flat `FloatStorage` heap allocations, with accesso
 
 To add a test: write `def test_<name>() raises:` and register it in `main()` with `suite.test[test_<name>]()`.
 
+## Core principles
+
+In order, from the user's global rules:
+
+1. **Readability is the highest priority** — code should be self-explanatory.
+2. **Functional style** — prefer pure functions; avoid side effects and mutations.
+3. **Efficiency** — no redundant operations, no work that gets thrown away.
+4. **Simplicity** — minimum code that solves the actual problem (not a hypothetical future one).
+
 ## Code style
 
-This project follows the user's global style rules (`~/.claude/skills/code-style.md`). The load-bearing bits for Mojo:
+This project follows the user's global style rules (`~/.claude/CLAUDE.md`). The load-bearing bits for Mojo:
 
 - **No abbreviations.** `response` not `res`; `cumulative` not `cum`; `dimension` only when not clashing with the math-convention `d`. Compound op names like `cumsum` are fine because they're recognized names.
 - **Math convention wins for hyperparameters.** `d`, `N`, `B`, `T_ref` mirror `architecture.md`. Don't invent `dimension` / `slot_count` / `batch_size` when the doc already fixed the letter.
@@ -93,6 +102,27 @@ Refactor corrections that have already happened in this repo:
 - `_vector_dot_rows` → `_matvec` (it was a matrix-vector product, the name obscured that).
 - `scratch.__init__(batch, slot_count, dimension)` → `(batch, N, d)` (consistency with `State`).
 
+## Error handling
+
+The user's global rule: **only raise for real errors** — external API failures, resource exhaustion, genuine invariant violations. Not for expected-absence cases.
+
+- Don't wrap every call in try/catch — unexpected errors should bubble up so bugs surface. In Mojo that means: don't mark a `fn` as `raises` just to absorb errors; only propagate `raises` when a called kernel (e.g. `matmul`) can actually raise.
+- Don't raise for "not found" or other normal control flow. Return `Optional[T]`, a sentinel, or an empty collection. Reserve raises for real failure conditions.
+- Be specific in error messages when you do raise. `"Stripe API returned 402: insufficient funds"`, not `"Something went wrong"`.
+- Validate at boundaries (user input, external APIs, file format); trust internal code once validated. Don't re-check invariants every layer down.
+
+## Quality checklist (before declaring done)
+
+- [ ] Readable without comments.
+- [ ] Functions are small and focused; same level of abstraction within each.
+- [ ] No abbreviations in identifiers (cumulative vs cum, etc.).
+- [ ] No redundant operations — nothing computed twice, nothing allocated then discarded.
+- [ ] No dead code or unused helpers.
+- [ ] Edge cases handled (empty batch, `T_t=0`, unusual `d`/`N`, etc.).
+- [ ] Matches surrounding Mojo patterns (LayoutTensor-first, State/Scratch structs, free kernels with `_` prefix).
+- [ ] No `alias` — uses `comptime`.
+- [ ] Tests pass: `pixi run mojo run -I . tests/test_memory_array.mojo`.
+
 ## Mojo-specific gotchas that already cost time
 
 - `alias` is deprecated — use `comptime` for type/value aliases.
@@ -105,3 +135,7 @@ Refactor corrections that have already happened in this repo:
 ## Licensing
 
 Dual MIT OR Apache-2.0. Both `LICENSE-MIT` and `LICENSE-APACHE` exist at the repo root.
+
+## AGENTS.md
+
+Per the user's global setup instruction, `AGENTS.md` is a symlink to this file. Any edit here is visible under both names; don't edit them independently.
