@@ -1,7 +1,7 @@
 """Predictive coding path (architecture §2.3).
 
-`PCPath` implements `PathStrategy`, replacing the default `v_prev ⊕ v_i`
-MLP input with `error_{i-1} ⊕ v_i`, where
+`PredictivePath` implements `PathStrategy`, replacing the default
+`v_prev ⊕ v_i` MLP input with `error_{i-1} ⊕ v_i`, where
 
     predicted_{i-1} = v_i @ W_pred_i
     error_{i-1}     = v_{i-1} - predicted_{i-1}
@@ -12,8 +12,8 @@ stimulus), so `error_{-1} = v_0 - v_0 @ W_pred_0`. For slot i ≥ 1,
 
 `Pred_i` is a linear projection per slot. The learnable weight matrix
 `W_pred_i ∈ ℝ^{d×d}` lives in a flat storage, N matrices back to back.
-Upgrade to a 2-layer MLP is a later concern (M2b.1) if PC fails to learn
-useful predictions.
+Upgrade to a 2-layer MLP is a later concern (M2b.1) if predictive coding
+fails to learn useful predictions.
 
 Errors are written to the shared `MemoryArrayScratch.errors()` buffer so
 that M2c neuromodulation can read them for the `||errors||` signal
@@ -37,7 +37,7 @@ from src.tensor import (
 from src.model.contracts import PathStrategy
 
 
-struct PCPath(PathStrategy):
+struct PredictivePath(PathStrategy):
     var _W_pred_storage: FloatStorage
     var _source_storage: FloatStorage
     var _target_storage: FloatStorage

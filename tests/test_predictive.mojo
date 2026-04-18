@@ -1,4 +1,4 @@
-"""Mojo TestSuite for Predictive Coding (HIRPA[P=PCPath, ...])."""
+"""Mojo TestSuite for Predictive Coding (HIRPA[P=PredictivePath, ...])."""
 
 from std.algorithm.functional import IndexList
 from std.math import isnan, isinf
@@ -25,7 +25,7 @@ from src.model.memory_array import (
     NoOpPlasticity,
 )
 from src.model.brain.hebbian import HebbianPlasticity, HebbianRead
-from src.model.brain.predictive_coding import PCPath
+from src.model.brain.predictive import PredictivePath
 
 
 fn _allocate(count: Int) -> FloatStorage:
@@ -79,9 +79,9 @@ def test_forward_with_pc_runs() raises:
     var N = 4
     var d = 16
     seed(0)
-    var model = HIRPA[P=PCPath](
+    var model = HIRPA[P=PredictivePath](
         d, N, Float32(8.0), Float32(0.02), batch,
-        PCPath(batch, N, d, Float32(0.02)),
+        PredictivePath(batch, N, d, Float32(0.02)),
         DefaultRead(),
         NoOpPlasticity(),
     )
@@ -116,7 +116,7 @@ def test_forward_with_pc_runs() raises:
 
 
 def test_pc_differs_from_default() raises:
-    """With a random-initialized W_pred, PCPath sees a different MLP input than
+    """With a random-initialized W_pred, PredictivePath sees a different MLP input than
     DefaultPath, so new_slots and u_0 must diverge from the base model."""
     var batch = 2
     var N = 4
@@ -141,9 +141,9 @@ def test_pc_differs_from_default() raises:
         DefaultPath(), DefaultRead(), NoOpPlasticity(),
     )
     seed(11)
-    var pc_model = HIRPA[P=PCPath](
+    var pc_model = HIRPA[P=PredictivePath](
         d, N, Float32(8.0), Float32(0.02), batch,
-        PCPath(batch, N, d, Float32(0.02)),
+        PredictivePath(batch, N, d, Float32(0.02)),
         DefaultRead(),
         NoOpPlasticity(),
     )
@@ -187,16 +187,16 @@ def test_pc_differs_from_default() raises:
 
 
 def test_pc_plus_hebbian_composes() raises:
-    """HIRPA[P=PCPath, R=HebbianRead, U=HebbianPlasticity] runs end-to-end."""
+    """HIRPA[P=PredictivePath, R=HebbianRead, U=HebbianPlasticity] runs end-to-end."""
     var batch = 2
     var N = 4
     var d = 8
     seed(20)
     var model = HIRPA[
-        P=PCPath, R=HebbianRead, U=HebbianPlasticity,
+        P=PredictivePath, R=HebbianRead, U=HebbianPlasticity,
     ](
         d, N, Float32(8.0), Float32(0.02), batch,
-        PCPath(batch, N, d, Float32(0.02)),
+        PredictivePath(batch, N, d, Float32(0.02)),
         HebbianRead(),
         HebbianPlasticity(N),
     )

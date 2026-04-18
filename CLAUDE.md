@@ -32,7 +32,7 @@ Everything runs through `pixi`. Don't invoke `mojo` directly — it won't find M
 # Run Mojo tests
 pixi run mojo run -I . tests/test_memory_array.mojo        # base HIRPA[] — 4 tests
 pixi run mojo run -I . tests/test_hebbian.mojo             # Hebbian variant — 4 tests
-pixi run mojo run -I . tests/test_predictive_coding.mojo   # PC variant — 3 tests
+pixi run mojo run -I . tests/test_predictive.mojo   # PC variant — 3 tests
 
 # Run a single Mojo file
 pixi run mojo run -I . path/to/file.mojo
@@ -57,7 +57,7 @@ src/
     memory_array.mojo             # MemoryArrayBase, MemoryArrayScratch, DefaultPath, DefaultRead, NoOpPlasticity, HIRPA[P,R,U]
     brain/
       hebbian.mojo                # HebbianRead (ReadStrategy) + HebbianPlasticity (PlasticityUpdate)
-      predictive_coding.mojo      # PCPath (PathStrategy) with per-slot W_pred_i
+      predictive.mojo      # PredictivePath (PathStrategy) with per-slot W_pred_i
 ```
 
 **LayoutTensor-first.** `LayoutTensor` is the primary abstraction for all kernels. Raw `UnsafePointer` storage is **only** held inside `MemoryArrayBase`, `MemoryArrayScratch`, and feature strategies (e.g. `HebbianPlasticity._eta_raw_storage`). Every kernel takes `LayoutTensor` values. Do not pass pointers around in new code.
@@ -80,15 +80,15 @@ var model = HIRPA[R=HebbianRead, U=HebbianPlasticity](
 )
 
 # M2b PC
-var model = HIRPA[P=PCPath](
+var model = HIRPA[P=PredictivePath](
     d, N, T_ref, init_scale, batch,
-    PCPath(batch, N, d, init_scale), DefaultRead(), NoOpPlasticity(),
+    PredictivePath(batch, N, d, init_scale), DefaultRead(), NoOpPlasticity(),
 )
 
 # M2a + M2b (Hebbian on top of PC-transformed input)
-var model = HIRPA[P=PCPath, R=HebbianRead, U=HebbianPlasticity](
+var model = HIRPA[P=PredictivePath, R=HebbianRead, U=HebbianPlasticity](
     d, N, T_ref, init_scale, batch,
-    PCPath(batch, N, d, init_scale), HebbianRead(), HebbianPlasticity(N),
+    PredictivePath(batch, N, d, init_scale), HebbianRead(), HebbianPlasticity(N),
 )
 ```
 
@@ -96,7 +96,7 @@ var model = HIRPA[P=PCPath, R=HebbianRead, U=HebbianPlasticity](
 
 **`forward()` phase sequence** follows `architecture.md` §2.3–2.4:
 1. `_cumulative_softplus` reparameterizes `gate_bias_raw` and `read_bias_raw` into monotone cumulative biases (hard-enforced slot-index monotonicity, not a regularizer).
-2. **Path hook** — `path.build_mlp_input(...)` dispatches to `DefaultPath` (`concat(v_prev, v_i)`) or `PCPath` (`concat(error_{i-1}, v_i)` where `error_{i-1} = v_{i-1} - v_i @ W_pred_i`). Errors are also written to the shared `scratch.errors()` buffer so future Neuromodulation can read them.
+2. **Path hook** — `path.build_mlp_input(...)` dispatches to `DefaultPath` (`concat(v_prev, v_i)`) or `PredictivePath` (`concat(error_{i-1}, v_i)` where `error_{i-1} = v_{i-1} - v_i @ W_pred_i`). Errors are also written to the shared `scratch.errors()` buffer so future Neuromodulation can read them.
 3. `_run_slot_mlps` iterates per-slot — each slot owns its own `W_in`/`W_out`/`w_gate` (fractal primitive at slot granularity).
 4. `_compute_gate` + `_apply_gated_update` produce `new_slots` with length-compounded gate `g = 1 - (1 - g_raw)^(T_t / T_ref)`.
 5. `_compute_attention` (Q·K + softmax) produces attention weights.
@@ -104,7 +104,7 @@ var model = HIRPA[P=PCPath, R=HebbianRead, U=HebbianPlasticity](
 7. **Plasticity hook** — `plasticity.update(...)` dispatches to `NoOpPlasticity` (empty) or `HebbianPlasticity` (rank-1 outer product on H).
 
 **Adding a new brain feature (pattern for M2b/c/d):**
-1. Create a new file under `src/model/brain/`, e.g. `predictive_coding.mojo`.
+1. Create a new file under `src/model/brain/`, e.g. `predictive.mojo`.
 2. Define a strategy struct implementing the relevant trait. Heap storage lives inside the strategy struct (own `__init__`, `__del__`, `__copyinit__`).
 3. If the feature needs a new phase hook (PC touches MLP-input construction), add the trait to `contracts.mojo` and a new type parameter to `HIRPA`. Provide a default implementation in `memory_array.mojo`.
 
@@ -116,7 +116,7 @@ Three test files, each with its own `TestSuite`:
 
 - `tests/test_memory_array.mojo` — exercises `HIRPA[]` (defaults). 4 tests: forward runs, `T_t=0` leaves slots unchanged, longer turns produce more drift, alternate `d`/`N`/`T_ref` configs work.
 - `tests/test_hebbian.mojo` — exercises `HIRPA[R=HebbianRead, U=HebbianPlasticity]`. 4 tests: forward runs, H=0 matches base read numerically (proves Hebbian read is a superset of Default), H≠0 diverges, Hebbian update from H=0 produces nonzero H_out.
-- `tests/test_predictive_coding.mojo` — exercises `HIRPA[P=PCPath]` and the PC+Hebbian composition. 3 tests: forward runs, PC diverges from Default (u_0 differs by > 1e-3), PC+Hebbian composition runs finite.
+- `tests/test_predictive.mojo` — exercises `HIRPA[P=PredictivePath]` and the PC+Hebbian composition. 3 tests: forward runs, PC diverges from Default (u_0 differs by > 1e-3), PC+Hebbian composition runs finite.
 
 Each test allocates `FloatStorage` directly (no tensor library), instantiates a `HIRPA[]` variant, calls `.forward(...)`, then frees. Re-seed `random.seed()` before each `HIRPA` construction when you want two variants to share identical base parameters (see the `H=0` equivalence test).
 
