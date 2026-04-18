@@ -417,6 +417,8 @@ Standard benchmarks (latest lm-eval-harness, lighteval):
 - Misc (norms, biases): ~50M
 - **Total**: ~600M (mid-target)
 
+**Vision plugin** (optional, §5.4): ~86M frozen SigLIP-ViT-B + ~1M learnable projection. Loaded only if `ImageEncoder` is used; not counted in the core 600M. Future video / audio / sensor plugins follow the same "frozen pretrained backbone + small projection" template.
+
 ### 7.2 Training Budget
 
 | Item | Value |
@@ -440,25 +442,27 @@ Phase allocation: 10% / 30% / 50% / 10%
 
 ### 8.1 Language
 
-- **Mojo/MAX**: core numerical code (memory array, kernels)
-- **Python**: orchestration (tokenizer, training loops, data pipeline)
-- `pip install modular` works on Colab (stable on A100/L4, nightly on T4)
+- **Mojo/MAX**: default everywhere — core model, tokenizer, training loops, data pipeline, eval. Files are `.mojo`; numerical kernels use MAX.
+- **Python**: only called via Mojo's `std.python.PythonObject` interop when an external library ecosystem is essential (HuggingFace datasets / transformers for SigLIP weights, Anthropic SDK for the LLM judge, `lm-evaluation-harness` / `lighteval` for benchmarks). Never the primary language of a file.
+- `pip install modular` works on Colab (stable on A100/L4, nightly on T4).
 
 ### 8.2 Dependencies
 
 ```toml
-modular              # Mojo + MAX
-numpy
-torch                # Phase 2+ training loops
-transformers
-datasets
-einops
+modular              # Mojo + MAX (primary runtime)
+numpy                # interop buffer, occasional quick math
+# Python libs pulled in via Mojo interop:
+transformers         # SigLIP vision weights, tokenizer sanity checks
+datasets             # HuggingFace data loading
+huggingface-hub      # checkpoint push/pull
+anthropic            # LLM-as-judge API
+wandb                # experiment tracking
 pyyaml
 tqdm
-huggingface-hub
-wandb
 # optional: lm-eval, lighteval
 ```
+
+Note: no PyTorch. All training compute stays in Mojo/MAX — if MAX is missing an op, prefer adding a custom Mojo kernel over importing `torch`.
 
 ### 8.3 Checkpointing
 
@@ -476,37 +480,58 @@ wandb
 hirpa/
 ├── architecture.md              # English (this file, primary)
 ├── architecture.ko.md           # Korean
+├── CLAUDE.md / AGENTS.md        # Collaboration rules (symlinked)
 ├── ideas/                       # Design discussion archive
-├── pyproject.toml
+├── pyproject.toml               # pixi + Mojo deps
 ├── .gitignore
 ├── README.md
 ├── src/
+│   ├── tensor.mojo              # Shared types + generic kernels (M1)
 │   ├── model/
-│   │   ├── memory_array.mojo    # 2.3 update rule
-│   │   ├── brain_features.mojo  # PC, Hebbian, Neuromod, Sleep
-│   │   ├── encoder_decoder.mojo # inner recursion (char ↔ v_0)
-│   │   ├── discriminator.mojo   # 4.3 cross-attn critic
-│   │   └── full_model.mojo      # integration + recursive CoT
+│   │   ├── contracts.mojo       # Traits: PathStrategy, ReadStrategy,
+│   │   │                        #         PlasticityUpdate, Signal, Encoder
+│   │   ├── memory_array.mojo    # MemoryArrayBase, Scratch, HIRPA[P,R,U] (M1)
+│   │   ├── brain/                       # Plasticity plugins
+│   │   │   ├── hebbian.mojo             # HebbianRead + HebbianPlasticity (M2a)
+│   │   │   ├── predictive.mojo          # PredictivePath (M2b)
+│   │   │   ├── neuromodulation.mojo     # NeuromodGate + scalar (M2c)
+│   │   │   └── sleep.mojo               # offline consolidation step (M2d)
+│   │   ├── signals/                     # Modality plugins (each file: Signal + Encoder)
+│   │   │   ├── text.mojo                # TextSignal + TextEncoder (M3)
+│   │   │   ├── image.mojo               # ImageSignal + ImageEncoder
+│   │   │   │                            #   (M3: structural stub,
+│   │   │   │                            #    later: SigLIP wiring)
+│   │   │   ├── (future) video.mojo
+│   │   │   ├── (future) audio.mojo
+│   │   │   └── (future) sensor.mojo
+│   │   ├── encoder_decoder.mojo         # inner recursion (char ↔ v_0) (M3)
+│   │   ├── discriminator.mojo           # 4.3 cross-attn critic (M7)
+│   │   └── hirpa.mojo                   # Full model with react() (M3)
 │   ├── data/
-│   │   ├── tokenizer.py         # char-level Unicode
-│   │   ├── slot_filling.py      # Level 1
-│   │   ├── verifiable_tasks.py  # Level 1.5
-│   │   ├── world_model.py       # Level 2
-│   │   ├── rephrasing.py        # Level 3
-│   │   └── loaders.py           # real data
+│   │   ├── tokenizer.mojo               # grapheme-level Unicode (M3)
+│   │   ├── slot_filling.mojo            # Level 1
+│   │   ├── verifiable_tasks.mojo        # Level 1.5
+│   │   ├── world_model.mojo             # Level 2
+│   │   ├── rephrasing.mojo              # Level 3 (Claude API via Python interop)
+│   │   └── loaders.mojo                 # real data (HF datasets via Python interop)
 │   ├── training/
-│   │   ├── phase0_autoencoder.py
-│   │   ├── phase1_mle.py
-│   │   ├── phase2_gan.py
-│   │   ├── phase3_selfplay.py
-│   │   ├── sleep.py
-│   │   └── utils.py             # BPTT, checkpointing
+│   │   ├── phase0_autoencoder.mojo
+│   │   ├── phase1_mle.mojo
+│   │   ├── phase2_gan.mojo
+│   │   ├── phase3_selfplay.mojo
+│   │   ├── sleep.mojo
+│   │   └── utils.mojo                   # BPTT, checkpointing (HF Hub via interop)
 │   ├── eval/
-│   │   ├── benchmarks.py
-│   │   ├── verifiable_eval.py
-│   │   ├── long_context_eval.py
-│   │   └── judge.py             # Opus 4.7 API
-│   └── sample.py                # inference (with CoT)
+│   │   ├── benchmarks.mojo              # lm-eval-harness via Python interop
+│   │   ├── verifiable_eval.mojo
+│   │   ├── long_context_eval.mojo
+│   │   └── judge.mojo                   # Anthropic SDK via Python interop
+│   └── sample.mojo                      # inference (with CoT)
+├── tests/
+│   ├── test_memory_array.mojo           # M1
+│   ├── test_hebbian.mojo                # M2a
+│   ├── test_predictive.mojo             # M2b
+│   └── (more as milestones land)
 ├── configs/
 │   ├── phase0.yaml
 │   ├── phase1.yaml
@@ -520,7 +545,7 @@ hirpa/
 ├── scripts/
 │   ├── setup_colab.sh
 │   └── resume.sh
-└── data/                         # gitignored
+└── data/                                # gitignored
 ```
 
 ### 9.2 Milestones
@@ -536,9 +561,18 @@ Each milestone is **deliverable-driven**. No time estimates — move to the next
 - brain_features (PC, Hebbian, Neuromod added stepwise)
 - Sanity run after each feature
 
-**M3 — Full Model**
-- encoder_decoder, full_model (with recursive CoT)
-- Small-config (d=256, N=4) local sanity passing
+**M3 — Full Model + Plugin Infrastructure**
+- `contracts.mojo`: add `Signal` and `Encoder` traits
+- `signals/text.mojo` — `TextSignal` + `TextEncoder` (grapheme tokenizer + embedding)
+- `signals/image.mojo` — `ImageSignal` + `ImageEncoder` **structural stub** (no ViT integration yet)
+- `encoder_decoder.mojo`, `hirpa.mojo` — full model with `react[S: Signal](...) -> Reaction` per §2.7
+- `EncoderRegistry` wiring text (fully implemented) + image (stub only)
+- Small-config (d=256, N=4) local text-only sanity passing
+
+**V — Vision Plugin Completion** (inserted when vision needed, before or after M5 depending on priority)
+- Load pretrained SigLIP (or equivalent) via `transformers`
+- Wire into `ImageEncoder` — frozen vision tower + trainable projection to `[T_patches, d]`
+- End-to-end test: raw image bytes → `ImageSignal` → `react(...)` → `Reaction` containing `Data` segments
 
 **M4 — Data Pipeline**
 - slot_filling, verifiable_tasks, loaders

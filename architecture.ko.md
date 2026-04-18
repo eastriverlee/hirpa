@@ -417,6 +417,8 @@ A/B는 학습 **agent role**이지 고정 주체 아님. Self-play에서 A의 `R
 - Misc (norms, biases): ~50M
 - **Total**: ~600M (타겟 중간)
 
+**Vision plugin** (선택적, §5.4): ~86M frozen SigLIP-ViT-B + ~1M 학습 projection. `ImageEncoder` 사용 시에만 로드, core 600M에 미포함. 향후 video / audio / sensor 플러그인도 "frozen pretrained backbone + 작은 projection" 템플릿 준수.
+
 ### 7.2 Training Budget
 
 | 항목 | 수치 |
@@ -440,25 +442,27 @@ Phase 배분: 10% / 30% / 50% / 10%
 
 ### 8.1 Language
 
-- **Mojo/MAX**: 핵심 수치 연산 (memory array, 커널)
-- **Python**: 오케스트레이션 (tokenizer, 학습 루프, 데이터 파이프라인)
-- `pip install modular` Colab 지원 (stable on A100/L4, nightly on T4)
+- **Mojo/MAX**: 기본. 모든 곳에 적용 — core 모델, tokenizer, 학습 루프, 데이터 파이프라인, eval. 파일 확장자 `.mojo`, 수치 커널은 MAX 사용.
+- **Python**: 외부 라이브러리 생태계가 필수일 때만 Mojo의 `std.python.PythonObject` interop을 통해 호출 (HuggingFace datasets / transformers의 SigLIP 가중치, Anthropic SDK의 LLM judge, lm-evaluation-harness / lighteval 벤치마크 등). 결코 파일의 주 언어가 아님.
+- `pip install modular` Colab 지원 (stable on A100/L4, nightly on T4).
 
 ### 8.2 Dependencies
 
 ```toml
-modular              # Mojo + MAX
-numpy
-torch                # Phase 2+ 학습 루프
-transformers
-datasets
-einops
+modular              # Mojo + MAX (주 런타임)
+numpy                # interop buffer, 즉석 math
+# Mojo interop으로 끌어오는 Python 라이브러리:
+transformers         # SigLIP vision weight, tokenizer sanity check
+datasets             # HuggingFace 데이터 로딩
+huggingface-hub      # checkpoint push/pull
+anthropic            # LLM-as-judge API
+wandb                # 실험 추적
 pyyaml
 tqdm
-huggingface-hub
-wandb
 # optional: lm-eval, lighteval
 ```
+
+주의: PyTorch 없음. 학습 컴퓨트는 전부 Mojo/MAX. MAX에 없는 op이 있으면 `torch` import보다 Mojo 커스텀 커널 추가 선호.
 
 ### 8.3 Checkpointing
 
@@ -476,37 +480,58 @@ wandb
 hirpa/
 ├── architecture.md              # 영어 (primary)
 ├── architecture.ko.md           # 한국어 (이 문서)
+├── CLAUDE.md / AGENTS.md        # 협업 규칙 (symlink)
 ├── ideas/                       # 설계 논의 아카이브
-├── pyproject.toml
+├── pyproject.toml               # pixi + Mojo deps
 ├── .gitignore
 ├── README.md
 ├── src/
+│   ├── tensor.mojo              # 공용 타입 + 제네릭 커널 (M1)
 │   ├── model/
-│   │   ├── memory_array.mojo    # 2.3 update rule
-│   │   ├── brain_features.mojo  # PC, Hebbian, Neuromod, Sleep
-│   │   ├── encoder_decoder.mojo # inner 재귀 (char ↔ v_0)
-│   │   ├── discriminator.mojo   # 4.3 cross-attn critic
-│   │   └── full_model.mojo      # 통합 + 재귀 CoT
+│   │   ├── contracts.mojo       # Traits: PathStrategy, ReadStrategy,
+│   │   │                        #         PlasticityUpdate, Signal, Encoder
+│   │   ├── memory_array.mojo    # MemoryArrayBase, Scratch, HIRPA[P,R,U] (M1)
+│   │   ├── brain/                       # Plasticity 플러그인
+│   │   │   ├── hebbian.mojo             # HebbianRead + HebbianPlasticity (M2a)
+│   │   │   ├── predictive.mojo          # PredictivePath (M2b)
+│   │   │   ├── neuromodulation.mojo     # NeuromodGate + 스칼라 (M2c)
+│   │   │   └── sleep.mojo               # offline consolidation (M2d)
+│   │   ├── signals/                     # Modality 플러그인 (파일당 Signal + Encoder)
+│   │   │   ├── text.mojo                # TextSignal + TextEncoder (M3)
+│   │   │   ├── image.mojo               # ImageSignal + ImageEncoder
+│   │   │   │                            #   (M3: 구조적 스텁,
+│   │   │   │                            #    나중: SigLIP 연결)
+│   │   │   ├── (future) video.mojo
+│   │   │   ├── (future) audio.mojo
+│   │   │   └── (future) sensor.mojo
+│   │   ├── encoder_decoder.mojo         # inner 재귀 (char ↔ v_0) (M3)
+│   │   ├── discriminator.mojo           # 4.3 cross-attn critic (M7)
+│   │   └── hirpa.mojo                   # react() 포함 full model (M3)
 │   ├── data/
-│   │   ├── tokenizer.py         # char-level Unicode
-│   │   ├── slot_filling.py      # Level 1
-│   │   ├── verifiable_tasks.py  # Level 1.5
-│   │   ├── world_model.py       # Level 2
-│   │   ├── rephrasing.py        # Level 3
-│   │   └── loaders.py           # 실제 데이터
+│   │   ├── tokenizer.mojo               # grapheme-level Unicode (M3)
+│   │   ├── slot_filling.mojo            # Level 1
+│   │   ├── verifiable_tasks.mojo        # Level 1.5
+│   │   ├── world_model.mojo             # Level 2
+│   │   ├── rephrasing.mojo              # Level 3 (Claude API는 Python interop)
+│   │   └── loaders.mojo                 # 실제 데이터 (HF datasets는 Python interop)
 │   ├── training/
-│   │   ├── phase0_autoencoder.py
-│   │   ├── phase1_mle.py
-│   │   ├── phase2_gan.py
-│   │   ├── phase3_selfplay.py
-│   │   ├── sleep.py
-│   │   └── utils.py             # BPTT, checkpointing
+│   │   ├── phase0_autoencoder.mojo
+│   │   ├── phase1_mle.mojo
+│   │   ├── phase2_gan.mojo
+│   │   ├── phase3_selfplay.mojo
+│   │   ├── sleep.mojo
+│   │   └── utils.mojo                   # BPTT, checkpointing (HF Hub는 interop)
 │   ├── eval/
-│   │   ├── benchmarks.py
-│   │   ├── verifiable_eval.py
-│   │   ├── long_context_eval.py
-│   │   └── judge.py             # Opus 4.7 API
-│   └── sample.py                # 추론 (CoT 포함)
+│   │   ├── benchmarks.mojo              # lm-eval-harness는 Python interop
+│   │   ├── verifiable_eval.mojo
+│   │   ├── long_context_eval.mojo
+│   │   └── judge.mojo                   # Anthropic SDK는 Python interop
+│   └── sample.mojo                      # 추론 (CoT 포함)
+├── tests/
+│   ├── test_memory_array.mojo           # M1
+│   ├── test_hebbian.mojo                # M2a
+│   ├── test_predictive.mojo             # M2b
+│   └── (마일스톤 진행에 따라 추가)
 ├── configs/
 │   ├── phase0.yaml
 │   ├── phase1.yaml
@@ -520,7 +545,7 @@ hirpa/
 ├── scripts/
 │   ├── setup_colab.sh
 │   └── resume.sh
-└── data/                         # gitignore
+└── data/                                # gitignored
 ```
 
 ### 9.2 Milestones
@@ -536,9 +561,18 @@ hirpa/
 - brain_features (PC, Hebbian, Neuromod 단계 추가)
 - 각 feature 추가 시 sanity run
 
-**M3 — Full Model**
-- encoder_decoder, full_model (재귀 CoT 포함)
-- 작은 모델 (d=256, N=4) 로컬 sanity 통과
+**M3 — Full Model + Plugin Infrastructure**
+- `contracts.mojo`에 `Signal`, `Encoder` trait 추가
+- `signals/text.mojo` — `TextSignal` + `TextEncoder` (grapheme tokenizer + embedding)
+- `signals/image.mojo` — `ImageSignal` + `ImageEncoder` **구조적 스텁** (ViT 연결 없음)
+- `encoder_decoder.mojo`, `hirpa.mojo` — §2.7 기준 `react[S: Signal](...) -> Reaction`
+- `EncoderRegistry`에 text (완전 구현) + image (스텁) 연결
+- 작은 모델 (d=256, N=4) 로컬 text-only sanity 통과
+
+**V — Vision Plugin Completion** (vision 필요 시점에 M5 전후 삽입)
+- `transformers`로 pretrained SigLIP 로드
+- `ImageEncoder`에 연결 — frozen vision tower + 학습 projection to `[T_patches, d]`
+- End-to-end 테스트: raw 이미지 바이트 → `ImageSignal` → `react(...)` → `Data` 세그먼트 포함 `Reaction`
 
 **M4 — Data Pipeline**
 - slot_filling, verifiable_tasks, loaders
