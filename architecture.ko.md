@@ -304,20 +304,47 @@ step 50000+: 안정화
 
 ### 5.4 Signal 구조 (Input/Output)
 
-"대화"는 편의 명명. 모델은 구조화된 **`Signal`**을 소비·생성 — 한 세그먼트 = 한 outer turn.
+"대화"는 편의 명명. 모델은 구조화된 **`Signal`**을 소비·생성 — 한 세그먼트 = 한 outer turn. `Signal`은 **trait**: 각 modality (text, image, video, sensor, ...)가 자기 구현 struct를 가지며, `react[S: Signal]`이 컴파일 타임에 polymorphic dispatch.
 
 ```
-enum Kind = Narration | Action | Speech | Thought
+enum Kind = Narration | Speech | Thought | Action | Data
 
-Signal:
-    kind: Kind
-    speaker_id: Optional[Int]   # Narration이면 None, else 1..K
-    text: String                # 순수 grapheme 스트림, kind 토큰 중간 출현 없음
+trait Signal:
+    fn kind(self) -> Kind
+    fn speaker_id(self) -> Optional[Int]
+    fn encode(self, registry: EncoderRegistry) raises -> Float2D   # [T, d]
 
-Reaction:
-    segments: Stream[Signal]    # 각 Signal = 한 outer turn
-    speakers: SpeakerTable      # 문서별 사이드카: {speaker_id → 실제 이름}
+struct TextSignal(Signal):
+    var kind: Kind              # Narration / Speech / Thought / Action (tool-call JSON)
+    var speaker_id: Optional[Int]
+    var text: String
+    fn encode(self, reg) raises -> Float2D:
+        return reg.text.encode(self.text)
+
+struct ImageSignal(Signal):
+    var kind: Kind              # 주로 Data
+    var speaker_id: Optional[Int]
+    var image: Bytes
+    fn encode(self, reg) raises -> Float2D:
+        return reg.image.encode(self.image)
+
+# 미래 플러그인: VideoSignal, AudioSignal, SensorSignal, ToolCallSignal, ToolResultSignal, ...
+
+struct EncoderRegistry:
+    var text: TextEncoder
+    var image: ImageEncoder     # M3.5+
+    # var video: VideoEncoder   # later
+    # var audio: AudioEncoder
+    # var sensor: SensorEncoder
+
+struct Reaction:
+    var segments: Stream[Signal]   # 각 Signal = 한 outer turn
+    var speakers: SpeakerTable     # 문서별 사이드카: {speaker_id → 실제 이름}
+
+fn react[S: Signal](self, signal: S) raises -> Reaction: ...
 ```
+
+각 `Signal` 구현체가 자기 modality의 encoder를 registry에서 꺼내 공통 `Float2D [T, d]` shape으로 변환할 줄 안다. 핵심 모델은 embedding만 봄 — modality-specific 필드에 접근하지 않음. 새 modality 추가 = `src/model/signals/` 아래 `XxxSignal(Signal)` + 해당 `Encoder` 파일 하나 추가, `EncoderRegistry`에 필드 한 줄. `react[S: Signal]` generic은 무수정.
 
 Kind ontology (5 kinds, 두 계열):
 
@@ -332,11 +359,11 @@ Kind ontology (5 kinds, 두 계열):
 
 자연어 kind는 grapheme tokenizer / embedding table 공유. Machine-level kind는 modality별 encoder를 거침 (§8의 `Signal` trait + encoder registry 참조).
 
-**1 turn = 1 Signal.** Memory는 세그먼트 경계에서 업데이트. Kind는 세그먼트 도중 바뀔 수 없음 — kind·speaker 전환은 새 `Signal`을 emit해야 함. 구조 명료성·세그먼트 내 문법 일관성 보장.
+**1 turn = 1 Signal.** Memory는 세그먼트 경계에서 업데이트. Kind는 세그먼트 도중 바뀔 수 없음 — kind·speaker/source 전환은 새 `Signal`을 emit해야 함. 자연어 kind는 이 규칙 덕분에 segment 내 문법 일관성 (한국어 조사, 영어 관사 등)도 보장.
 
-A/B는 학습 **agent role**이지 고정 화자 아님. Self-play에서 A의 `Reaction.external` 스트림이 B의 `react(...)` 입력으로 흘러들어감.
+A/B는 학습 **agent role**이지 고정 화자 아님. Self-play에서 A의 `Reaction.segments`가 B의 다음 `react(...)` 호출로 흘러들어감. Caller가 `kind` 기반으로 필터링해 무엇을 전달할지 고름 (보통 `Speech`·`Narration`, 선택적으로 `Data`).
 
-비대화 케이스 포함: "책 읽고 감상 생성"은 여러 인물의 narration·action·speech·thought가 섞인 segments를 담은 `Reaction`.
+비대화 케이스 포함: "책 읽고 감상 생성"은 여러 인물·출처의 narration·speech·thought·action (사실 조회 tool call)·data (표지 이미지, 발췌문)가 섞인 segments를 담은 `Reaction`.
 
 ---
 

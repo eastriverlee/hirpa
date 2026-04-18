@@ -304,20 +304,47 @@ Never synthesized, at any Level:
 
 ### 5.4 Signal Structure (Input/Output)
 
-"Dialogue" is a convenience term. The model consumes and emits structured **`Signal`**s — one segment per outer turn.
+"Dialogue" is a convenience term. The model consumes and emits structured **`Signal`**s — one segment per outer turn. `Signal` is a **trait**: each modality (text, image, video, sensor, ...) has its own implementor struct, and `react[S: Signal]` dispatches polymorphically at compile time.
 
 ```
-enum Kind = Narration | Action | Speech | Thought
+enum Kind = Narration | Speech | Thought | Action | Data
 
-Signal:
-    kind: Kind
-    speaker_id: Optional[Int]   # None iff kind = Narration, else 1..K
-    text: String                # pure grapheme stream, no kind tokens mid-segment
+trait Signal:
+    fn kind(self) -> Kind
+    fn speaker_id(self) -> Optional[Int]
+    fn encode(self, registry: EncoderRegistry) raises -> Float2D   # [T, d]
 
-Reaction:
-    segments: Stream[Signal]    # each Signal = one outer turn
-    speakers: SpeakerTable      # per-document sidecar: {speaker_id → surface name}
+struct TextSignal(Signal):
+    var kind: Kind              # Narration / Speech / Thought / Action (tool-call JSON)
+    var speaker_id: Optional[Int]
+    var text: String
+    fn encode(self, reg) raises -> Float2D:
+        return reg.text.encode(self.text)
+
+struct ImageSignal(Signal):
+    var kind: Kind              # typically Data
+    var speaker_id: Optional[Int]
+    var image: Bytes
+    fn encode(self, reg) raises -> Float2D:
+        return reg.image.encode(self.image)
+
+# Future plugins: VideoSignal, AudioSignal, SensorSignal, ToolCallSignal, ToolResultSignal, ...
+
+struct EncoderRegistry:
+    var text: TextEncoder
+    var image: ImageEncoder     # M3.5+
+    # var video: VideoEncoder   # later
+    # var audio: AudioEncoder
+    # var sensor: SensorEncoder
+
+struct Reaction:
+    var segments: Stream[Signal]   # each Signal = one outer turn
+    var speakers: SpeakerTable     # per-document sidecar: {speaker_id → surface name}
+
+fn react[S: Signal](self, signal: S) raises -> Reaction: ...
 ```
+
+Each `Signal` implementor knows how to encode itself to the common `Float2D [T, d]` shape via its modality's encoder in the registry. The core model sees only embeddings — it never inspects modality-specific fields. Adding a new modality = one new file under `src/model/signals/` defining `XxxSignal(Signal)` + its `Encoder`, plus one field added to `EncoderRegistry`. The `react[S: Signal]` generic doesn't change.
 
 Kind ontology (5 kinds, two families):
 
@@ -332,11 +359,11 @@ Kind ontology (5 kinds, two families):
 
 Natural-language kinds share the grapheme tokenizer / embedding table. Machine-level kinds go through modality-specific encoders (see §8 for the `Signal` trait and encoder registry).
 
-**One turn = one Signal.** Memory updates at segment boundaries. Kind cannot change mid-segment — to switch kind or speaker, emit a new `Signal`. This enforces structural cleanliness and preserves char-level grammatical agreement within each segment.
+**One turn = one Signal.** Memory updates at segment boundaries. Kind cannot change mid-segment — to switch kind or speaker/source, emit a new `Signal`. For natural-language kinds this also preserves char-level grammatical agreement within a segment (Korean postpositions, English articles, etc.).
 
-A/B in the self-play training setup are **agent roles**, not fixed speakers. A's `Reaction.external` stream feeds into B's `react(...)` input.
+A/B in the self-play training setup are **agent roles**, not fixed speakers. A's output `Reaction.segments` feeds into B's next `react(...)` call; caller-side filtering by `kind` chooses what to pass through (typically `Speech` and `Narration`, optionally `Data`).
 
-Includes non-dialogue uses: "read a book and generate an impression" is a `Reaction` whose `segments` can mix narration, action, speech, and thought from many characters.
+Includes non-dialogue uses: "read a book and generate an impression" is a `Reaction` whose `segments` can mix narration, speech, thought, action (tool calls to look up facts), and data (cover images, excerpts) from many characters / sources.
 
 ---
 
