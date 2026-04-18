@@ -40,7 +40,7 @@ from src.tensor import (
     _softmax_rows,
     _softplus,
 )
-from src.model.contracts import PlasticityUpdate, ReadStrategy
+from src.model.contracts import PathStrategy, PlasticityUpdate, ReadStrategy
 
 
 struct MemoryArrayBase:
@@ -111,6 +111,7 @@ struct MemoryArrayScratch:
     var d: Int
     var N: Int
     var _mlp_input: FloatStorage
+    var _errors: FloatStorage
     var _slot_input: FloatStorage
     var _hidden: FloatStorage
     var _slot_output: FloatStorage
@@ -134,6 +135,7 @@ struct MemoryArrayScratch:
         self.d = d
         var two_d = 2 * d
         self._mlp_input = _allocate_zeros(batch * N * two_d)
+        self._errors = _allocate_zeros(batch * N * d)
         self._slot_input = _allocate_zeros(batch * two_d)
         self._hidden = _allocate_zeros(batch * two_d)
         self._slot_output = _allocate_zeros(batch * d)
@@ -153,6 +155,9 @@ struct MemoryArrayScratch:
 
     fn mlp_input(self) -> Float3D:
         return _as_3d(self._mlp_input, self.batch, self.N, 2 * self.d)
+
+    fn errors(self) -> Float3D:
+        return _as_3d(self._errors, self.batch, self.N, self.d)
 
     fn slot_input(self) -> Float2D:
         return _as_2d(self._slot_input, self.batch, 2 * self.d)
@@ -204,6 +209,7 @@ struct MemoryArrayScratch:
 
     fn __del__(deinit self):
         self._mlp_input.free()
+        self._errors.free()
         self._slot_input.free()
         self._hidden.free()
         self._slot_output.free()
@@ -220,6 +226,28 @@ struct MemoryArrayScratch:
         self._attention_weights.free()
         self._projection_source.free()
         self._projection_target.free()
+
+
+@fieldwise_init
+struct DefaultPath(PathStrategy):
+    fn build_mlp_input(
+        self,
+        mlp_input: Float3D,
+        errors: Float3D,
+        v_0: Float2D,
+        slots: Float3D,
+        batch: Int, N: Int, d: Int,
+    ) raises:
+        # Concatenate the lower-level slot value with the current slot.
+        # `errors` is unused — default path has no predictive coding.
+        for b in range(batch):
+            for k in range(d):
+                mlp_input[b, 0, k] = v_0[b, k]
+                mlp_input[b, 0, d + k] = slots[b, 0, k]
+            for slot_index in range(1, N):
+                for k in range(d):
+                    mlp_input[b, slot_index, k] = slots[b, slot_index - 1, k]
+                    mlp_input[b, slot_index, d + k] = slots[b, slot_index, k]
 
 
 @fieldwise_init
@@ -264,22 +292,26 @@ struct NoOpPlasticity(PlasticityUpdate):
 
 
 struct HIRPA[
+    P: PathStrategy = DefaultPath,
     R: ReadStrategy = DefaultRead,
     U: PlasticityUpdate = NoOpPlasticity,
 ]:
     var base: MemoryArrayBase
     var scratch: MemoryArrayScratch
+    var path: Self.P
     var read: Self.R
     var plasticity: Self.U
 
     fn __init__(
         out self,
         d: Int, N: Int, T_ref: Float32, init_scale: Float32, batch: Int,
+        var path: Self.P,
         var read: Self.R,
         var plasticity: Self.U,
     ):
         self.base = MemoryArrayBase(d, N, T_ref, init_scale)
         self.scratch = MemoryArrayScratch(batch, N, d)
+        self.path = path^
         self.read = read^
         self.plasticity = plasticity^
 
@@ -297,7 +329,29 @@ struct HIRPA[
         var N = self.base.N
         var d = self.base.d
 
-        _run_slot_updates(self.base, self.scratch, v_0, slots, new_slots, turn_length)
+        _cumulative_softplus(self.scratch.gate_bias_cumulative(), self.base.gate_bias_raw(), N)
+        _cumulative_softplus(self.scratch.read_bias_cumulative(), self.base.read_bias_raw(), N)
+
+        self.path.build_mlp_input(
+            self.scratch.mlp_input(),
+            self.scratch.errors(),
+            v_0,
+            slots,
+            batch, N, d,
+        )
+        _run_slot_mlps(self.base, self.scratch)
+
+        var exponent = turn_length / self.base.T_ref
+        _compute_gate(
+            self.scratch.gate(), self.scratch.signals(),
+            self.scratch.gate_bias_cumulative(),
+            batch, N, exponent,
+        )
+        _apply_gated_update(
+            new_slots, slots, self.scratch.candidates(),
+            self.scratch.gate(), batch, N, d,
+        )
+
         _compute_attention(self.base, self.scratch, v_0, new_slots)
 
         self.read.read(
@@ -316,20 +370,6 @@ struct HIRPA[
             self.scratch.candidates(),
             batch, N, d,
         )
-
-
-fn _build_mlp_input(
-    mlp_input: Float3D, v_0: Float2D, slots: Float3D,
-    batch: Int, N: Int, d: Int,
-):
-    for b in range(batch):
-        for k in range(d):
-            mlp_input[b, 0, k] = v_0[b, k]
-            mlp_input[b, 0, d + k] = slots[b, 0, k]
-        for slot_index in range(1, N):
-            for k in range(d):
-                mlp_input[b, slot_index, k] = slots[b, slot_index - 1, k]
-                mlp_input[b, slot_index, d + k] = slots[b, slot_index, k]
 
 
 fn _compute_gate(
@@ -406,34 +446,6 @@ fn _project_keys(
         _extract_slot(source, slots, slot_index, batch, d)
         _matmul(target, source, base.W_k())
         _place_slot(scratch.key(), target, slot_index, batch, d)
-
-
-fn _run_slot_updates(
-    base: MemoryArrayBase,
-    scratch: MemoryArrayScratch,
-    v_0: Float2D,
-    slots: Float3D,
-    new_slots: Float3D,
-    turn_length: Float32,
-) raises:
-    var batch = scratch.batch
-    var N = base.N
-    var d = base.d
-
-    _cumulative_softplus(scratch.gate_bias_cumulative(), base.gate_bias_raw(), N)
-    _cumulative_softplus(scratch.read_bias_cumulative(), base.read_bias_raw(), N)
-
-    _build_mlp_input(scratch.mlp_input(), v_0, slots, batch, N, d)
-    _run_slot_mlps(base, scratch)
-
-    var exponent = turn_length / base.T_ref
-    _compute_gate(
-        scratch.gate(), scratch.signals(), scratch.gate_bias_cumulative(),
-        batch, N, exponent,
-    )
-    _apply_gated_update(
-        new_slots, slots, scratch.candidates(), scratch.gate(), batch, N, d,
-    )
 
 
 fn _compute_attention(
