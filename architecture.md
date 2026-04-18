@@ -51,64 +51,66 @@ The same primitive is **shared across two levels with tied weights**:
 - **Inner level**: within a turn, char processing (char → v_0 compression)
 - **Full weight sharing** (fractal; fall back to a hybrid if this fails)
 
-### 2.3 Update Rule (per slot i, per turn t)
+### 2.3 Update Rule (per slot $i$, per turn $t$)
 
 **Predictive Coding**:
-```
-predicted_{i-1}^t = Pred_i(v_i^t)
-error_{i-1}^t = v_{i-1}^t - predicted_{i-1}^t
-```
+
+$$\begin{aligned}
+\text{predicted}_{i-1}^t &= \text{Pred}_i(v_i^t) \\
+\text{error}_{i-1}^t &= v_{i-1}^t - \text{predicted}_{i-1}^t
+\end{aligned}$$
 
 **Hidden & candidate (per-slot MLP, shared)**:
-```
-h_i^t = silu(W^in · (error_{i-1}^t ⊕ v_i^t))     # 2d hidden
-cand_i^t = W^out · h_i^t                          # d-dim
-s_i^t = w^gate · h_i^t                            # scalar
-```
 
-**Neuromodulation**:
-```
-m^t = σ(f_mod(||errors||, global_context))        # global scalar
-```
+$$\begin{aligned}
+h_i^t &= \text{silu}(W^{\text{in}}_i \cdot (\text{error}_{i-1}^t \oplus v_i^t)) \in \mathbb{R}^{2d} \\
+\text{cand}_i^t &= W^{\text{out}}_i \cdot h_i^t \in \mathbb{R}^{d} \\
+s_i^t &= w^{\text{gate}}_i \cdot h_i^t \in \mathbb{R}
+\end{aligned}$$
 
-**Gate (base + turn-length scaling)**:
-```
-g_i_raw = σ(s_i^t - b_i) · m^t
-g_i^t = 1 - (1 - g_i_raw)^(T_t / T_ref)           # T_ref=128, length-proportional compound
-```
+**Neuromodulation** (global scalar):
+
+$$m^t = \sigma\bigl(f_{\text{mod}}(\|\text{errors}\|,\ \text{global\_context})\bigr) \in \mathbb{R}$$
+
+**Gate** (base $+$ turn-length scaling, $T_{\text{ref}} = 128$):
+
+$$\begin{aligned}
+g_{i,\text{raw}}^t &= \sigma(s_i^t - b_i) \cdot m^t \\
+g_i^t &= 1 - (1 - g_{i,\text{raw}}^t)^{T_t / T_{\text{ref}}}
+\end{aligned}$$
 
 **Hebbian fast weight**:
-```
-H_i^{t+1} = (1 - η_i) · H_i^t + η_i · m^t · (v_{i-1}^t ⊗ cand_i^t)
-```
+
+$$H_i^{t+1} = (1 - \eta_i) \cdot H_i^t + \eta_i \cdot m^t \cdot (v_{i-1}^t \otimes \text{cand}_i^t)$$
 
 **Slot update**:
-```
-v_i^{t+1} = (1 - g_i^t) · v_i^t + g_i^t · cand_i^t
-```
+
+$$v_i^{t+1} = (1 - g_i^t) \cdot v_i^t + g_i^t \cdot \text{cand}_i^t$$
 
 ### 2.4 Read (attention with fast weights)
 
-```
-q^t = W_q · v_0^t
-k_i^t = W_k · v_i^t
-attn_i^t = softmax_i((q^t · k_i^t) / √d + b_i^read)      # b_i^read monotone
-u_0^t = Σ_i attn_i^t · ((W_v + H_i^t) · v_i^t)            # slow + fast combined
-```
+$$\begin{aligned}
+q^t &= W_q \cdot v_0^t \\
+k_i^t &= W_k \cdot v_i^t \\
+\text{attn}_i^t &= \text{softmax}_i\!\left(\frac{q^t \cdot k_i^t}{\sqrt{d}} + b_i^{\text{read}}\right) \\
+u_0^t &= \sum_i \text{attn}_i^t \cdot \bigl((W_v + H_i^t) \cdot v_i^t\bigr)
+\end{aligned}$$
+
+Monotone $b_i^{\text{read}}$ gives the read a structural preference; the fused $W_v + H_i^t$ combines slow and fast weights.
 
 ### 2.5 Hierarchy Induction (three simultaneous mechanisms)
 
-- **(β)** Write path is strictly upward: `v_0 → v_1 → ... → v_N`
-- **(ε)** Read weights are monotone: `b_i^read` grows with slot index
-- **Gate bias** `b_i` monotonically increasing (cumulative-sum hard constraint)
+- **(β)** Write path is strictly upward: $v_0 \to v_1 \to \cdots \to v_N$.
+- **(ε)** Read weights are monotone: $b_i^{\text{read}}$ grows with slot index.
+- **Gate bias** $b_i$ monotonically increasing (cumulative-sum hard constraint).
 
 ### 2.6 Sleep / Consolidation Phase
 
 Every 1000 steps, an offline phase:
-1. Generate replay sequence (from shallow slots and H)
-2. Gradient step on slow weights using the replay
-3. Fast → slow distillation: `W_v += α · avg(H_i)`, `H_i ← (1-β)·H_i`
-4. Partial reset of shallow slots
+1. Generate replay sequence (from shallow slots and $H$).
+2. Gradient step on slow weights using the replay.
+3. Fast → slow distillation: $W_v \mathrel{+}= \alpha \cdot \text{avg}(H_i)$, $H_i \leftarrow (1-\beta) \cdot H_i$.
+4. Partial reset of shallow slots.
 
 ### 2.7 Recursive Chain-of-Thought (Snapshot-Restore)
 

@@ -51,64 +51,66 @@ State: v = [v_0, v_1, v_2, ..., v_8],  v_i ∈ ℝ^d,  d=1024
 - **Inner level**: 턴 내부 char 처리 (char → v_0 압축)
 - **가중치 완전 공유** (fractal, 실패 시 하이브리드 fallback)
 
-### 2.3 Update Rule (per slot i, per turn t)
+### 2.3 Update Rule (슬롯 $i$, 턴 $t$ 기준)
 
 **Predictive Coding**:
-```
-predicted_{i-1}^t = Pred_i(v_i^t)
-error_{i-1}^t = v_{i-1}^t - predicted_{i-1}^t
-```
 
-**Hidden & candidate (slot별 MLP, 공유)**:
-```
-h_i^t = silu(W^in · (error_{i-1}^t ⊕ v_i^t))     # 2d hidden
-cand_i^t = W^out · h_i^t                          # d-dim
-s_i^t = w^gate · h_i^t                            # 스칼라
-```
+$$\begin{aligned}
+\text{predicted}_{i-1}^t &= \text{Pred}_i(v_i^t) \\
+\text{error}_{i-1}^t &= v_{i-1}^t - \text{predicted}_{i-1}^t
+\end{aligned}$$
 
-**Neuromodulation**:
-```
-m^t = σ(f_mod(||errors||, global_context))        # global 스칼라
-```
+**Hidden & candidate** (slot별 MLP, 공유):
 
-**Gate (기본 + 턴 길이 비례)**:
-```
-g_i_raw = σ(s_i^t - b_i) · m^t
-g_i^t = 1 - (1 - g_i_raw)^(T_t / T_ref)          # T_ref=128, 길이 비례 compound
-```
+$$\begin{aligned}
+h_i^t &= \text{silu}(W^{\text{in}}_i \cdot (\text{error}_{i-1}^t \oplus v_i^t)) \in \mathbb{R}^{2d} \\
+\text{cand}_i^t &= W^{\text{out}}_i \cdot h_i^t \in \mathbb{R}^{d} \\
+s_i^t &= w^{\text{gate}}_i \cdot h_i^t \in \mathbb{R}
+\end{aligned}$$
+
+**Neuromodulation** (global 스칼라):
+
+$$m^t = \sigma\bigl(f_{\text{mod}}(\|\text{errors}\|,\ \text{global\_context})\bigr) \in \mathbb{R}$$
+
+**Gate** (기본 + 턴 길이 비례, $T_{\text{ref}} = 128$):
+
+$$\begin{aligned}
+g_{i,\text{raw}}^t &= \sigma(s_i^t - b_i) \cdot m^t \\
+g_i^t &= 1 - (1 - g_{i,\text{raw}}^t)^{T_t / T_{\text{ref}}}
+\end{aligned}$$
 
 **Hebbian fast weight**:
-```
-H_i^{t+1} = (1 - η_i) · H_i^t + η_i · m^t · (v_{i-1}^t ⊗ cand_i^t)
-```
+
+$$H_i^{t+1} = (1 - \eta_i) \cdot H_i^t + \eta_i \cdot m^t \cdot (v_{i-1}^t \otimes \text{cand}_i^t)$$
 
 **Slot update**:
-```
-v_i^{t+1} = (1 - g_i^t) · v_i^t + g_i^t · cand_i^t
-```
+
+$$v_i^{t+1} = (1 - g_i^t) \cdot v_i^t + g_i^t \cdot \text{cand}_i^t$$
 
 ### 2.4 Read (attention with fast weights)
 
-```
-q^t = W_q · v_0^t
-k_i^t = W_k · v_i^t
-attn_i^t = softmax_i((q^t · k_i^t) / √d + b_i^read)      # b_i^read 단조
-u_0^t = Σ_i attn_i^t · ((W_v + H_i^t) · v_i^t)            # slow + fast 결합
-```
+$$\begin{aligned}
+q^t &= W_q \cdot v_0^t \\
+k_i^t &= W_k \cdot v_i^t \\
+\text{attn}_i^t &= \text{softmax}_i\!\left(\frac{q^t \cdot k_i^t}{\sqrt{d}} + b_i^{\text{read}}\right) \\
+u_0^t &= \sum_i \text{attn}_i^t \cdot \bigl((W_v + H_i^t) \cdot v_i^t\bigr)
+\end{aligned}$$
+
+$b_i^{\text{read}}$ 단조, $W_v + H_i^t$가 slow와 fast weight를 결합.
 
 ### 2.5 Hierarchy Induction (3 메커니즘 동시)
 
-- **(β)** 쓰기 경로 일방향 상행: `v_0 → v_1 → ... → v_N`
-- **(ε)** 읽기 가중치 단조: `b_i^read` 뒤 슬롯일수록 큼
-- **게이트 bias** `b_i` 단조 증가 (누적합 hard constraint)
+- **(β)** 쓰기 경로 일방향 상행: $v_0 \to v_1 \to \cdots \to v_N$.
+- **(ε)** 읽기 가중치 단조: $b_i^{\text{read}}$ 뒤 슬롯일수록 큼.
+- **게이트 bias** $b_i$ 단조 증가 (누적합 hard constraint).
 
 ### 2.6 Sleep/Consolidation Phase
 
 매 1000 step마다 오프라인 단계:
-1. Replay sequence 생성 (얕은 슬롯·H로)
-2. Replay로 slow weights gradient step
-3. Fast → slow 증류: `W_v += α · avg(H_i)`, `H_i ← (1-β)·H_i`
-4. 얕은 슬롯 부분 reset
+1. Replay sequence 생성 (얕은 슬롯·$H$로).
+2. Replay로 slow weights gradient step.
+3. Fast → slow 증류: $W_v \mathrel{+}= \alpha \cdot \text{avg}(H_i)$, $H_i \leftarrow (1-\beta) \cdot H_i$.
+4. 얕은 슬롯 부분 reset.
 
 ### 2.7 Recursive Chain-of-Thought (Snapshot-Restore)
 
