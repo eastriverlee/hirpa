@@ -21,7 +21,8 @@ dist/
 pip-wheel-metadata/
 
 # IDE
-.vscode/
+.vscode/*
+!.vscode/settings.json
 .idea/
 *.swp
 *.swo
