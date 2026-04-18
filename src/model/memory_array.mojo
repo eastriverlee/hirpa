@@ -40,7 +40,12 @@ from src.tensor import (
     _softmax_rows,
     _softplus,
 )
-from src.model.contracts import PathStrategy, PlasticityUpdate, ReadStrategy
+from src.model.contracts import (
+    GateModulator,
+    PathStrategy,
+    PlasticityUpdate,
+    ReadStrategy,
+)
 
 
 struct MemoryArrayBase:
@@ -128,6 +133,7 @@ struct MemoryArrayScratch:
     var _attention_weights: FloatStorage
     var _projection_source: FloatStorage
     var _projection_target: FloatStorage
+    var _modulation: FloatStorage
 
     fn __init__(out self, batch: Int, N: Int, d: Int):
         self.batch = batch
@@ -152,6 +158,7 @@ struct MemoryArrayScratch:
         self._attention_weights = _allocate_zeros(batch * N)
         self._projection_source = _allocate_zeros(batch * d)
         self._projection_target = _allocate_zeros(batch * d)
+        self._modulation = _allocate_zeros(batch)
 
     fn mlp_input(self) -> Float3D:
         return _as_3d(self._mlp_input, self.batch, self.N, 2 * self.d)
@@ -207,6 +214,9 @@ struct MemoryArrayScratch:
     fn projection_target(self) -> Float2D:
         return _as_2d(self._projection_target, self.batch, self.d)
 
+    fn modulation(self) -> Float1D:
+        return _as_1d(self._modulation, self.batch)
+
     fn __del__(deinit self):
         self._mlp_input.free()
         self._errors.free()
@@ -226,6 +236,7 @@ struct MemoryArrayScratch:
         self._attention_weights.free()
         self._projection_source.free()
         self._projection_target.free()
+        self._modulation.free()
 
 
 @fieldwise_init
@@ -248,6 +259,20 @@ struct DefaultPath(PathStrategy):
                 for k in range(d):
                     mlp_input[b, slot_index, k] = slots[b, slot_index - 1, k]
                     mlp_input[b, slot_index, d + k] = slots[b, slot_index, k]
+
+
+@fieldwise_init
+struct DefaultGate(GateModulator):
+    fn compute(
+        self,
+        modulation: Float1D,
+        errors: Float3D,
+        v_0: Float2D,
+        batch: Int, N: Int, d: Int,
+    ) raises:
+        # Identity modulator: m = 1 for every batch sample.
+        for b in range(batch):
+            modulation[b] = Float32(1.0)
 
 
 @fieldwise_init
@@ -286,6 +311,7 @@ struct NoOpPlasticity(PlasticityUpdate):
         v_0: Float2D,
         slots: Float3D,
         candidates: Float3D,
+        modulation: Float1D,
         batch: Int, N: Int, d: Int,
     ) raises:
         pass
@@ -293,12 +319,14 @@ struct NoOpPlasticity(PlasticityUpdate):
 
 struct HIRPA[
     P: PathStrategy = DefaultPath,
+    G: GateModulator = DefaultGate,
     R: ReadStrategy = DefaultRead,
     U: PlasticityUpdate = NoOpPlasticity,
 ]:
     var base: MemoryArrayBase
     var scratch: MemoryArrayScratch
     var path: Self.P
+    var gate: Self.G
     var read: Self.R
     var plasticity: Self.U
 
@@ -306,12 +334,14 @@ struct HIRPA[
         out self,
         d: Int, N: Int, T_ref: Float32, init_scale: Float32, batch: Int,
         var path: Self.P,
+        var gate: Self.G,
         var read: Self.R,
         var plasticity: Self.U,
     ):
         self.base = MemoryArrayBase(d, N, T_ref, init_scale)
         self.scratch = MemoryArrayScratch(batch, N, d)
         self.path = path^
+        self.gate = gate^
         self.read = read^
         self.plasticity = plasticity^
 
@@ -341,10 +371,18 @@ struct HIRPA[
         )
         _run_slot_mlps(self.base, self.scratch)
 
+        self.gate.compute(
+            self.scratch.modulation(),
+            self.scratch.errors(),
+            v_0,
+            batch, N, d,
+        )
+
         var exponent = turn_length / self.base.T_ref
         _compute_gate(
             self.scratch.gate(), self.scratch.signals(),
             self.scratch.gate_bias_cumulative(),
+            self.scratch.modulation(),
             batch, N, exponent,
         )
         _apply_gated_update(
@@ -368,18 +406,22 @@ struct HIRPA[
             v_0,
             slots,
             self.scratch.candidates(),
+            self.scratch.modulation(),
             batch, N, d,
         )
 
 
 fn _compute_gate(
     gate: Float2D, signal: Float2D, gate_bias_cumulative: Float1D,
+    modulation: Float1D,
     batch: Int, N: Int, exponent: Float32,
 ):
     for b in range(batch):
+        var m_b = modulation[b][0]
         for slot_index in range(N):
             var raw = _sigmoid(signal[b, slot_index][0] - gate_bias_cumulative[slot_index][0])
-            gate[b, slot_index] = Float32(1.0) - pow(Float32(1.0) - raw, exponent)
+            var gated_raw = raw * m_b
+            gate[b, slot_index] = Float32(1.0) - pow(Float32(1.0) - gated_raw, exponent)
 
 
 fn _apply_gated_update(

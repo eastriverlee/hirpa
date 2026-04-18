@@ -19,6 +19,7 @@ from src.tensor import (
     Layout4D,
 )
 from src.model.memory_array import (
+    DefaultGate,
     DefaultPath,
     DefaultRead,
     HIRPA,
@@ -82,6 +83,7 @@ def test_forward_with_pc_runs() raises:
     var model = HIRPA[P=PredictivePath](
         d, N, Float32(8.0), Float32(0.02), batch,
         PredictivePath(batch, N, d, Float32(0.02)),
+        DefaultGate(),
         DefaultRead(),
         NoOpPlasticity(),
     )
@@ -138,12 +140,13 @@ def test_pc_differs_from_default() raises:
     seed(11)
     var default_model = HIRPA(
         d, N, Float32(8.0), Float32(0.02), batch,
-        DefaultPath(), DefaultRead(), NoOpPlasticity(),
+        DefaultPath(), DefaultGate(), DefaultRead(), NoOpPlasticity(),
     )
     seed(11)
     var pc_model = HIRPA[P=PredictivePath](
         d, N, Float32(8.0), Float32(0.02), batch,
         PredictivePath(batch, N, d, Float32(0.02)),
+        DefaultGate(),
         DefaultRead(),
         NoOpPlasticity(),
     )
@@ -197,6 +200,7 @@ def test_pc_plus_hebbian_composes() raises:
     ](
         d, N, Float32(8.0), Float32(0.02), batch,
         PredictivePath(batch, N, d, Float32(0.02)),
+        DefaultGate(),
         HebbianRead(),
         HebbianPlasticity(N),
     )

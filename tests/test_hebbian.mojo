@@ -19,6 +19,7 @@ from src.tensor import (
     Layout4D,
 )
 from src.model.memory_array import (
+    DefaultGate,
     DefaultPath,
     DefaultRead,
     HIRPA,
@@ -92,7 +93,7 @@ def test_forward_with_hebbian_runs() raises:
     seed(0)
     var model = HIRPA[R=HebbianRead, U=HebbianPlasticity](
         d, N, Float32(8.0), Float32(0.02), batch,
-        DefaultPath(), HebbianRead(), HebbianPlasticity(N),
+        DefaultPath(), DefaultGate(), HebbianRead(), HebbianPlasticity(N),
     )
 
     var v_0_storage = _allocate(batch * d)
@@ -153,12 +154,12 @@ def test_hebbian_read_matches_base_when_H_is_zero() raises:
     seed(2)
     var base_model = HIRPA(
         d, N, Float32(8.0), Float32(0.02), batch,
-        DefaultPath(), DefaultRead(), NoOpPlasticity(),
+        DefaultPath(), DefaultGate(), DefaultRead(), NoOpPlasticity(),
     )
     seed(2)
     var hebbian_model = HIRPA[R=HebbianRead, U=HebbianPlasticity](
         d, N, Float32(8.0), Float32(0.02), batch,
-        DefaultPath(), HebbianRead(), HebbianPlasticity(N),
+        DefaultPath(), DefaultGate(), HebbianRead(), HebbianPlasticity(N),
     )
 
     base_model.forward(
@@ -223,12 +224,12 @@ def test_hebbian_read_differs_when_H_is_nonzero() raises:
     seed(4)
     var base_model = HIRPA(
         d, N, Float32(8.0), Float32(0.02), batch,
-        DefaultPath(), DefaultRead(), NoOpPlasticity(),
+        DefaultPath(), DefaultGate(), DefaultRead(), NoOpPlasticity(),
     )
     seed(4)
     var hebbian_model = HIRPA[R=HebbianRead, U=HebbianPlasticity](
         d, N, Float32(8.0), Float32(0.02), batch,
-        DefaultPath(), HebbianRead(), HebbianPlasticity(N),
+        DefaultPath(), DefaultGate(), HebbianRead(), HebbianPlasticity(N),
     )
 
     base_model.forward(
@@ -272,7 +273,7 @@ def test_hebbian_update_produces_rank_one_increment() raises:
     seed(5)
     var model = HIRPA[R=HebbianRead, U=HebbianPlasticity](
         d, N, Float32(8.0), Float32(0.02), batch,
-        DefaultPath(), HebbianRead(), HebbianPlasticity(N),
+        DefaultPath(), DefaultGate(), HebbianRead(), HebbianPlasticity(N),
     )
 
     var v_0_storage = _allocate(batch * d)

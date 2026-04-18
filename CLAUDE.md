@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **HIerarchical Recursive Plastic Architecture** — a 0.5–0.8B non-transformer LM trained from scratch, char-level across 7 languages, with a brain-inspired memory array instead of attention. Full design in `architecture.md` (English primary) / `architecture.ko.md` (Korean). Design discussion archives live in `ideas/`.
 
-Implementation currently sits at **Milestone 2b** — memory array primitive + Hebbian fast weights + Predictive Coding, wired through a trait-composed `HIRPA[P, R, U]` struct. Subsequent milestones layer Neuromodulation → Sleep, then encoder/decoder, then the 4-phase training pipeline (Autoencoder → MLE → GAN → Self-play). See `architecture.md` §9.2. Milestones are deliverable-driven; there are no time estimates and the doc deliberately avoids week/month wording.
+Implementation currently sits at **Milestone 2c** — memory array primitive + Hebbian fast weights + Predictive Coding + Neuromodulation, wired through a trait-composed `HIRPA[P, G, R, U]` struct. Subsequent milestones layer Sleep, then encoder/decoder, then the 4-phase training pipeline (Autoencoder → MLE → GAN → Self-play). See `architecture.md` §9.2. Milestones are deliverable-driven; there are no time estimates and the doc deliberately avoids week/month wording.
 
 ## Behavioral rules (load-bearing, read first)
 
@@ -32,7 +32,8 @@ Everything runs through `pixi`. Don't invoke `mojo` directly — it won't find M
 # Run Mojo tests
 pixi run mojo run -I . tests/test_memory_array.mojo        # base HIRPA[] — 4 tests
 pixi run mojo run -I . tests/test_hebbian.mojo             # Hebbian variant — 4 tests
-pixi run mojo run -I . tests/test_predictive.mojo   # PC variant — 3 tests
+pixi run mojo run -I . tests/test_predictive.mojo          # PC variant — 3 tests
+pixi run mojo run -I . tests/test_neuromodulation.mojo     # Neuromod variant — 4 tests
 
 # Run a single Mojo file
 pixi run mojo run -I . path/to/file.mojo
@@ -54,15 +55,16 @@ src/
   tensor.mojo                     # shared types + generic kernels (project-agnostic)
   model/
     contracts.mojo                # traits: PathStrategy, ReadStrategy, PlasticityUpdate
-    memory_array.mojo             # MemoryArrayBase, MemoryArrayScratch, DefaultPath, DefaultRead, NoOpPlasticity, HIRPA[P,R,U]
+    memory_array.mojo             # MemoryArrayBase, MemoryArrayScratch, DefaultPath, DefaultGate, DefaultRead, NoOpPlasticity, HIRPA[P,G,R,U]
     brain/
       hebbian.mojo                # HebbianRead (ReadStrategy) + HebbianPlasticity (PlasticityUpdate)
-      predictive.mojo      # PredictivePath (PathStrategy) with per-slot W_pred_i
+      predictive.mojo             # PredictivePath (PathStrategy) with per-slot W_pred_i
+      neuromodulation.mojo        # NeuromodGate (GateModulator) with f_mod MLP
 ```
 
 **LayoutTensor-first.** `LayoutTensor` is the primary abstraction for all kernels. Raw `UnsafePointer` storage is **only** held inside `MemoryArrayBase`, `MemoryArrayScratch`, and feature strategies (e.g. `HebbianPlasticity._eta_raw_storage`). Every kernel takes `LayoutTensor` values. Do not pass pointers around in new code.
 
-**Trait-composed forward.** `HIRPA[P: PathStrategy = DefaultPath, R: ReadStrategy = DefaultRead, U: PlasticityUpdate = NoOpPlasticity]` owns `base: MemoryArrayBase`, `scratch: MemoryArrayScratch`, `path: P`, `read: R`, `plasticity: U`. A single `forward(v_0, slots, new_slots, hebbian_in, hebbian_out, u_0, turn_length)` runs the fixed phase sequence and dispatches the **path** (MLP-input construction), **read** (u_0 from attention), and **plasticity update** (post-turn fast-weight write) hooks to the strategies. When using defaults, callers pass a dummy `Float4D` view (`_as_4d(single_float_storage, 1,1,1,1)`) for the hebbian tensors — `DefaultRead` and `NoOpPlasticity` ignore them.
+**Trait-composed forward.** `HIRPA[P: PathStrategy = DefaultPath, G: GateModulator = DefaultGate, R: ReadStrategy = DefaultRead, U: PlasticityUpdate = NoOpPlasticity]` owns `base: MemoryArrayBase`, `scratch: MemoryArrayScratch`, `path: P`, `gate: G`, `read: R`, `plasticity: U`. A single `forward(v_0, slots, new_slots, hebbian_in, hebbian_out, u_0, turn_length)` runs the fixed phase sequence and dispatches the **path** (MLP-input construction), **gate modulation** (`m^t` scalar that scales raw gate and Hebbian writes), **read** (u_0 from attention), and **plasticity update** (post-turn fast-weight write) hooks to the strategies. When using defaults, callers pass a dummy `Float4D` view (`_as_4d(single_float_storage, 1,1,1,1)`) for the hebbian tensors — `DefaultRead` and `NoOpPlasticity` ignore them.
 
 **Constructing a model:**
 
@@ -70,25 +72,35 @@ src/
 # Base model (no brain features)
 var model = HIRPA(
     d, N, T_ref, init_scale, batch,
-    DefaultPath(), DefaultRead(), NoOpPlasticity(),
+    DefaultPath(), DefaultGate(), DefaultRead(), NoOpPlasticity(),
 )
 
 # M2a Hebbian
 var model = HIRPA[R=HebbianRead, U=HebbianPlasticity](
     d, N, T_ref, init_scale, batch,
-    DefaultPath(), HebbianRead(), HebbianPlasticity(N),
+    DefaultPath(), DefaultGate(), HebbianRead(), HebbianPlasticity(N),
 )
 
 # M2b PC
 var model = HIRPA[P=PredictivePath](
     d, N, T_ref, init_scale, batch,
-    PredictivePath(batch, N, d, init_scale), DefaultRead(), NoOpPlasticity(),
+    PredictivePath(batch, N, d, init_scale), DefaultGate(), DefaultRead(), NoOpPlasticity(),
 )
 
-# M2a + M2b (Hebbian on top of PC-transformed input)
-var model = HIRPA[P=PredictivePath, R=HebbianRead, U=HebbianPlasticity](
+# M2c Neuromod (on top of PC so errors are available)
+var model = HIRPA[P=PredictivePath, G=NeuromodGate](
     d, N, T_ref, init_scale, batch,
-    PredictivePath(batch, N, d, init_scale), HebbianRead(), HebbianPlasticity(N),
+    PredictivePath(batch, N, d, init_scale),
+    NeuromodGate(batch, N, d, init_scale),
+    DefaultRead(), NoOpPlasticity(),
+)
+
+# M2a + M2b + M2c (full brain-feature stack)
+var model = HIRPA[P=PredictivePath, G=NeuromodGate, R=HebbianRead, U=HebbianPlasticity](
+    d, N, T_ref, init_scale, batch,
+    PredictivePath(batch, N, d, init_scale),
+    NeuromodGate(batch, N, d, init_scale),
+    HebbianRead(), HebbianPlasticity(N),
 )
 ```
 
@@ -98,10 +110,11 @@ var model = HIRPA[P=PredictivePath, R=HebbianRead, U=HebbianPlasticity](
 1. `_cumulative_softplus` reparameterizes `gate_bias_raw` and `read_bias_raw` into monotone cumulative biases (hard-enforced slot-index monotonicity, not a regularizer).
 2. **Path hook** — `path.build_mlp_input(...)` dispatches to `DefaultPath` (`concat(v_prev, v_i)`) or `PredictivePath` (`concat(error_{i-1}, v_i)` where `error_{i-1} = v_{i-1} - v_i @ W_pred_i`). Errors are also written to the shared `scratch.errors()` buffer so future Neuromodulation can read them.
 3. `_run_slot_mlps` iterates per-slot — each slot owns its own `W_in`/`W_out`/`w_gate` (fractal primitive at slot granularity).
-4. `_compute_gate` + `_apply_gated_update` produce `new_slots` with length-compounded gate `g = 1 - (1 - g_raw)^(T_t / T_ref)`.
-5. `_compute_attention` (Q·K + softmax) produces attention weights.
-6. **Read hook** — `read.read(...)` dispatches to `DefaultRead` (`W_v · v`) or `HebbianRead` (`(W_v + H) · v`).
-7. **Plasticity hook** — `plasticity.update(...)` dispatches to `NoOpPlasticity` (empty) or `HebbianPlasticity` (rank-1 outer product on H).
+4. **Gate modulation hook** — `gate.compute(...)` dispatches to `DefaultGate` (m=1) or `NeuromodGate` (`m^t = σ(f_mod(||errors||, ||v_0||))`, a 2-layer MLP on per-slot error norms and external-input norm).
+5. `_compute_gate` + `_apply_gated_update` produce `new_slots` with modulated, length-compounded gate `g = 1 - (1 - σ(s - b)·m^t)^(T_t / T_ref)`.
+6. `_compute_attention` (Q·K + softmax) produces attention weights.
+7. **Read hook** — `read.read(...)` dispatches to `DefaultRead` (`W_v · v`) or `HebbianRead` (`(W_v + H) · v`).
+8. **Plasticity hook** — `plasticity.update(...)` dispatches to `NoOpPlasticity` (empty) or `HebbianPlasticity` (rank-1 outer product on H, scaled by `m^t`).
 
 **Adding a new brain feature (pattern for M2b/c/d):**
 1. Create a new file under `src/model/brain/`, e.g. `predictive.mojo`.
@@ -117,6 +130,7 @@ Three test files, each with its own `TestSuite`:
 - `tests/test_memory_array.mojo` — exercises `HIRPA[]` (defaults). 4 tests: forward runs, `T_t=0` leaves slots unchanged, longer turns produce more drift, alternate `d`/`N`/`T_ref` configs work.
 - `tests/test_hebbian.mojo` — exercises `HIRPA[R=HebbianRead, U=HebbianPlasticity]`. 4 tests: forward runs, H=0 matches base read numerically (proves Hebbian read is a superset of Default), H≠0 diverges, Hebbian update from H=0 produces nonzero H_out.
 - `tests/test_predictive.mojo` — exercises `HIRPA[P=PredictivePath]` and the PC+Hebbian composition. 3 tests: forward runs, PC diverges from Default (u_0 differs by > 1e-3), PC+Hebbian composition runs finite.
+- `tests/test_neuromodulation.mojo` — exercises `HIRPA[P=PredictivePath, G=NeuromodGate, ...]`. 4 tests: forward runs, NeuromodGate diverges from DefaultGate, modulation stays in [0, 1], full 4-way composition (PC + Neuromod + Hebbian) runs finite.
 
 Each test allocates `FloatStorage` directly (no tensor library), instantiates a `HIRPA[]` variant, calls `.forward(...)`, then frees. Re-seed `random.seed()` before each `HIRPA` construction when you want two variants to share identical base parameters (see the `H=0` equivalence test).
 

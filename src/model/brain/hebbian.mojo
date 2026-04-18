@@ -93,13 +93,20 @@ struct HebbianPlasticity(PlasticityUpdate):
         v_0: Float2D,
         slots: Float3D,
         candidates: Float3D,
+        modulation: Float1D,
         batch: Int, N: Int, d: Int,
     ) raises:
+        # Architecture §2.3:
+        #     H_i ← (1 - η_i) · H_i + η_i · m^t · (v_{i-1} ⊗ cand_i)
+        # Retention keeps its η factor only (unmodulated decay); write strength
+        # carries the m^t scaling so low neuromodulation suppresses new writes
+        # while slow decay continues.
         var eta_raw = self.eta_raw()
         for slot_index in range(N):
             var eta = _sigmoid(eta_raw[slot_index][0])
             var retention = Float32(1.0) - eta
             for b in range(batch):
+                var write_strength = eta * modulation[b][0]
                 for input_index in range(d):
                     var v_prev_value = _previous_slot_value(
                         v_0, slots, b, slot_index, input_index,
@@ -107,5 +114,5 @@ struct HebbianPlasticity(PlasticityUpdate):
                     for output_index in range(d):
                         hebbian_out[b, slot_index, input_index, output_index] = (
                             retention * hebbian_in[b, slot_index, input_index, output_index][0]
-                            + eta * v_prev_value * candidates[b, slot_index, output_index][0]
+                            + write_strength * v_prev_value * candidates[b, slot_index, output_index][0]
                         )

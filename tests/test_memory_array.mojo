@@ -19,6 +19,7 @@ from src.tensor import (
     Layout4D,
 )
 from src.model.memory_array import (
+    DefaultGate,
     DefaultPath,
     DefaultRead,
     HIRPA,
@@ -77,7 +78,7 @@ def test_forward_runs() raises:
     var N = 4
     var d = 16
     seed(0)
-    var model = HIRPA(d, N, Float32(8.0), Float32(0.02), batch, DefaultPath(), DefaultRead(), NoOpPlasticity())
+    var model = HIRPA(d, N, Float32(8.0), Float32(0.02), batch, DefaultPath(), DefaultGate(), DefaultRead(), NoOpPlasticity())
 
     var v_0_storage = _allocate(batch * d)
     var slots_storage = _allocate(batch * N * d)
@@ -113,7 +114,7 @@ def test_gate_zero_preserves_slots() raises:
     var N = 4
     var d = 16
     seed(1)
-    var model = HIRPA(d, N, Float32(8.0), Float32(0.02), batch, DefaultPath(), DefaultRead(), NoOpPlasticity())
+    var model = HIRPA(d, N, Float32(8.0), Float32(0.02), batch, DefaultPath(), DefaultGate(), DefaultRead(), NoOpPlasticity())
 
     var v_0_storage = _allocate(batch * d)
     var slots_storage = _allocate(batch * N * d)
@@ -151,7 +152,7 @@ def test_longer_turn_updates_more() raises:
     var N = 4
     var d = 16
     seed(2)
-    var model = HIRPA(d, N, Float32(8.0), Float32(0.02), batch, DefaultPath(), DefaultRead(), NoOpPlasticity())
+    var model = HIRPA(d, N, Float32(8.0), Float32(0.02), batch, DefaultPath(), DefaultGate(), DefaultRead(), NoOpPlasticity())
 
     var v_0_storage = _allocate(batch * d)
     var slots_storage = _allocate(batch * N * d)
@@ -203,7 +204,7 @@ def test_configurable_dims() raises:
     var N = 3
     var d = 8
     seed(3)
-    var model = HIRPA(d, N, Float32(4.0), Float32(0.02), batch, DefaultPath(), DefaultRead(), NoOpPlasticity())
+    var model = HIRPA(d, N, Float32(4.0), Float32(0.02), batch, DefaultPath(), DefaultGate(), DefaultRead(), NoOpPlasticity())
 
     var v_0_storage = _allocate(batch * d)
     var slots_storage = _allocate(batch * N * d)
