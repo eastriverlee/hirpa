@@ -19,21 +19,30 @@ from layout import Layout, LayoutTensor, UNKNOWN_VALUE
 from layout.runtime_layout import RuntimeLayout
 from linalg.matmul import matmul
 
+from src.model.brain_features import read_with_hebbian, update_hebbian_weights
+
 
 comptime F32 = DType.float32
 
 comptime Layout1D = Layout.row_major(UNKNOWN_VALUE)
 comptime Layout2D = Layout.row_major(UNKNOWN_VALUE, UNKNOWN_VALUE)
 comptime Layout3D = Layout.row_major(UNKNOWN_VALUE, UNKNOWN_VALUE, UNKNOWN_VALUE)
+comptime Layout4D = Layout.row_major(
+    UNKNOWN_VALUE, UNKNOWN_VALUE, UNKNOWN_VALUE, UNKNOWN_VALUE
+)
 
 comptime Runtime1D = RuntimeLayout[Layout1D]
 comptime Runtime2D = RuntimeLayout[Layout2D]
 comptime Runtime3D = RuntimeLayout[Layout3D]
+comptime Runtime4D = RuntimeLayout[Layout4D]
 
 comptime Float1D = LayoutTensor[F32, Layout1D, MutExternalOrigin]
 comptime Float2D = LayoutTensor[F32, Layout2D, MutExternalOrigin]
 comptime Float3D = LayoutTensor[F32, Layout3D, MutExternalOrigin]
+comptime Float4D = LayoutTensor[F32, Layout4D, MutExternalOrigin]
 comptime FloatStorage = UnsafePointer[Scalar[F32], MutExternalOrigin]
+
+comptime HEBBIAN_ETA_INIT_RAW = Float32(-4.595)  # sigmoid(-4.595) ≈ 0.01
 
 
 fn _as_1d(storage: FloatStorage, length: Int) -> Float1D:
@@ -46,6 +55,12 @@ fn _as_2d(storage: FloatStorage, rows: Int, cols: Int) -> Float2D:
 
 fn _as_3d(storage: FloatStorage, depth: Int, rows: Int, cols: Int) -> Float3D:
     return Float3D(storage, Runtime3D.row_major(IndexList[3](depth, rows, cols)))
+
+
+fn _as_4d(
+    storage: FloatStorage, a: Int, b: Int, c: Int, d: Int,
+) -> Float4D:
+    return Float4D(storage, Runtime4D.row_major(IndexList[4](a, b, c, d)))
 
 
 fn _offset_1d(storage: FloatStorage, index: Int, length: Int) -> Float1D:
@@ -71,6 +86,13 @@ fn _allocate_normal(count: Int, scale: Float32) -> FloatStorage:
         var uniform = Float32(random_float64(0.0, 1.0))
         var centered = uniform * Float32(2.0) - Float32(1.0)
         storage[index] = centered * scale
+    return storage
+
+
+fn _allocate_filled(count: Int, value: Float32) -> FloatStorage:
+    var storage = alloc[Scalar[F32]](count)
+    for index in range(count):
+        storage[index] = value
     return storage
 
 
@@ -227,6 +249,7 @@ struct MemoryArrayState:
     var _W_k_storage: FloatStorage
     var _W_v_storage: FloatStorage
     var _read_bias_storage: FloatStorage
+    var _eta_raw_storage: FloatStorage
 
     fn __init__(out self, d: Int, N: Int, T_ref: Float32, init_scale: Float32):
         self.d = d
@@ -241,6 +264,7 @@ struct MemoryArrayState:
         self._W_k_storage = _allocate_normal(d * d, init_scale)
         self._W_v_storage = _allocate_normal(d * d, init_scale)
         self._read_bias_storage = _allocate_zeros(N)
+        self._eta_raw_storage = _allocate_filled(N, HEBBIAN_ETA_INIT_RAW)
 
     fn W_in(self, slot_index: Int) -> Float2D:
         var two_d = 2 * self.d
@@ -267,6 +291,9 @@ struct MemoryArrayState:
     fn W_v(self) -> Float2D:
         return _as_2d(self._W_v_storage, self.d, self.d)
 
+    fn eta_raw(self) -> Float1D:
+        return _as_1d(self._eta_raw_storage, self.N)
+
     fn __del__(deinit self):
         self._W_in_storage.free()
         self._W_out_storage.free()
@@ -276,6 +303,7 @@ struct MemoryArrayState:
         self._W_k_storage.free()
         self._W_v_storage.free()
         self._read_bias_storage.free()
+        self._eta_raw_storage.free()
 
 
 struct MemoryArrayScratch:
@@ -417,8 +445,8 @@ fn _run_slot_mlps(
             signals[b, slot_index] = slot_signal[b]
 
 
-fn _project_keys_and_values(
-    state: MemoryArrayState, scratch: MemoryArrayScratch, new_slots: Float3D,
+fn _project_keys(
+    state: MemoryArrayState, scratch: MemoryArrayScratch, slots: Float3D,
 ) raises:
     var batch = scratch.batch
     var N = state.N
@@ -426,18 +454,29 @@ fn _project_keys_and_values(
     var source = scratch.projection_source()
     var target = scratch.projection_target()
     for slot_index in range(N):
-        _extract_slot(source, new_slots, slot_index, batch, d)
+        _extract_slot(source, slots, slot_index, batch, d)
         _matmul(target, source, state.W_k())
         _place_slot(scratch.key(), target, slot_index, batch, d)
+
+
+fn _project_values(
+    state: MemoryArrayState, scratch: MemoryArrayScratch, slots: Float3D,
+) raises:
+    var batch = scratch.batch
+    var N = state.N
+    var d = state.d
+    var source = scratch.projection_source()
+    var target = scratch.projection_target()
+    for slot_index in range(N):
+        _extract_slot(source, slots, slot_index, batch, d)
         _matmul(target, source, state.W_v())
         _place_slot(scratch.value(), target, slot_index, batch, d)
 
 
-fn forward(
+fn _run_slot_updates(
     v_0: Float2D,
     slots: Float3D,
     new_slots: Float3D,
-    u_0: Float2D,
     state: MemoryArrayState,
     scratch: MemoryArrayScratch,
     turn_length: Float32,
@@ -461,9 +500,17 @@ fn forward(
         new_slots, slots, scratch.candidates(), scratch.gate(), batch, N, d,
     )
 
-    _matmul(scratch.query(), v_0, state.W_q())
-    _project_keys_and_values(state, scratch, new_slots)
 
+fn _compute_attention(
+    v_0: Float2D, new_slots: Float3D,
+    state: MemoryArrayState, scratch: MemoryArrayScratch,
+) raises:
+    var batch = scratch.batch
+    var N = state.N
+    var d = state.d
+
+    _matmul(scratch.query(), v_0, state.W_q())
+    _project_keys(state, scratch, new_slots)
     _compute_attention_scores(
         scratch.attention_scores(), scratch.query(), scratch.key(),
         scratch.read_bias_cumulative(), batch, N, d,
@@ -471,6 +518,53 @@ fn forward(
     _softmax_rows(
         scratch.attention_weights(), scratch.attention_scores(), batch, N,
     )
+
+
+fn forward(
+    v_0: Float2D,
+    slots: Float3D,
+    new_slots: Float3D,
+    u_0: Float2D,
+    state: MemoryArrayState,
+    scratch: MemoryArrayScratch,
+    turn_length: Float32,
+) raises:
+    var batch = scratch.batch
+    var N = state.N
+    var d = state.d
+
+    _run_slot_updates(v_0, slots, new_slots, state, scratch, turn_length)
+
+    _compute_attention(v_0, new_slots, state, scratch)
+    _project_values(state, scratch, new_slots)
     _attention_weighted_sum(
         u_0, scratch.attention_weights(), scratch.value(), batch, N, d,
+    )
+
+
+fn forward_with_hebbian(
+    v_0: Float2D,
+    slots: Float3D,
+    new_slots: Float3D,
+    hebbian_in: Float4D,
+    hebbian_out: Float4D,
+    u_0: Float2D,
+    state: MemoryArrayState,
+    scratch: MemoryArrayScratch,
+    turn_length: Float32,
+) raises:
+    var batch = scratch.batch
+    var N = state.N
+    var d = state.d
+
+    _run_slot_updates(v_0, slots, new_slots, state, scratch, turn_length)
+    _compute_attention(v_0, new_slots, state, scratch)
+
+    read_with_hebbian(
+        u_0, scratch.attention_weights(), new_slots, state.W_v(), hebbian_in,
+        batch, N, d,
+    )
+    update_hebbian_weights(
+        hebbian_out, hebbian_in, v_0, slots, scratch.candidates(),
+        state.eta_raw(), batch, N, d,
     )
