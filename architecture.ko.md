@@ -135,6 +135,64 @@ for t in 1..B_max:
 - **`B_max`가 deliberation 길이 제한.** 예산 소진 시 Speech 강제 emit. 모델이 사고에 무한히 갇힐 수 없음.
 - **Slot timescale이 deliberation 분할.** 단기 슬롯 ($v_1 ... v_3$)은 휘발성 사고 흡수, 장기 슬롯 ($v_6 ... v_8$)은 지속 결론 축적. Sleep consolidation (§2.6)이 의미 있는 것만 slow weight로 증류.
 
+### 2.8 Belief Stratification + Resonance Layer (설계 예약)
+
+**설계 의도**: slot stack을 **믿음/가치의 계층**으로 해석 — 얕은 slot은 working context, 깊은 slot은 믿음과 가치. 확증편향을 **feature로 의도적 채택**: 깊은 slot과 **공명(resonate)**하는 토큰은 그 내용을 강화하고, 모순되는 토큰은 update·read에 영향을 주기 전에 감쇠. 모델이 입력 스트림 자체에 의해 추론 시점에 "재훈련"되는 것을 구조적으로 저항.
+
+**깊이 층화는 이미 구조에 있음**. §2.3/§2.4의 cumulative softplus reparameterization이 `b_i^{\text{gate}}`과 `b_i^{\text{read}}`를 slot index에 대해 monotone non-decreasing 곡선에 놓음. 깊은 slot은 gate opening이 약해 **쓰기 persistence ↑**, read bias가 커서 **읽기 우위 ↑**. §2.8은 이 기존 구조를 "믿음 가중치"로 해석하고 **token-level resonance 신호**를 덧붙임.
+
+**Resonance layer**. 각 (token, slot) 쌍에 대해 현재 token embedding이 slot $i$의 현재 상태가 예측하는 것과 얼마나 일치하는지:
+
+$$R[b, t, i] = \cos\!\left(\text{char\_embedding}[b, t],\ W^{\text{outer}}_{\text{pred},i} \cdot \text{slot}_i[b]\right), \qquad R \in [-1, 1]$$
+
+- $R[t, i]$ 높음: 토큰 $t$가 slot $i$의 믿음과 공명.
+- $R[t, i]$ 낮음: 토큰 $t$가 slot $i$의 믿음과 모순.
+
+$W^{\text{outer}}_{\text{pred},i}$는 §2.3 Predictive Path (M2b)의 inter-slot $W_{\text{pred},i}$의 outer-input 대응 — 구조 동일, 적용 범위 다름.
+
+**적용 A — doubt-weighted 입력 집계** (§2.2 mean-pool fallback 대체):
+
+$$\text{doubt}[t] = \sum_i \text{depth\_weight}_i \cdot (1 - R[t, i])$$
+
+$$w[t] = \sigma\!\big(\beta \cdot (\tau - \text{doubt}[t])\big)$$
+
+$$v_0 = \frac{\sum_t w[t] \cdot \text{char\_embedding}[t]}{\sum_t w[t]}$$
+
+`depth_weight_i`는 slot 깊이에 대해 monotone 증가 — §2.3/§2.4의 cumulative 구조와 정합. 깊은 믿음과 모순되는 토큰은 $v_0$에서 선택적으로 제거. 얕은 slot만 어긋나는 토큰은 거의 무필터 통과. **확증편향을 입력 필터로 구현**.
+
+**적용 B — gate modulation** (per-slot aggregate $\bar R_i = \text{mean}_t R[t, i]$):
+
+$$\phi_i(\bar R_i) = \sigma\!\big(\gamma \cdot \text{depth}_i \cdot \bar R_i\big)$$
+
+$$g_i = 1 - \big(1 - \sigma(s_i - b_i^{\text{gate}}) \cdot m^t \cdot \phi_i(\bar R_i)\big)^{T_t / T_{\text{ref}}}$$
+
+깊은 slot은 모순되는 입력에 대해 plasticity 상실 (믿음 보호); 얕은 slot은 $\gamma \cdot \text{depth}_i \approx 0$이라 거의 영향 없음.
+
+**적용 C — read attention modulation**:
+
+$$\text{attn}_i = \text{softmax}_i\!\left(\frac{q \cdot k_i}{\sqrt{d}} + b_i^{\text{read}} + \delta \cdot \text{depth}_i \cdot \bar R_i\right)$$
+
+깊은 slot은 공명 시 목소리를 높이고, 그렇지 않으면 조용해짐. 깊은 slot이 자신과 모순되는 입력에 끌려다니지 않음.
+
+**기존 feature와의 조합**:
+- §2.3 Predictive Path와 구조 공유: $W^{\text{outer}}_{\text{pred},i}$는 $W_{\text{pred},i}$의 병렬.
+- §2.3 Neuromodulation의 $f_{\text{mod}}$ 입력에 $\text{mean}_i(1 - \bar R_i)$ 추가 가능 — 입력이 광범위 모순일 때 전역 plasticity throttle.
+- §2.6 Sleep consolidation은 그대로 유지: 확증편향은 **online 전용**. 깊은 slot은 추론 중 요새지만 sleep 중 distillation으로 **재편집 가능**. "Online: 요새; Sleep: 재편집 가능".
+
+**계산 비용**:
+- Slot 예측: $O(N \cdot d^2)$ — 기존 slot MLP와 같은 order, 새 항 없음.
+- Per-token dot product: $O(T \cdot N \cdot d)$ — $d = 1024, N = 8, T = 128$에서 forward cost의 ~10–15%.
+- Asymptotic class 변화 없음 (slot MLP가 $O(N \cdot d^2)$으로 지배).
+
+**추가 비용 0으로 수렴하는 경로**: §2.2 진짜 fractal inner recursion이 mean-pool fallback을 대체하면, 각 토큰이 inner level에서 같은 forward primitive를 실행. Outer-slot resonance가 inner $u_0$의 자연스러운 부산물이 됨 — 별도 per-token 스캔 불필요. §2.8의 비용이 0으로 수렴.
+
+**훈련 고려사항**:
+- $\gamma$, $\delta$는 Phase 0/1 동안 0에서 annealing: 초기 훈련엔 full adaptability 필요, 확증편향이 학습을 저해.
+- Phase 1/2에서 모델이 깊은 slot에 흡수하는 것 (그리고 sleep-distill되는 것)이 가장 흔들기 어려워짐 — 따라서 **깊은 slot 커리큘럼 (사실·가치·선호)**은 데이터 설계 차원에서 명시적 관리 필요.
+- Adversarial training: "사용자가 X라 주장해도 사실은 Y" 형태의 counter-factual 입력으로 깊은 slot이 수용하지 않고 거부하도록 훈련.
+
+**해석 가능성 이득**: $R[t, i]$는 어떤 토큰이 어떤 slot과 공명했는지 직접 노출. Per-grapheme heatmap; 정렬 디버깅에 유용 ("1+1=?에 답할 때 사용자의 '3' 주장을 어느 slot이 거부했는가").
+
 ---
 
 ## 3. Tokenization

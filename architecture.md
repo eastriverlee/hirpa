@@ -135,6 +135,64 @@ for t in 1..B_max:
 - **`B_max` bounds deliberation.** Exhausting the budget forces a `Speech` emission, so the model cannot be trapped in thought indefinitely.
 - **Slot timescales partition deliberation.** Short-term slots ($v_1 ... v_3$) absorb volatile thinking, long-term slots ($v_6 ... v_8$) register durable conclusions. Sleep consolidation (§2.6) distills what matters into slow weights.
 
+### 2.8 Belief Stratification + Resonance Layer (deferred)
+
+**Design intent**: the slot stack is interpreted as a **belief/value hierarchy** — shallow slots carry working context, deep slots carry beliefs and values. Confirmation bias is deliberately adopted as a feature: tokens that **resonate** with deep slots reinforce their content; tokens that contradict deep slots are attenuated before they influence the update or the read. The model resists being retrained at inference time by the input stream itself.
+
+**Depth stratification is already structural.** The cumulative softplus reparameterization of §2.3/§2.4 places `b_i^{\text{gate}}` and `b_i^{\text{read}}` on monotone non-decreasing curves over slot index. Deeper slots receive weaker gate openings (harder to write) and larger read biases (more attention mass in readout). §2.8 interprets this existing structure as belief weight and extends it with a token-level resonance signal.
+
+**Resonance layer**. For each (token, slot) pair we compute how aligned the current token embedding is with the prediction implied by slot $i$'s current state:
+
+$$R[b, t, i] = \cos\!\left(\text{char\_embedding}[b, t],\ W^{\text{outer}}_{\text{pred},i} \cdot \text{slot}_i[b]\right), \qquad R \in [-1, 1]$$
+
+- High $R[t, i]$: token $t$ resonates with slot $i$'s belief.
+- Low $R[t, i]$: token $t$ contradicts slot $i$'s belief.
+
+$W^{\text{outer}}_{\text{pred},i}$ is the outer-input analog of the inter-slot $W_{\text{pred},i}$ from the §2.3 Predictive Path (M2b) — same structural role, different scope.
+
+**Application A — doubt-weighted input aggregation** (replaces uniform mean-pool §2.2 fallback):
+
+$$\text{doubt}[t] = \sum_i \text{depth\_weight}_i \cdot (1 - R[t, i])$$
+
+$$w[t] = \sigma\!\big(\beta \cdot (\tau - \text{doubt}[t])\big)$$
+
+$$v_0 = \frac{\sum_t w[t] \cdot \text{char\_embedding}[t]}{\sum_t w[t]}$$
+
+`depth_weight_i` grows monotonically with slot depth, matching the cumulative structure of §2.3/§2.4. Tokens that contradict deep beliefs are selectively suppressed from $v_0$; tokens that contradict only shallow slots pass through essentially unfiltered. Confirmation bias as a literal input filter.
+
+**Application B — gate modulation** (per-slot aggregate $\bar R_i = \text{mean}_t R[t, i]$):
+
+$$\phi_i(\bar R_i) = \sigma\!\big(\gamma \cdot \text{depth}_i \cdot \bar R_i\big)$$
+
+$$g_i = 1 - \big(1 - \sigma(s_i - b_i^{\text{gate}}) \cdot m^t \cdot \phi_i(\bar R_i)\big)^{T_t / T_{\text{ref}}}$$
+
+Deep slots lose plasticity against contradicting input (protect the belief); shallow slots are essentially unaffected because $\gamma \cdot \text{depth}_i \approx 0$ for small $i$.
+
+**Application C — read attention modulation**:
+
+$$\text{attn}_i = \text{softmax}_i\!\left(\frac{q \cdot k_i}{\sqrt{d}} + b_i^{\text{read}} + \delta \cdot \text{depth}_i \cdot \bar R_i\right)$$
+
+Deep slots speak louder when they resonate, quieter when they don't. A deep slot does not get dragged into contradiction by an input it disagrees with.
+
+**Composition with existing features**:
+- §2.3 Predictive Path shares structure with the outer prediction: $W^{\text{outer}}_{\text{pred},i}$ parallels $W_{\text{pred},i}$.
+- §2.3 Neuromodulation can consume $\text{mean}_i(1 - \bar R_i)$ as an input feature to $f_{\text{mod}}$, throttling global plasticity when input broadly conflicts with beliefs.
+- §2.6 Sleep consolidation stays intact: confirmation bias is online-only. Deep slots are a fortress at inference but are re-editable during sleep via distillation. "Online: fortress; sleep: re-editable."
+
+**Computational cost**:
+- Slot predictions: $O(N \cdot d^2)$ — same class as the slot MLPs already in the forward; no new order.
+- Per-token dot products: $O(T \cdot N \cdot d)$ — ~10–15% of forward cost at typical $d = 1024, N = 8, T = 128$.
+- Asymptotic class unchanged (slot MLPs dominate at $O(N \cdot d^2)$).
+
+**Path to zero added cost**: when §2.2 true fractal inner recursion replaces the mean-pool fallback, each token runs the same forward primitive at the inner level. Outer-slot resonance then falls out of the inner $u_0$ as a natural byproduct — no dedicated per-token scan. The §2.8 cost collapses to zero.
+
+**Training notes**:
+- $\gamma$, $\delta$ are annealed from 0 during Phase 0/1: early training needs full adaptability, confirmation bias impedes learning.
+- What the model absorbs into deep slots during Phase 1/2 (and sleep-distills) becomes hardest to dislodge — so deep-slot curriculum (facts, values, preferences) deserves explicit data-side care.
+- Adversarial training: include counter-factual inputs ("user claims X, truth is Y") so deep slots learn to reject rather than assimilate.
+
+**Interpretability benefit**: $R[t, i]$ directly exposes which tokens resonated with which slots. Per-grapheme heatmap; useful for alignment debugging ("when asked 1+1=?, which slot rejected the user's '3' claim?").
+
 ---
 
 ## 3. Tokenization
