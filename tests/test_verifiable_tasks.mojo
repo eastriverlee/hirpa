@@ -9,15 +9,19 @@ from src.data.verifiable_tasks import (
     count_ascii_character,
     count_ascii_substring,
     count_unique_ascii_characters,
+    count_jamo_in_word,
     default_ascii_word_bank,
     default_korean_word_bank,
     generate_char_count_example,
     generate_choseong_extraction_example,
     generate_has_batchim_example,
+    generate_jamo_count_example,
+    generate_jungseong_extraction_example,
     generate_length_example,
     generate_palindrome_check_example,
     generate_position_example,
     generate_random_example,
+    generate_random_korean_example,
     generate_repeat_example,
     generate_replace_example,
     generate_reverse_example,
@@ -204,6 +208,43 @@ def test_generated_choseong_extraction_has_jamo_only() raises:
         assert_true(len(answer_bytes) % 3 == 0)
 
 
+def test_generated_jungseong_extraction_has_jamo_only() raises:
+    seed(12)
+    var word_bank = default_korean_word_bank()
+    for _ in range(16):
+        var example = generate_jungseong_extraction_example(word_bank)
+        var answer_bytes = example.answer.as_bytes()
+        assert_true(len(answer_bytes) > 0)
+        assert_true(len(answer_bytes) % 3 == 0)
+
+
+def test_count_jamo_in_word_matches_manual_count() raises:
+    # 안녕 = (ㅇ + ㅏ + ㄴ) + (ㄴ + ㅕ + ㅇ)
+    # ㄴ appears 2 times, ㅇ appears 2 times, ㅏ appears 1 time
+    assert_true(count_jamo_in_word(String("안녕"), 0x3134) == 2)  # ㄴ
+    assert_true(count_jamo_in_word(String("안녕"), 0x3147) == 2)  # ㅇ
+    assert_true(count_jamo_in_word(String("안녕"), 0x314F) == 1)  # ㅏ
+    assert_true(count_jamo_in_word(String("안녕"), 0x3131) == 0)  # ㄱ
+
+
+def test_generated_jamo_count_answer_is_numeric() raises:
+    seed(13)
+    var word_bank = default_korean_word_bank()
+    for _ in range(16):
+        var example = generate_jamo_count_example(word_bank)
+        var answer_as_int = atol(example.answer)
+        assert_true(answer_as_int >= 0)
+
+
+def test_generate_random_korean_example_produces_nonempty() raises:
+    seed(14)
+    var word_bank = default_korean_word_bank()
+    for _ in range(32):
+        var example = generate_random_korean_example(word_bank)
+        assert_true(len(example.question.as_bytes()) > 0)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_count_ascii_character_matches_primitive]()
@@ -226,4 +267,8 @@ def main() raises:
     suite.test[test_generated_palindrome_answer_is_yes_or_no]()
     suite.test[test_generated_has_batchim_answer_is_yes_or_no]()
     suite.test[test_generated_choseong_extraction_has_jamo_only]()
+    suite.test[test_generated_jungseong_extraction_has_jamo_only]()
+    suite.test[test_count_jamo_in_word_matches_manual_count]()
+    suite.test[test_generated_jamo_count_answer_is_numeric]()
+    suite.test[test_generate_random_korean_example_produces_nonempty]()
     suite^.run()

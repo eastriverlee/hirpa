@@ -19,10 +19,13 @@ RNG state is global.
 from std.random import random_si64
 
 from src.data.hangul import (
+    ChoseongCount,
     choseong_compatibility_codepoint,
     decompose_hangul_syllable,
     hangul_syllable_codepoints,
     has_batchim,
+    jongseong_compatibility_codepoint,
+    jungseong_compatibility_codepoint,
 )
 
 
@@ -326,6 +329,53 @@ fn generate_choseong_extraction_example(word_bank: List[String]) raises -> Verif
     return VerifiableExample(question, answer)
 
 
+fn generate_jungseong_extraction_example(word_bank: List[String]) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var syllables = hangul_syllable_codepoints(word)
+    if len(syllables) == 0:
+        raise Error("generate_jungseong_extraction_example: word has no Hangul syllables")
+    var answer = String("")
+    for syllable_index in range(len(syllables)):
+        var indices = decompose_hangul_syllable(syllables[syllable_index])
+        var jungseong_cp = jungseong_compatibility_codepoint(indices.jungseong_index)
+        answer += chr(jungseong_cp)
+    var question = (
+        String("'") + word + String("'의 중성(모음)만 추출하세요.")
+    )
+    return VerifiableExample(question, answer)
+
+
+fn count_jamo_in_word(word: String, target_jamo_codepoint: Int) raises -> Int:
+    var syllables = hangul_syllable_codepoints(word)
+    var count = 0
+    for syllable_index in range(len(syllables)):
+        var indices = decompose_hangul_syllable(syllables[syllable_index])
+        var choseong_cp = choseong_compatibility_codepoint(indices.choseong_index)
+        var jungseong_cp = jungseong_compatibility_codepoint(indices.jungseong_index)
+        if choseong_cp == target_jamo_codepoint:
+            count += 1
+        if jungseong_cp == target_jamo_codepoint:
+            count += 1
+        if indices.jongseong_index != 0:
+            var jongseong_cp = jongseong_compatibility_codepoint(indices.jongseong_index)
+            if jongseong_cp == target_jamo_codepoint:
+                count += 1
+    return count
+
+
+fn generate_jamo_count_example(word_bank: List[String]) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var choseong_pool_index = Int(random_si64(0, Int64(ChoseongCount - 1)))
+    var target_jamo_cp = choseong_compatibility_codepoint(choseong_pool_index)
+    var target_jamo = String(chr(target_jamo_cp))
+    var occurrence_count = count_jamo_in_word(word, target_jamo_cp)
+    var question = (
+        String("'") + word + String("'에 '") + target_jamo
+        + String("' 자모는 몇 개 나오나요? 숫자만 답하세요.")
+    )
+    return VerifiableExample(question, String(occurrence_count))
+
+
 fn generate_palindrome_check_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var test_against = _pick_random_lowercase_letter()
@@ -351,6 +401,13 @@ comptime TaskKindPalindromeCheck = 8
 comptime TaskKindCount = 9
 
 
+comptime KoreanTaskKindHasBatchim = 0
+comptime KoreanTaskKindChoseongExtraction = 1
+comptime KoreanTaskKindJungseongExtraction = 2
+comptime KoreanTaskKindJamoCount = 3
+comptime KoreanTaskKindCount = 4
+
+
 fn generate_random_example(word_bank: List[String]) raises -> VerifiableExample:
     var task_kind = Int(random_si64(0, Int64(TaskKindCount - 1)))
     if task_kind == TaskKindCharCount:
@@ -370,3 +427,14 @@ fn generate_random_example(word_bank: List[String]) raises -> VerifiableExample:
     if task_kind == TaskKindUniqueCharacters:
         return generate_unique_characters_example(word_bank)
     return generate_palindrome_check_example(word_bank)
+
+
+fn generate_random_korean_example(word_bank: List[String]) raises -> VerifiableExample:
+    var task_kind = Int(random_si64(0, Int64(KoreanTaskKindCount - 1)))
+    if task_kind == KoreanTaskKindHasBatchim:
+        return generate_has_batchim_example(word_bank)
+    if task_kind == KoreanTaskKindChoseongExtraction:
+        return generate_choseong_extraction_example(word_bank)
+    if task_kind == KoreanTaskKindJungseongExtraction:
+        return generate_jungseong_extraction_example(word_bank)
+    return generate_jamo_count_example(word_bank)
