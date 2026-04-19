@@ -11,16 +11,21 @@ from src.data.verifiable_tasks import (
     count_unique_ascii_characters,
     count_jamo_in_word,
     default_ascii_word_bank,
+    default_hiragana_word_bank,
+    default_katakana_word_bank,
     default_korean_word_bank,
     generate_char_count_example,
     generate_choseong_extraction_example,
     generate_has_batchim_example,
+    generate_hiragana_to_katakana_example,
     generate_jamo_count_example,
     generate_jungseong_extraction_example,
+    generate_katakana_to_hiragana_example,
     generate_length_example,
     generate_palindrome_check_example,
     generate_position_example,
     generate_random_example,
+    generate_random_japanese_example,
     generate_random_korean_example,
     generate_repeat_example,
     generate_replace_example,
@@ -245,6 +250,34 @@ def test_generate_random_korean_example_produces_nonempty() raises:
         assert_true(len(example.answer.as_bytes()) > 0)
 
 
+def test_generated_hiragana_to_katakana_differs_from_input() raises:
+    seed(15)
+    var hiragana_bank = default_hiragana_word_bank()
+    for _ in range(16):
+        var example = generate_hiragana_to_katakana_example(hiragana_bank)
+        assert_true(example.question != example.answer)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generated_katakana_to_hiragana_differs_from_input() raises:
+    seed(16)
+    var katakana_bank = default_katakana_word_bank()
+    for _ in range(16):
+        var example = generate_katakana_to_hiragana_example(katakana_bank)
+        assert_true(example.question != example.answer)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generate_random_japanese_example_produces_nonempty() raises:
+    seed(17)
+    var hiragana_bank = default_hiragana_word_bank()
+    var katakana_bank = default_katakana_word_bank()
+    for _ in range(32):
+        var example = generate_random_japanese_example(hiragana_bank, katakana_bank)
+        assert_true(len(example.question.as_bytes()) > 0)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_count_ascii_character_matches_primitive]()
@@ -271,4 +304,7 @@ def main() raises:
     suite.test[test_count_jamo_in_word_matches_manual_count]()
     suite.test[test_generated_jamo_count_answer_is_numeric]()
     suite.test[test_generate_random_korean_example_produces_nonempty]()
+    suite.test[test_generated_hiragana_to_katakana_differs_from_input]()
+    suite.test[test_generated_katakana_to_hiragana_differs_from_input]()
+    suite.test[test_generate_random_japanese_example_produces_nonempty]()
     suite^.run()

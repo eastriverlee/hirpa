@@ -27,6 +27,10 @@ from src.data.hangul import (
     jongseong_compatibility_codepoint,
     jungseong_compatibility_codepoint,
 )
+from src.data.kana import (
+    convert_hiragana_to_katakana,
+    convert_katakana_to_hiragana,
+)
 
 
 struct VerifiableExample(Copyable, Movable):
@@ -408,6 +412,66 @@ comptime KoreanTaskKindJamoCount = 3
 comptime KoreanTaskKindCount = 4
 
 
+comptime JapaneseTaskKindHiraganaToKatakana = 0
+comptime JapaneseTaskKindKatakanaToHiragana = 1
+comptime JapaneseTaskKindCount = 2
+
+
+fn default_hiragana_word_bank() -> List[String]:
+    var bank = List[String]()
+    bank.append(String("あり"))
+    bank.append(String("はな"))
+    bank.append(String("さくら"))
+    bank.append(String("いぬ"))
+    bank.append(String("ねこ"))
+    bank.append(String("やま"))
+    bank.append(String("みず"))
+    bank.append(String("つき"))
+    bank.append(String("とり"))
+    bank.append(String("ほん"))
+    bank.append(String("くも"))
+    bank.append(String("ひと"))
+    bank.append(String("そら"))
+    bank.append(String("うみ"))
+    bank.append(String("はる"))
+    return bank^
+
+
+fn default_katakana_word_bank() -> List[String]:
+    var bank = List[String]()
+    bank.append(String("テスト"))
+    bank.append(String("ピアノ"))
+    bank.append(String("カメラ"))
+    bank.append(String("パン"))
+    bank.append(String("ケーキ"))
+    bank.append(String("ボタン"))
+    bank.append(String("カード"))
+    bank.append(String("メール"))
+    bank.append(String("ノート"))
+    bank.append(String("コップ"))
+    bank.append(String("ラジオ"))
+    bank.append(String("サラダ"))
+    return bank^
+
+
+fn generate_hiragana_to_katakana_example(word_bank: List[String]) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var converted = convert_hiragana_to_katakana(word)
+    var question = (
+        String("'") + word + String("'をカタカナに変換してください。")
+    )
+    return VerifiableExample(question, converted)
+
+
+fn generate_katakana_to_hiragana_example(word_bank: List[String]) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var converted = convert_katakana_to_hiragana(word)
+    var question = (
+        String("'") + word + String("'をひらがなに変換してください。")
+    )
+    return VerifiableExample(question, converted)
+
+
 fn generate_random_example(word_bank: List[String]) raises -> VerifiableExample:
     var task_kind = Int(random_si64(0, Int64(TaskKindCount - 1)))
     if task_kind == TaskKindCharCount:
@@ -438,3 +502,13 @@ fn generate_random_korean_example(word_bank: List[String]) raises -> VerifiableE
     if task_kind == KoreanTaskKindJungseongExtraction:
         return generate_jungseong_extraction_example(word_bank)
     return generate_jamo_count_example(word_bank)
+
+
+fn generate_random_japanese_example(
+    hiragana_bank: List[String],
+    katakana_bank: List[String],
+) raises -> VerifiableExample:
+    var task_kind = Int(random_si64(0, Int64(JapaneseTaskKindCount - 1)))
+    if task_kind == JapaneseTaskKindHiraganaToKatakana:
+        return generate_hiragana_to_katakana_example(hiragana_bank)
+    return generate_katakana_to_hiragana_example(katakana_bank)
