@@ -51,13 +51,13 @@ def test_text_encoder_ascii_produces_per_char_embeddings() raises:
     var encoder = TextEncoder(vocab_size, d, Float32(0.02))
 
     var text = String("hello")
-    var num_tokens = encoder.token_count(text)
-    var output_storage = _allocate_zeros(num_tokens * d)
+    var token_count = encoder.token_count(text)
+    var output_storage = _allocate_zeros(token_count * d)
     encoder.encode(text, output_storage)
-    var embeddings = _as_2d(output_storage, num_tokens, d)
+    var embeddings = _as_2d(output_storage, token_count, d)
 
-    assert_true(num_tokens == 5)
-    assert_true(_all_finite_2d(embeddings, num_tokens, d))
+    assert_true(token_count == 5)
+    assert_true(_all_finite_2d(embeddings, token_count, d))
     output_storage.free()
 
 
@@ -69,8 +69,8 @@ def test_text_encoder_ascii_identity_mapping() raises:
 
     # "abba" — chars 0 and 3 are 'a', chars 1 and 2 are 'b'
     var text = String("abba")
-    var num_tokens = encoder.token_count(text)
-    var output_storage = _allocate_zeros(num_tokens * d)
+    var token_count = encoder.token_count(text)
+    var output_storage = _allocate_zeros(token_count * d)
     encoder.encode(text, output_storage)
 
     # compare via raw storage indices (decoupled from LayoutTensor)
@@ -111,12 +111,12 @@ def test_text_encoder_non_ascii_maps_to_unk() raises:
 
     # "안녕" is multi-byte UTF-8; every byte is >= 128 and maps to UNK
     var text = String("안녕")
-    var num_tokens = encoder.token_count(text)
-    var output_storage = _allocate_zeros(num_tokens * d)
+    var token_count = encoder.token_count(text)
+    var output_storage = _allocate_zeros(token_count * d)
     encoder.encode(text, output_storage)
 
     var embedding = encoder.embedding_table()
-    for row in range(num_tokens):
+    for row in range(token_count):
         for k in range(d):
             var got = output_storage[row * d + k]
             var expected = embedding[TokenUNK, k][0]

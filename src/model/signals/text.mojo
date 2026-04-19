@@ -98,10 +98,10 @@ struct TextEncoder:
     fn encode(self, text: String, output_storage: FloatStorage) raises:
         # Writes `token_count(text) × d` floats into output_storage (caller-
         # owned). Use `token_count` first to size the buffer.
-        var num_bytes = len(text.as_bytes())
+        var byte_count = len(text.as_bytes())
         var embedding = self.embedding_table()
         var bytes = text.as_bytes()
-        for byte_index in range(num_bytes):
+        for byte_index in range(byte_count):
             var byte_value = Int(bytes[byte_index])
             var token_id = byte_value if byte_value < 128 else TokenUNK
             var row_offset = byte_index * self._d

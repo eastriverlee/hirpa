@@ -71,7 +71,7 @@ fn _all_finite(storage: FloatStorage, count: Int) -> Bool:
     return True
 
 
-fn _max_absolute_difference(
+fn _maximum_absolute_difference(
     left: FloatStorage, right: FloatStorage, count: Int,
 ) -> Float32:
     var largest: Float32 = 0.0
@@ -102,15 +102,15 @@ def test_decay_hebbian_shrinks_by_retention() raises:
     )
 
     var retention = Float32(1.0) - beta
-    var max_error: Float32 = 0.0
+    var maximum_error: Float32 = 0.0
     for i in range(batch * N * d * d):
         var expected = retention * H_in[i]
         var actual = H_out[i]
         var err = actual - expected
         var magnitude = err if err >= Float32(0.0) else -err
-        if magnitude > max_error:
-            max_error = magnitude
-    assert_true(max_error < Float32(1e-6))
+        if magnitude > maximum_error:
+            maximum_error = magnitude
+    assert_true(maximum_error < Float32(1e-6))
 
     H_in.free()
     H_out.free()
@@ -182,7 +182,7 @@ def test_distill_shifts_W_v_toward_H_mean() raises:
 
     # verify W_v[row, col] == mean_over_batch_and_slot(H[b, slot, row, col])
     var normalizer = Float32(batch * N)
-    var max_error: Float32 = 0.0
+    var maximum_error: Float32 = 0.0
     for row in range(d):
         for col in range(d):
             var accumulator: Float32 = 0.0
@@ -195,9 +195,9 @@ def test_distill_shifts_W_v_toward_H_mean() raises:
             var actual = W_v_storage[row * d + col]
             var err = actual - expected
             var magnitude = err if err >= Float32(0.0) else -err
-            if magnitude > max_error:
-                max_error = magnitude
-    assert_true(max_error < Float32(1e-6))
+            if magnitude > maximum_error:
+                maximum_error = magnitude
+    assert_true(maximum_error < Float32(1e-6))
 
     W_v_storage.free()
     H_storage.free()
