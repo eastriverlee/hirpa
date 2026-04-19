@@ -66,7 +66,7 @@ fn _all_finite(storage: FloatStorage, count: Int) -> Bool:
     return True
 
 
-fn _maximum_absolute_difference(
+fn _max_absolute_difference(
     left: FloatStorage, right: FloatStorage, count: Int,
 ) -> Float32:
     var largest: Float32 = 0.0
@@ -181,10 +181,10 @@ def test_hebbian_read_matches_base_when_H_is_zero() raises:
         Float32(8.0),
     )
 
-    var slots_difference = _maximum_absolute_difference(
+    var slots_difference = _max_absolute_difference(
         new_slots_base, new_slots_hebbian, batch * N * d
     )
-    var read_difference = _maximum_absolute_difference(
+    var read_difference = _max_absolute_difference(
         u_0_base, u_0_hebbian, batch * d
     )
     assert_true(slots_difference < Float32(1e-5))

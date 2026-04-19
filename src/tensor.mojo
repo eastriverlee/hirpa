@@ -102,9 +102,9 @@ fn _sigmoid(x: Float32) -> Float32:
     return Float32(1.0) / (Float32(1.0) + exp(-x))
 
 
-fn _matmul(output: Float2D, lhs: Float2D, rhs: Float2D) raises:
+fn _matmul(output: Float2D, left: Float2D, right: Float2D) raises:
     _linalg_matmul[target="cpu", single_thread_blocking_override=True](
-        output, lhs, rhs, None,
+        output, left, right, None,
     )
 
 
@@ -127,14 +127,14 @@ fn _silu_inplace(tensor: Float2D, rows: Int, cols: Int):
 
 fn _softmax_rows(output: Float2D, source: Float2D, batch: Int, length: Int):
     for b in range(batch):
-        var row_maximum = source[b, 0][0]
+        var row_max = source[b, 0][0]
         for index in range(1, length):
             var value = source[b, index][0]
-            if value > row_maximum:
-                row_maximum = value
+            if value > row_max:
+                row_max = value
         var total: Float32 = 0.0
         for index in range(length):
-            var shifted = exp(source[b, index][0] - row_maximum)
+            var shifted = exp(source[b, index][0] - row_max)
             output[b, index] = shifted
             total = total + shifted
         var inverse_total = Float32(1.0) / total
