@@ -109,3 +109,21 @@ struct TextEncoder:
                 output_storage[row_offset + feature_index] = (
                     embedding[token_id, feature_index][0]
                 )
+
+    fn decode_next_token(self, u_0: Float2D) -> Int:
+        # Tied-embedding decode: argmax over vocab of dot(u_0[0, :],
+        # embedding[token, :]). Single-sample (batch 0). Returns the token
+        # ID whose embedding row best matches u_0.
+        var embedding = self.embedding_table()
+        var best_token = 0
+        var best_score = -Float32(1e30)
+        for token_id in range(self._vocab_size):
+            var score: Float32 = 0.0
+            for feature_index in range(self._d):
+                score = score + (
+                    u_0[0, feature_index][0] * embedding[token_id, feature_index][0]
+                )
+            if score > best_score:
+                best_score = score
+                best_token = token_id
+        return best_token

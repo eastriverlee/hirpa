@@ -65,6 +65,7 @@ struct MemoryArrayBase:
     var _W_k_storage: FloatStorage
     var _W_v_storage: FloatStorage
     var _read_bias_storage: FloatStorage
+    var _halt_weight_storage: FloatStorage
 
     fn __init__(out self, d: Int, N: Int, T_ref: Float32, init_scale: Float32):
         self.d = d
@@ -79,6 +80,7 @@ struct MemoryArrayBase:
         self._W_k_storage = _allocate_normal(d * d, init_scale)
         self._W_v_storage = _allocate_normal(d * d, init_scale)
         self._read_bias_storage = _allocate_zeros(N)
+        self._halt_weight_storage = _allocate_zeros(d)
 
     fn W_in(self, slot_index: Int) -> Float2D:
         var two_d = 2 * self.d
@@ -105,6 +107,9 @@ struct MemoryArrayBase:
     fn W_v(self) -> Float2D:
         return _as_2d(self._W_v_storage, self.d, self.d)
 
+    fn halt_weight(self) -> Float1D:
+        return _as_1d(self._halt_weight_storage, self.d)
+
     fn __del__(deinit self):
         self._W_in_storage.free()
         self._W_out_storage.free()
@@ -114,6 +119,7 @@ struct MemoryArrayBase:
         self._W_k_storage.free()
         self._W_v_storage.free()
         self._read_bias_storage.free()
+        self._halt_weight_storage.free()
 
 
 struct MemoryArrayScratch:
@@ -414,6 +420,22 @@ struct HIRPA[
             self.scratch.modulation(),
             batch, N, d,
         )
+
+    fn compute_halt_probability(
+        self,
+        u_0: Float2D,
+        modulation: Float1D,
+        alpha: Float32,
+    ) -> Float32:
+        # p_halt = σ(w_halt · u_0 + α·(1 - m^t))   (architecture §2.7)
+        # Batch-size-1 version for the recursive CoT loop.
+        var halt_weight = self.base.halt_weight()
+        var dot_product: Float32 = 0.0
+        for k in range(self.base.d):
+            dot_product = dot_product + halt_weight[k][0] * u_0[0, k][0]
+        var modulation_penalty = alpha * (Float32(1.0) - modulation[0][0])
+        var logit = dot_product + modulation_penalty
+        return Float32(1.0) / (Float32(1.0) + exp(-logit))
 
     fn sleep_step(
         self,
