@@ -18,9 +18,28 @@ Currently defined:
   `Σ attn_i · (W_v · v_i)`; Hebbian variant fuses `(W_v + H_i) · v_i`.
 - `PlasticityUpdate` — updates fast-weight state after a turn. NoOp is a
   stub; Hebbian applies `H_i ← (1-η_i)·H_i + η_i · m^t · (v_{i-1} ⊗ cand_i)`.
+- `Signal`         — structured content unit (architecture §5.4). Each
+  modality supplies its own concrete struct (TextSignal, ImageSignal...);
+  the trait itself only exposes `kind()` and `subject_id()`.
 """
 
 from src.tensor import Float1D, Float2D, Float3D, Float4D
+
+
+# Kind taxonomy (5 kinds, architecture §5.4)
+comptime KindNarration = 0
+comptime KindSpeech = 1
+comptime KindThought = 2
+comptime KindAction = 3
+comptime KindData = 4
+
+# Sentinel for "no subject" (Narration kind)
+comptime NoSubject = -1
+
+
+trait Signal(Movable, ImplicitlyDestructible):
+    fn kind(self) -> Int: ...
+    fn subject_id(self) -> Int: ...
 
 
 trait PathStrategy(Movable, ImplicitlyDestructible):
