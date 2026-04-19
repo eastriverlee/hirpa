@@ -21,7 +21,7 @@
 - **Brain-inspired plasticity** (Hebbian fast weights + Predictive coding + Neuromodulation + Sleep consolidation)
 - **Recursive Chain-of-Thought** (snapshot-restore semantics)
 - **Embedding-space Self-play GAN** (두 모델 A⇄B + shared D)
-- **7-language multilingual** from scratch
+- **9-language multilingual** from scratch (CJK 제외 — §3.2 참조)
 - **Long context** (1M~6M chars target)
 
 ### Positioning
@@ -144,13 +144,15 @@ for t in 1..B_max:
 - 1 grapheme cluster = 1 token
 - Unicode NFC 정규화
 - BPE/subword 없음, **전처리 압축도 없음** (Huffman/arithmetic 등)
-- 멀티바이트 문자 (한글, CJK, 이모지, Devanagari 등) 모두 단일 토큰
+- 멀티바이트 문자 (한글 음절, Cyrillic, Arabic, Devanagari, Latin-with-diacritics, 이모지 등) 모두 단일 토큰
 
 ### 3.2 Vocabulary
 
-- 7개 언어 커버: English, Chinese, Japanese, Korean, Spanish, French, Hindi
-- 약 30K~50K unique grapheme clusters 예상
-- 임베딩 테이블: ~50M params (vocab × d)
+- **9개 언어**, **6개 스크립트** 커버: English, Korean, Spanish, French, German, Russian, Arabic, Hindi, Swahili.
+- Chinese와 Japanese는 **의도적 제외** — 글자 단위 vocab (수천 개 CJK 한자)이 grapheme 테이블을 지배하면서 embedding 파라미터를 예산 밖으로 밀어냄. 같은 비용으로 Cyrillic / Arabic / Devanagari 스크립트 커버리지를 넓히는 게 더 가치 있음.
+- 스크립트: Latin (EN/ES/FR/DE/SW), Hangul (KO), Cyrillic (RU), Arabic (AR), Devanagari (HI). Latin 악센트·한글 precomposed 음절 native 처리; Arabic RTL은 렌더 단계 문제 (토크나이저에선 codepoint가 linear).
+- 예상 총량: ~**10K–15K unique grapheme clusters**. 한글 precomposed 음절(~11K) 지배. 다른 스크립트는 수백 단위.
+- 임베딩 테이블: ~**12M params** (vocab × d, d=1024).
 
 ### 3.3 근거
 
@@ -166,7 +168,7 @@ Token ID는 UTF-8 스타일로 ASCII 영역을 identity 매핑:
 |---|---|
 | `0–127` | ASCII 코드포인트 — token ID = ASCII 값. `'A' = 65`, space `= 32`, tab `= 9`. 거의 안 쓰는 control char도 슬롯 유지해서 identity 보존. |
 | `128–1023` | 특수 토큰 (§3.5). 389개 사용, 나머지 확장 예약. |
-| `1024+` | 비ASCII grapheme cluster (한글 음절, CJK, 이모지, Devanagari 등). 정규 순서로 할당. |
+| `1024+` | 비ASCII grapheme cluster (한글 음절, Cyrillic, Arabic, Devanagari, Latin-with-diacritics, 이모지 등). 정규 순서로 할당. |
 
 `128`·`1024` 경계는 특수 토큰 추가 여유를 두면서 grapheme 블록을 재번호하지 않게 함.
 
@@ -285,12 +287,16 @@ step 50000+: 안정화
 | 언어 | 비중 | 합성:실제 |
 |---|---|---|
 | English | 24% | 70:30 |
-| Chinese | 18% | 70:30 |
-| Japanese | 14% | 70:30 |
 | Korean | 12% | 65:35 |
-| Spanish | 13% | 70:30 |
-| French | 12% | 70:30 |
+| Spanish | 12% | 70:30 |
+| French | 11% | 70:30 |
+| German | 11% | 70:30 |
+| Russian | 10% | 70:30 |
+| Arabic | 9% | 60:40 |
 | Hindi | 7% | 50:50 (GLM 배제) |
+| Swahili | 4% | 50:50 |
+
+Chinese·Japanese는 §3.2 사유로 제외. German / Russian / Arabic / Swahili는 스크립트 다양성 (Cyrillic, Arabic RTL) + 문화권 확장 목적 추가. 퍼센트는 시작 추정치, M4 데이터 가용성 측정 후 재조정.
 
 ### 5.3 합성 금지 구역 (전 언어)
 
@@ -412,7 +418,7 @@ A/B는 학습 **agent role**이지 고정 주체 아님. Self-play에서 A의 `R
 - **Target**: 0.5-0.8B total params
 - Memory module: ~70M (slots + PC + Hebbian + gates)
 - Encoder/Decoder: ~400M (inner 재귀 공유)
-- Char embedding: ~50M (50K vocab × 1024)
+- Char embedding: ~12M (~12K grapheme vocab × 1024; CJK 제외 9언어 셋)
 - Discriminator: ~35M
 - Misc (norms, biases): ~50M
 - **Total**: ~600M (타겟 중간)

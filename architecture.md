@@ -21,7 +21,7 @@ Pretrain a small (0.5–0.8B) non-transformer LLM **from scratch**. Motivation i
 - **Brain-inspired plasticity** (Hebbian fast weights + Predictive Coding + Neuromodulation + Sleep consolidation)
 - **Recursive Chain-of-Thought** (snapshot-restore semantics)
 - **Embedding-space self-play GAN** (two models A ⇄ B + shared discriminator D)
-- **7-language multilingual** from scratch
+- **9-language multilingual** from scratch (no CJK — see §3.2)
 - **Long context** (1M–6M chars target)
 
 ### Positioning
@@ -144,13 +144,15 @@ for t in 1..B_max:
 - 1 grapheme cluster = 1 token
 - Unicode NFC normalization
 - No BPE / subword, and **no preprocessing compression** (no Huffman, arithmetic coding, etc.)
-- Multibyte characters (Hangul, CJK, emoji, Devanagari, etc.) are single tokens
+- Multibyte characters (Hangul syllables, Cyrillic, Arabic, Devanagari, Latin-with-diacritics, emoji, etc.) are single tokens
 
 ### 3.2 Vocabulary
 
-- Covers 7 languages: English, Chinese, Japanese, Korean, Spanish, French, Hindi
-- ~30K–50K unique grapheme clusters expected
-- Embedding table: ~50M params (vocab × d)
+- Covers **9 languages** across **6 scripts**: English, Korean, Spanish, French, German, Russian, Arabic, Hindi, Swahili.
+- Chinese and Japanese are **deliberately excluded** — their per-character vocabularies (thousands of CJK ideographs) would dominate the grapheme table and push embedding parameters past the budget without broadening script coverage the way Cyrillic / Arabic / Devanagari do.
+- Scripts covered: Latin (EN/ES/FR/DE/SW), Hangul (KO), Cyrillic (RU), Arabic (AR), Devanagari (HI). Latin with diacritics and precomposed syllables handled natively; Arabic is RTL (handled at render time, not tokenizer — codepoints are linear).
+- Expected total: ~**10K–15K unique grapheme clusters**. Dominated by Korean Hangul precomposed syllables (~11K). Other scripts contribute hundreds, not thousands.
+- Embedding table: ~**12M params** (vocab × d with d=1024).
 
 ### 3.3 Rationale
 
@@ -166,7 +168,7 @@ Token IDs follow a UTF-8-like principle so that ASCII text is trivially re-expre
 |---|---|
 | `0–127` | ASCII codepoints — token ID equals the ASCII value. `'A' = 65`, space `= 32`, tab `= 9`. All 128 slots reserved even for rarely-used control chars, to preserve identity mapping. |
 | `128–1023` | Special tokens (see §3.5). 389 used, rest reserved for future kinds/extensions. |
-| `1024+` | Non-ASCII grapheme clusters (Hangul syllables, CJK, emoji, Devanagari, etc.), assigned in canonical order. |
+| `1024+` | Non-ASCII grapheme clusters (Hangul syllables, Cyrillic, Arabic, Devanagari, Latin-with-diacritics, emoji, etc.), assigned in canonical order. |
 
 The cut points `128` and `1024` leave room for special-token growth without renumbering the grapheme block.
 
@@ -285,12 +287,16 @@ score = MLP(combined)                                           # scalar, linear
 | Language | Share | Synthetic:Real |
 |---|---|---|
 | English | 24% | 70:30 |
-| Chinese | 18% | 70:30 |
-| Japanese | 14% | 70:30 |
 | Korean | 12% | 65:35 |
-| Spanish | 13% | 70:30 |
-| French | 12% | 70:30 |
+| Spanish | 12% | 70:30 |
+| French | 11% | 70:30 |
+| German | 11% | 70:30 |
+| Russian | 10% | 70:30 |
+| Arabic | 9% | 60:40 |
 | Hindi | 7% | 50:50 (GLM excluded) |
+| Swahili | 4% | 50:50 |
+
+Chinese and Japanese are excluded from the corpus mix (see §3.2 rationale). German / Russian / Arabic / Swahili are added for broader script coverage (Cyrillic, Arabic RTL) and to represent a wider cultural span without CJK's per-character vocab blowup. Percentage splits are starting estimates; retuned once real + synthetic availability is measured in M4.
 
 ### 5.3 Synthesis-Forbidden Zone (all languages)
 
@@ -412,7 +418,7 @@ Standard benchmarks (latest lm-eval-harness, lighteval):
 - **Target**: 0.5–0.8B total params
 - Memory module: ~70M (slots + PC + Hebbian + gates)
 - Encoder/Decoder: ~400M (inner recursion shared)
-- Char embedding: ~50M (50K vocab × 1024)
+- Char embedding: ~12M (~12K grapheme vocab × 1024; CJK-excluded 9-language set)
 - Discriminator: ~35M
 - Misc (norms, biases): ~50M
 - **Total**: ~600M (mid-target)
