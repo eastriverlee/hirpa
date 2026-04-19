@@ -21,7 +21,7 @@
 - **Brain-inspired plasticity** (Hebbian fast weights + Predictive coding + Neuromodulation + Sleep consolidation)
 - **Recursive Chain-of-Thought** (snapshot-restore semantics)
 - **Embedding-space Self-play GAN** (두 모델 A⇄B + shared D)
-- **9-language multilingual** from scratch (CJK 제외 — §3.2 참조)
+- **11-language multilingual** from scratch, 8개 스크립트 (§3.2 참조)
 - **Long context** (1M~6M chars target)
 
 ### Positioning
@@ -148,11 +148,15 @@ for t in 1..B_max:
 
 ### 3.2 Vocabulary
 
-- **9개 언어**, **6개 스크립트** 커버: English, Korean, Spanish, French, German, Russian, Arabic, Hindi, Swahili.
-- Chinese와 Japanese는 **의도적 제외** — 글자 단위 vocab (수천 개 CJK 한자)이 grapheme 테이블을 지배하면서 embedding 파라미터를 예산 밖으로 밀어냄. 같은 비용으로 Cyrillic / Arabic / Devanagari 스크립트 커버리지를 넓히는 게 더 가치 있음.
-- 스크립트: Latin (EN/ES/FR/DE/SW), Hangul (KO), Cyrillic (RU), Arabic (AR), Devanagari (HI). Latin 악센트·한글 precomposed 음절 native 처리; Arabic RTL은 렌더 단계 문제 (토크나이저에선 codepoint가 linear).
-- 예상 총량: ~**10K–15K unique grapheme clusters**. 한글 precomposed 음절(~11K) 지배. 다른 스크립트는 수백 단위.
-- 임베딩 테이블: ~**12M params** (vocab × d, d=1024).
+- **11개 언어**, **8개 스크립트** 커버: English, Chinese, Japanese, Korean, Spanish, French, German, Russian, Arabic, Hindi, Swahili.
+- 스크립트: Latin (EN/ES/FR/DE/SW), Hangul (KO), Cyrillic (RU), Arabic (AR), Devanagari (HI), CJK Unified Ideographs (ZH/JA 공용), Hiragana (JA), Katakana (JA). Latin 악센트·한글 precomposed 음절 native 처리; Arabic RTL은 렌더 단계 문제 (토크나이저에선 codepoint가 linear).
+- 상세 내역:
+  - CJK Unified Ideographs (U+4E00–U+9FFF): **20,992** — 현대 중국어 + 일본 한자 전부. CJK Extension A–I는 **제외** (드문·고문헌·인명 전용 글자, ~70K 코드포인트로 일반 텍스트에 거의·아예 안 나타남).
+  - 현대 한글 Precomposed (U+AC00–U+D7A3): **11,172** — 모든 `초성 19 × 중성 21 × 종성 28` 조합. Hangul Jamo Extended 블록(~172)은 옛한글 지원용.
+  - Hiragana + Katakana: ~200.
+  - Cyrillic: ~256. Arabic (base, presentation forms 제외): ~300. Devanagari: ~128. Latin 악센트 확장: ~200.
+- 예상 총량: ~**34,500 unique grapheme clusters**.
+- 임베딩 테이블: ~**35M params** (vocab × d, d=1024).
 
 ### 3.3 근거
 
@@ -286,17 +290,19 @@ step 50000+: 안정화
 
 | 언어 | 비중 | 합성:실제 |
 |---|---|---|
-| English | 24% | 70:30 |
-| Korean | 12% | 65:35 |
-| Spanish | 12% | 70:30 |
-| French | 11% | 70:30 |
-| German | 11% | 70:30 |
-| Russian | 10% | 70:30 |
-| Arabic | 9% | 60:40 |
-| Hindi | 7% | 50:50 (GLM 배제) |
-| Swahili | 4% | 50:50 |
+| English | 22% | 70:30 |
+| Chinese | 15% | 70:30 |
+| Japanese | 10% | 70:30 |
+| Korean | 10% | 65:35 |
+| Spanish | 9% | 70:30 |
+| French | 8% | 70:30 |
+| German | 8% | 70:30 |
+| Russian | 7% | 70:30 |
+| Arabic | 6% | 60:40 |
+| Hindi | 3% | 50:50 (GLM 배제) |
+| Swahili | 2% | 50:50 |
 
-Chinese·Japanese는 §3.2 사유로 제외. German / Russian / Arabic / Swahili는 스크립트 다양성 (Cyrillic, Arabic RTL) + 문화권 확장 목적 추가. 퍼센트는 시작 추정치, M4 데이터 가용성 측정 후 재조정.
+퍼센트는 시작 추정치, M4 데이터 가용성 측정 후 재조정. 저자원 언어 (Hindi, Swahili)는 데이터 파이프라인 수율이 얇아 낮은 비중 — 토크나이저·문법 정합 벤치를 가능케 하는 선에서 커버하되 학습 시간 지배 방지.
 
 ### 5.3 합성 금지 구역 (전 언어)
 
@@ -418,7 +424,7 @@ A/B는 학습 **agent role**이지 고정 주체 아님. Self-play에서 A의 `R
 - **Target**: 0.5-0.8B total params
 - Memory module: ~70M (slots + PC + Hebbian + gates)
 - Encoder/Decoder: ~400M (inner 재귀 공유)
-- Char embedding: ~12M (~12K grapheme vocab × 1024; CJK 제외 9언어 셋)
+- Char embedding: ~35M (~34K grapheme vocab × 1024; T2 셋 — 11개 언어, 8개 스크립트, CJK Unified Ideographs 포함, 드문 CJK Extensions A–I 제외)
 - Discriminator: ~35M
 - Misc (norms, biases): ~50M
 - **Total**: ~600M (타겟 중간)

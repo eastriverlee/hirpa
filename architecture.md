@@ -21,7 +21,7 @@ Pretrain a small (0.5–0.8B) non-transformer LLM **from scratch**. Motivation i
 - **Brain-inspired plasticity** (Hebbian fast weights + Predictive Coding + Neuromodulation + Sleep consolidation)
 - **Recursive Chain-of-Thought** (snapshot-restore semantics)
 - **Embedding-space self-play GAN** (two models A ⇄ B + shared discriminator D)
-- **9-language multilingual** from scratch (no CJK — see §3.2)
+- **11-language multilingual** from scratch across 8 scripts (see §3.2)
 - **Long context** (1M–6M chars target)
 
 ### Positioning
@@ -148,11 +148,15 @@ for t in 1..B_max:
 
 ### 3.2 Vocabulary
 
-- Covers **9 languages** across **6 scripts**: English, Korean, Spanish, French, German, Russian, Arabic, Hindi, Swahili.
-- Chinese and Japanese are **deliberately excluded** — their per-character vocabularies (thousands of CJK ideographs) would dominate the grapheme table and push embedding parameters past the budget without broadening script coverage the way Cyrillic / Arabic / Devanagari do.
-- Scripts covered: Latin (EN/ES/FR/DE/SW), Hangul (KO), Cyrillic (RU), Arabic (AR), Devanagari (HI). Latin with diacritics and precomposed syllables handled natively; Arabic is RTL (handled at render time, not tokenizer — codepoints are linear).
-- Expected total: ~**10K–15K unique grapheme clusters**. Dominated by Korean Hangul precomposed syllables (~11K). Other scripts contribute hundreds, not thousands.
-- Embedding table: ~**12M params** (vocab × d with d=1024).
+- Covers **11 languages** across **8 scripts**: English, Chinese, Japanese, Korean, Spanish, French, German, Russian, Arabic, Hindi, Swahili.
+- Scripts covered: Latin (EN/ES/FR/DE/SW), Hangul (KO), Cyrillic (RU), Arabic (AR), Devanagari (HI), CJK Unified Ideographs (ZH/JA shared), Hiragana (JA), Katakana (JA). Latin with diacritics and Korean precomposed syllables handled natively; Arabic is RTL (handled at render time, not tokenizer — codepoints are linear).
+- Breakdown:
+  - CJK Unified Ideographs (U+4E00–U+9FFF): **20,992** — full modern Chinese + Japanese kanji. CJK Extensions A–I are **excluded** (rare / historical / surname-only characters; ~70K codepoints that rarely or never appear in general text).
+  - Modern Korean Hangul precomposed (U+AC00–U+D7A3): **11,172** — all `초성 19 × 중성 21 × 종성 28` combinations of modern Hangul. Extended Jamo blocks (~172) added for archaic / 옛한글 support.
+  - Hiragana + Katakana: ~200.
+  - Cyrillic: ~256. Arabic (base, no presentation forms): ~300. Devanagari: ~128. Latin extensions for diacritics: ~200.
+- Expected total: ~**34,500 unique grapheme clusters**.
+- Embedding table: ~**35M params** (vocab × d with d=1024).
 
 ### 3.3 Rationale
 
@@ -286,17 +290,19 @@ score = MLP(combined)                                           # scalar, linear
 
 | Language | Share | Synthetic:Real |
 |---|---|---|
-| English | 24% | 70:30 |
-| Korean | 12% | 65:35 |
-| Spanish | 12% | 70:30 |
-| French | 11% | 70:30 |
-| German | 11% | 70:30 |
-| Russian | 10% | 70:30 |
-| Arabic | 9% | 60:40 |
-| Hindi | 7% | 50:50 (GLM excluded) |
-| Swahili | 4% | 50:50 |
+| English | 22% | 70:30 |
+| Chinese | 15% | 70:30 |
+| Japanese | 10% | 70:30 |
+| Korean | 10% | 65:35 |
+| Spanish | 9% | 70:30 |
+| French | 8% | 70:30 |
+| German | 8% | 70:30 |
+| Russian | 7% | 70:30 |
+| Arabic | 6% | 60:40 |
+| Hindi | 3% | 50:50 (GLM excluded) |
+| Swahili | 2% | 50:50 |
 
-Chinese and Japanese are excluded from the corpus mix (see §3.2 rationale). German / Russian / Arabic / Swahili are added for broader script coverage (Cyrillic, Arabic RTL) and to represent a wider cultural span without CJK's per-character vocab blowup. Percentage splits are starting estimates; retuned once real + synthetic availability is measured in M4.
+Percentages are starting estimates; retuned once real + synthetic availability is measured in M4. Low-resource languages (Hindi, Swahili) carry lower shares because data pipeline yields are thinner there — the ratio gives them enough coverage to benchmark tokenization and grammatical agreement without dominating training time.
 
 ### 5.3 Synthesis-Forbidden Zone (all languages)
 
@@ -418,7 +424,7 @@ Standard benchmarks (latest lm-eval-harness, lighteval):
 - **Target**: 0.5–0.8B total params
 - Memory module: ~70M (slots + PC + Hebbian + gates)
 - Encoder/Decoder: ~400M (inner recursion shared)
-- Char embedding: ~12M (~12K grapheme vocab × 1024; CJK-excluded 9-language set)
+- Char embedding: ~35M (~34K grapheme vocab × 1024; T2 set — 11 languages, 8 scripts, CJK Unified Ideographs included, rare CJK Extensions A–I excluded)
 - Discriminator: ~35M
 - Misc (norms, biases): ~50M
 - **Total**: ~600M (mid-target)
