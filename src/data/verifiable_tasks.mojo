@@ -40,6 +40,15 @@ from src.data.latin_diacritics import (
     count_diacritics,
     strip_diacritics,
 )
+from src.data.cjk import (
+    count_cjk_ideographs,
+)
+from src.data.arabic import (
+    strip_arabic_harakat,
+)
+from src.data.devanagari import (
+    count_devanagari_letters,
+)
 
 
 struct VerifiableExample(Copyable, Movable):
@@ -437,6 +446,116 @@ comptime EuropeanTaskKindDiacriticCount = 1
 comptime EuropeanTaskKindCount = 2
 
 
+fn default_chinese_word_bank() -> List[String]:
+    var bank = List[String]()
+    bank.append(String("你好"))
+    bank.append(String("世界"))
+    bank.append(String("学生"))
+    bank.append(String("老师"))
+    bank.append(String("朋友"))
+    bank.append(String("家"))
+    bank.append(String("水"))
+    bank.append(String("火"))
+    bank.append(String("山"))
+    bank.append(String("书"))
+    bank.append(String("雨"))
+    bank.append(String("太阳"))
+    bank.append(String("月亮"))
+    bank.append(String("今天"))
+    bank.append(String("明天"))
+    return bank^
+
+
+fn default_arabic_word_bank() -> List[String]:
+    var bank = List[String]()
+    bank.append(String("مَرْحَبًا"))
+    bank.append(String("كِتَابٌ"))
+    bank.append(String("قَلَمٌ"))
+    bank.append(String("جَمِيلٌ"))
+    bank.append(String("شُكْرًا"))
+    bank.append(String("سَلَامٌ"))
+    bank.append(String("مَدْرَسَةٌ"))
+    bank.append(String("طَالِبٌ"))
+    bank.append(String("مُعَلِّمٌ"))
+    bank.append(String("صَدِيقٌ"))
+    bank.append(String("بَيْتٌ"))
+    bank.append(String("شَمْسٌ"))
+    return bank^
+
+
+fn default_hindi_word_bank() -> List[String]:
+    var bank = List[String]()
+    bank.append(String("नमस्ते"))
+    bank.append(String("पानी"))
+    bank.append(String("घर"))
+    bank.append(String("किताब"))
+    bank.append(String("दोस्त"))
+    bank.append(String("सूरज"))
+    bank.append(String("चाँद"))
+    bank.append(String("फूल"))
+    bank.append(String("नदी"))
+    bank.append(String("बादल"))
+    bank.append(String("आकाश"))
+    bank.append(String("पेड़"))
+    return bank^
+
+
+fn default_swahili_word_bank() -> List[String]:
+    var bank = List[String]()
+    bank.append(String("habari"))
+    bank.append(String("jambo"))
+    bank.append(String("rafiki"))
+    bank.append(String("chakula"))
+    bank.append(String("maji"))
+    bank.append(String("nyumba"))
+    bank.append(String("mtoto"))
+    bank.append(String("kitabu"))
+    bank.append(String("shule"))
+    bank.append(String("kazi"))
+    bank.append(String("asante"))
+    bank.append(String("karibu"))
+    bank.append(String("ndio"))
+    bank.append(String("hapana"))
+    return bank^
+
+
+fn generate_cjk_count_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var mixed_text = String("Count the kanji in: ") + word + String(" — how many?")
+    var cjk_count = count_cjk_ideographs(mixed_text)
+    var question = (
+        String("How many CJK characters are in '") + mixed_text
+        + String("'? Answer with a number only.")
+    )
+    return VerifiableExample(question, String(cjk_count))
+
+
+fn generate_strip_harakat_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var stripped = strip_arabic_harakat(word)
+    var question = (
+        String("Remove Arabic harakat (diacritics) from '") + word
+        + String("'. Answer with the bare letters only.")
+    )
+    return VerifiableExample(question, stripped)
+
+
+fn generate_devanagari_letter_count_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var letter_count = count_devanagari_letters(word)
+    var question = (
+        String("How many Devanagari letters are in '") + word
+        + String("'? Answer with a number only.")
+    )
+    return VerifiableExample(question, String(letter_count))
+
+
 fn default_european_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("niño"))
@@ -654,7 +773,11 @@ comptime LanguageChoiceKorean = 1
 comptime LanguageChoiceJapanese = 2
 comptime LanguageChoiceRussian = 3
 comptime LanguageChoiceEuropean = 4
-comptime LanguageChoiceCount = 5
+comptime LanguageChoiceChinese = 5
+comptime LanguageChoiceArabic = 6
+comptime LanguageChoiceHindi = 7
+comptime LanguageChoiceSwahili = 8
+comptime LanguageChoiceCount = 9
 
 
 fn generate_random_european_example(
@@ -673,6 +796,10 @@ fn generate_random_multilingual_example(
     katakana_bank: List[String],
     russian_bank: List[String],
     european_bank: List[String],
+    chinese_bank: List[String],
+    arabic_bank: List[String],
+    hindi_bank: List[String],
+    swahili_bank: List[String],
 ) raises -> VerifiableExample:
     var language_choice = Int(random_si64(0, Int64(LanguageChoiceCount - 1)))
     if language_choice == LanguageChoiceAscii:
@@ -683,4 +810,12 @@ fn generate_random_multilingual_example(
         return generate_random_japanese_example(hiragana_bank, katakana_bank)
     if language_choice == LanguageChoiceRussian:
         return generate_random_russian_example(russian_bank)
-    return generate_random_european_example(european_bank)
+    if language_choice == LanguageChoiceEuropean:
+        return generate_random_european_example(european_bank)
+    if language_choice == LanguageChoiceChinese:
+        return generate_cjk_count_example(chinese_bank)
+    if language_choice == LanguageChoiceArabic:
+        return generate_strip_harakat_example(arabic_bank)
+    if language_choice == LanguageChoiceHindi:
+        return generate_devanagari_letter_count_example(hindi_bank)
+    return generate_random_example(swahili_bank)

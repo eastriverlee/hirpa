@@ -10,12 +10,16 @@ from src.data.verifiable_tasks import (
     count_ascii_substring,
     count_unique_ascii_characters,
     count_jamo_in_word,
+    default_arabic_word_bank,
     default_ascii_word_bank,
+    default_chinese_word_bank,
     default_european_word_bank,
+    default_hindi_word_bank,
     default_hiragana_word_bank,
     default_katakana_word_bank,
     default_korean_word_bank,
     default_russian_word_bank,
+    default_swahili_word_bank,
     generate_char_count_example,
     generate_choseong_extraction_example,
     generate_has_batchim_example,
@@ -26,6 +30,8 @@ from src.data.verifiable_tasks import (
     generate_length_example,
     generate_palindrome_check_example,
     generate_position_example,
+    generate_cjk_count_example,
+    generate_devanagari_letter_count_example,
     generate_diacritic_count_example,
     generate_random_european_example,
     generate_random_example,
@@ -34,6 +40,7 @@ from src.data.verifiable_tasks import (
     generate_random_multilingual_example,
     generate_random_russian_example,
     generate_strip_diacritics_example,
+    generate_strip_harakat_example,
     generate_repeat_example,
     generate_replace_example,
     generate_reverse_example,
@@ -354,15 +361,55 @@ def test_generate_random_european_example_produces_nonempty() raises:
         assert_true(len(example.answer.as_bytes()) > 0)
 
 
-def test_generate_random_multilingual_example_produces_nonempty() raises:
+def test_generated_cjk_count_answer_is_numeric() raises:
     seed(25)
+    var word_bank = default_chinese_word_bank()
+    for _ in range(16):
+        var example = generate_cjk_count_example(word_bank)
+        var answer_as_int = atol(example.answer)
+        assert_true(answer_as_int > 0)
+
+
+def test_generated_strip_harakat_output_has_no_harakat() raises:
+    seed(26)
+    var word_bank = default_arabic_word_bank()
+    for _ in range(16):
+        var example = generate_strip_harakat_example(word_bank)
+        assert_true(len(example.answer.as_bytes()) > 0)
+        assert_true(len(example.answer.as_bytes()) < len(example.question.as_bytes()))
+
+
+def test_generated_devanagari_letter_count_answer_is_numeric() raises:
+    seed(27)
+    var word_bank = default_hindi_word_bank()
+    for _ in range(16):
+        var example = generate_devanagari_letter_count_example(word_bank)
+        var answer_as_int = atol(example.answer)
+        assert_true(answer_as_int > 0)
+
+
+def test_swahili_bank_flows_through_ascii_generator() raises:
+    seed(28)
+    var word_bank = default_swahili_word_bank()
+    for _ in range(16):
+        var example = generate_random_example(word_bank)
+        assert_true(len(example.question.as_bytes()) > 0)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generate_random_multilingual_example_produces_nonempty() raises:
+    seed(29)
     var ascii_bank = default_ascii_word_bank()
     var korean_bank = default_korean_word_bank()
     var hiragana_bank = default_hiragana_word_bank()
     var katakana_bank = default_katakana_word_bank()
     var russian_bank = default_russian_word_bank()
     var european_bank = default_european_word_bank()
-    for _ in range(64):
+    var chinese_bank = default_chinese_word_bank()
+    var arabic_bank = default_arabic_word_bank()
+    var hindi_bank = default_hindi_word_bank()
+    var swahili_bank = default_swahili_word_bank()
+    for _ in range(128):
         var example = generate_random_multilingual_example(
             ascii_bank,
             korean_bank,
@@ -370,6 +417,10 @@ def test_generate_random_multilingual_example_produces_nonempty() raises:
             katakana_bank,
             russian_bank,
             european_bank,
+            chinese_bank,
+            arabic_bank,
+            hindi_bank,
+            swahili_bank,
         )
         assert_true(len(example.question.as_bytes()) > 0)
         assert_true(len(example.answer.as_bytes()) > 0)
@@ -411,5 +462,9 @@ def main() raises:
     suite.test[test_generated_strip_diacritics_answer_is_ascii]()
     suite.test[test_generated_diacritic_count_answer_is_numeric]()
     suite.test[test_generate_random_european_example_produces_nonempty]()
+    suite.test[test_generated_cjk_count_answer_is_numeric]()
+    suite.test[test_generated_strip_harakat_output_has_no_harakat]()
+    suite.test[test_generated_devanagari_letter_count_answer_is_numeric]()
+    suite.test[test_swahili_bank_flows_through_ascii_generator]()
     suite.test[test_generate_random_multilingual_example_produces_nonempty]()
     suite^.run()
