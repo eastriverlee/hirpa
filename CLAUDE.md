@@ -6,7 +6,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **HIerarchical Recursive Plastic Architecture** — a 0.5–0.8B non-transformer LM trained from scratch, char-level across 7 languages, with a brain-inspired memory array instead of attention. Full design in `architecture.md` (English primary) / `architecture.ko.md` (Korean). Design discussion archives live in `ideas/`.
 
-Implementation currently sits at **Milestone 2d** — memory array primitive + Hebbian fast weights + Predictive Coding + Neuromodulation + Sleep consolidation. All four brain features operational, wired through the trait-composed `HIRPA[P, G, R, U]` struct (Sleep is a separate `HIRPA.sleep_step` method rather than a forward-path hook). Subsequent milestones: encoder/decoder + full model (M3), then the 4-phase training pipeline (Autoencoder → MLE → GAN → Self-play). See `architecture.md` §9.2. Milestones are deliverable-driven; there are no time estimates and the doc deliberately avoids week/month wording.
+Implementation currently sits at **Milestone 3d** — full Layer 1 + Layer 3 end-to-end skeleton:
+- M1/M2: memory array + 4 brain features (Hebbian, PC, Neuromod, Sleep) via `HIRPA[P, G, R, U]`.
+- M3a: `Signal` trait + text/image signal plugins + `EncoderRegistry`.
+- M3b: mean-pool sequence encoder (§2.2 fallback; fractal inner recursion deferred).
+- M3c: halt head + tied-embedding text decoder.
+- M3d: `react(signal) -> Reaction` recursive-CoT loop per §2.7 — emits `Thought` segments while iterating, switches to `Speech` on halt or max-iterations.
+
+Next: M4 data pipeline (tokenizer + synthetic data generators). See `architecture.md` §9.2. Milestones are deliverable-driven; there are no time estimates and the doc deliberately avoids week/month wording.
 
 ## Behavioral rules (load-bearing, read first)
 
@@ -35,6 +42,10 @@ pixi run mojo run -I . tests/test_hebbian.mojo             # Hebbian variant —
 pixi run mojo run -I . tests/test_predictive.mojo          # PC variant — 3 tests
 pixi run mojo run -I . tests/test_neuromodulation.mojo     # Neuromod variant — 4 tests
 pixi run mojo run -I . tests/test_sleep.mojo               # Sleep consolidation — 4 tests
+pixi run mojo run -I . tests/test_text_signal.mojo         # TextSignal / TextEncoder — 5 tests
+pixi run mojo run -I . tests/test_encoder_decoder.mojo     # mean-pool encoder — 3 tests
+pixi run mojo run -I . tests/test_halt_and_decoder.mojo    # halt head + decoder — 5 tests
+pixi run mojo run -I . tests/test_react.mojo               # recursive-CoT react() — 5 tests
 
 # Run a single Mojo file
 pixi run mojo run -I . path/to/file.mojo
