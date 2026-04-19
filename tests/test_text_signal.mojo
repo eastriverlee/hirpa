@@ -103,13 +103,12 @@ def test_text_encoder_ascii_identity_mapping() raises:
     output_storage.free()
 
 
-def test_text_encoder_non_ascii_maps_to_unk() raises:
+def test_text_encoder_unregistered_non_ascii_maps_to_unk() raises:
     var vocab_size = 1024
     var d = 8
     seed(2)
     var encoder = TextEncoder(vocab_size, d, Float32(0.02))
 
-    # "안녕" is multi-byte UTF-8; every byte is >= 128 and maps to UNK
     var text = String("안녕")
     var token_count = encoder.token_count(text)
     var output_storage = _allocate_zeros(token_count * d)
@@ -127,11 +126,41 @@ def test_text_encoder_non_ascii_maps_to_unk() raises:
     output_storage.free()
 
 
+def test_text_encoder_registered_non_ascii_uses_distinct_token() raises:
+    var vocab_size = 2048
+    var d = 8
+    seed(3)
+    var encoder = TextEncoder(vocab_size, d, Float32(0.02))
+
+    encoder.register_corpus_text(String("안녕"))
+    assert_true(encoder.tokenizer_vocab_size() == 1024 + 2)
+
+    var text = String("안녕")
+    var token_count = encoder.token_count(text)
+    var output_storage = _allocate_zeros(token_count * d)
+    encoder.encode(text, output_storage)
+
+    var embedding = encoder.embedding_table()
+    var at_least_one_row_differs_from_unk = False
+    for row in range(token_count):
+        for k in range(d):
+            var got = output_storage[row * d + k]
+            var unk_value = embedding[TokenUNK, k][0]
+            var diff = got - unk_value
+            var magnitude = diff if diff >= Float32(0.0) else -diff
+            if magnitude > Float32(1e-6):
+                at_least_one_row_differs_from_unk = True
+    assert_true(at_least_one_row_differs_from_unk)
+
+    output_storage.free()
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_text_signal_basic_accessors]()
     suite.test[test_text_signal_narration_has_no_subject]()
     suite.test[test_text_encoder_ascii_produces_per_char_embeddings]()
     suite.test[test_text_encoder_ascii_identity_mapping]()
-    suite.test[test_text_encoder_non_ascii_maps_to_unk]()
+    suite.test[test_text_encoder_unregistered_non_ascii_maps_to_unk]()
+    suite.test[test_text_encoder_registered_non_ascii_uses_distinct_token]()
     suite^.run()

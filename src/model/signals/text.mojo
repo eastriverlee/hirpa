@@ -1,26 +1,32 @@
 """Text modality plugin (architecture §5.4).
 
 `TextSignal` carries a char-level natural-language segment. `TextEncoder`
-tokenizes the text and produces `Float2D [T, d]` via a grapheme embedding
-table.
+tokenizes the text with a `GraphemeTokenizer` and produces `Float2D [T, d]`
+via a grapheme embedding table.
 
-M3a scope: ASCII-identity tokenization only. Each byte under 128 becomes a
-token whose ID equals the byte value (matches §3.4 vocabulary layout).
-Bytes at 128+ currently map to `<UNK>`; M4's data pipeline populates the
-non-ASCII grapheme table for the 9-language set (§3.2).
-
-Vocab layout this encoder assumes:
+Vocab layout (§3.4):
   0..127         : ASCII (identity, so 'A' = 65, ' ' = 32, ...)
-  128..643       : special tokens (§3.5: PAD, EOS, UNK, kind anchors)
-  644..vocab-1   : non-ASCII graphemes (populated by M4)
+  128..643       : special tokens (PAD, EOS, UNK, kind anchors)
+  644..1023      : reserved special-token slack
+  1024..vocab-1  : non-ASCII graphemes, assigned on first-seen order by
+                   the tokenizer as the corpus is scanned
 
-The embedding table is sized to `vocab_size` at construction. For M3a
-sanity a caller passes `vocab_size = 1024` (128 ASCII + 516 specials +
-reserved slack).
+The embedding table is sized to `vocab_size` at construction — the
+caller chooses that bound (e.g. 1024 for ASCII-only sanity, or
+~40K once the full 11-language corpus scan has registered every
+grapheme). Token IDs returned by the tokenizer that fall outside
+`[0, vocab_size)` get remapped to `<UNK>` at encode time so the
+embedding lookup stays in bounds.
+
+The encoder owns its tokenizer — callers populate the vocab by calling
+`register_corpus_text` on the encoder before encoding multilingual
+text. For ASCII-only workloads the tokenizer stays empty and every
+byte under 128 encodes via identity (no registration needed).
 """
 
 from std.memory import alloc
 
+from src.data.tokenizer import GraphemeTokenizer
 from src.tensor import (
     F32,
     Float1D,
@@ -74,6 +80,7 @@ struct TextEncoder:
     var _embedding_storage: FloatStorage
     var _vocab_size: Int
     var _d: Int
+    var _tokenizer: GraphemeTokenizer
 
     fn __init__(
         out self,
@@ -84,30 +91,36 @@ struct TextEncoder:
         self._vocab_size = vocab_size
         self._d = d
         self._embedding_storage = _allocate_normal(vocab_size * d, init_scale)
+        self._tokenizer = GraphemeTokenizer()
 
     fn __del__(deinit self):
         self._embedding_storage.free()
+
+    fn register_corpus_text(mut self, text: String) raises:
+        self._tokenizer.build_from_text(text)
+
+    fn tokenizer_vocab_size(self) -> Int:
+        return self._tokenizer.vocab_size()
 
     fn embedding_table(self) -> Float2D:
         return _as_2d(self._embedding_storage, self._vocab_size, self._d)
 
     fn token_count(self, text: String) -> Int:
-        # M3a: one token per byte (ASCII identity, non-ASCII → <UNK>).
-        return len(text.as_bytes())
+        return self._tokenizer.token_count(text)
 
     fn encode(self, text: String, output_storage: FloatStorage) raises:
-        # Writes `token_count(text) × d` floats into output_storage (caller-
-        # owned). Use `token_count` first to size the buffer.
-        var byte_count = len(text.as_bytes())
+        var token_ids = List[Int]()
+        self._tokenizer.encode(text, token_ids)
         var embedding = self.embedding_table()
-        var bytes = text.as_bytes()
-        for byte_index in range(byte_count):
-            var byte_value = Int(bytes[byte_index])
-            var token_id = byte_value if byte_value < 128 else TokenUNK
-            var row_offset = byte_index * self._d
+        for token_index in range(len(token_ids)):
+            var raw_token_id = token_ids[token_index]
+            var safe_token_id = (
+                raw_token_id if raw_token_id < self._vocab_size else TokenUNK
+            )
+            var row_offset = token_index * self._d
             for feature_index in range(self._d):
                 output_storage[row_offset + feature_index] = (
-                    embedding[token_id, feature_index][0]
+                    embedding[safe_token_id, feature_index][0]
                 )
 
     fn decode_next_token(self, u_0: Float2D) -> Int:
