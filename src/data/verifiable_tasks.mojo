@@ -31,6 +31,11 @@ from src.data.kana import (
     convert_hiragana_to_katakana,
     convert_katakana_to_hiragana,
 )
+from src.data.cyrillic import (
+    convert_cyrillic_to_lowercase,
+    convert_cyrillic_to_uppercase,
+    count_russian_vowels,
+)
 
 
 struct VerifiableExample(Copyable, Movable):
@@ -417,6 +422,69 @@ comptime JapaneseTaskKindKatakanaToHiragana = 1
 comptime JapaneseTaskKindCount = 2
 
 
+comptime RussianTaskKindVowelCount = 0
+comptime RussianTaskKindToUppercase = 1
+comptime RussianTaskKindToLowercase = 2
+comptime RussianTaskKindCount = 3
+
+
+fn default_russian_word_bank() -> List[String]:
+    var bank = List[String]()
+    bank.append(String("привет"))
+    bank.append(String("мир"))
+    bank.append(String("дом"))
+    bank.append(String("друг"))
+    bank.append(String("школа"))
+    bank.append(String("вода"))
+    bank.append(String("солнце"))
+    bank.append(String("луна"))
+    bank.append(String("собака"))
+    bank.append(String("кошка"))
+    bank.append(String("книга"))
+    bank.append(String("окно"))
+    bank.append(String("дверь"))
+    bank.append(String("ёлка"))
+    bank.append(String("молоко"))
+    return bank^
+
+
+fn generate_russian_vowel_count_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var vowel_count = count_russian_vowels(word)
+    var question = (
+        String("Сколько гласных букв в слове '") + word
+        + String("'? Ответьте только числом.")
+    )
+    return VerifiableExample(question, String(vowel_count))
+
+
+fn generate_russian_to_uppercase_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var converted = convert_cyrillic_to_uppercase(word)
+    var question = (
+        String("Переведите '") + word
+        + String("' в верхний регистр.")
+    )
+    return VerifiableExample(question, converted)
+
+
+fn generate_russian_to_lowercase_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var uppercase_word = convert_cyrillic_to_uppercase(word)
+    var converted = convert_cyrillic_to_lowercase(uppercase_word)
+    var question = (
+        String("Переведите '") + uppercase_word
+        + String("' в нижний регистр.")
+    )
+    return VerifiableExample(question, converted)
+
+
 fn default_hiragana_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("あり"))
@@ -512,3 +580,38 @@ fn generate_random_japanese_example(
     if task_kind == JapaneseTaskKindHiraganaToKatakana:
         return generate_hiragana_to_katakana_example(hiragana_bank)
     return generate_katakana_to_hiragana_example(katakana_bank)
+
+
+fn generate_random_russian_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var task_kind = Int(random_si64(0, Int64(RussianTaskKindCount - 1)))
+    if task_kind == RussianTaskKindVowelCount:
+        return generate_russian_vowel_count_example(word_bank)
+    if task_kind == RussianTaskKindToUppercase:
+        return generate_russian_to_uppercase_example(word_bank)
+    return generate_russian_to_lowercase_example(word_bank)
+
+
+comptime LanguageChoiceAscii = 0
+comptime LanguageChoiceKorean = 1
+comptime LanguageChoiceJapanese = 2
+comptime LanguageChoiceRussian = 3
+comptime LanguageChoiceCount = 4
+
+
+fn generate_random_multilingual_example(
+    ascii_bank: List[String],
+    korean_bank: List[String],
+    hiragana_bank: List[String],
+    katakana_bank: List[String],
+    russian_bank: List[String],
+) raises -> VerifiableExample:
+    var language_choice = Int(random_si64(0, Int64(LanguageChoiceCount - 1)))
+    if language_choice == LanguageChoiceAscii:
+        return generate_random_example(ascii_bank)
+    if language_choice == LanguageChoiceKorean:
+        return generate_random_korean_example(korean_bank)
+    if language_choice == LanguageChoiceJapanese:
+        return generate_random_japanese_example(hiragana_bank, katakana_bank)
+    return generate_random_russian_example(russian_bank)

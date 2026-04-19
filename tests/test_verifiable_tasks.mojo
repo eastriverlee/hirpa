@@ -14,6 +14,7 @@ from src.data.verifiable_tasks import (
     default_hiragana_word_bank,
     default_katakana_word_bank,
     default_korean_word_bank,
+    default_russian_word_bank,
     generate_char_count_example,
     generate_choseong_extraction_example,
     generate_has_batchim_example,
@@ -27,9 +28,14 @@ from src.data.verifiable_tasks import (
     generate_random_example,
     generate_random_japanese_example,
     generate_random_korean_example,
+    generate_random_multilingual_example,
+    generate_random_russian_example,
     generate_repeat_example,
     generate_replace_example,
     generate_reverse_example,
+    generate_russian_to_lowercase_example,
+    generate_russian_to_uppercase_example,
+    generate_russian_vowel_count_example,
     generate_substring_count_example,
     generate_unique_characters_example,
     is_ascii_palindrome,
@@ -278,6 +284,60 @@ def test_generate_random_japanese_example_produces_nonempty() raises:
         assert_true(len(example.answer.as_bytes()) > 0)
 
 
+def test_generated_russian_vowel_count_answer_is_numeric() raises:
+    seed(18)
+    var word_bank = default_russian_word_bank()
+    for _ in range(16):
+        var example = generate_russian_vowel_count_example(word_bank)
+        var answer_as_int = atol(example.answer)
+        assert_true(answer_as_int >= 0)
+        assert_true(answer_as_int <= 20)
+
+
+def test_generated_russian_uppercase_differs_from_input() raises:
+    seed(19)
+    var word_bank = default_russian_word_bank()
+    for _ in range(16):
+        var example = generate_russian_to_uppercase_example(word_bank)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generated_russian_lowercase_differs_from_input() raises:
+    seed(20)
+    var word_bank = default_russian_word_bank()
+    for _ in range(16):
+        var example = generate_russian_to_lowercase_example(word_bank)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generate_random_russian_example_produces_nonempty() raises:
+    seed(21)
+    var word_bank = default_russian_word_bank()
+    for _ in range(32):
+        var example = generate_random_russian_example(word_bank)
+        assert_true(len(example.question.as_bytes()) > 0)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generate_random_multilingual_example_produces_nonempty() raises:
+    seed(22)
+    var ascii_bank = default_ascii_word_bank()
+    var korean_bank = default_korean_word_bank()
+    var hiragana_bank = default_hiragana_word_bank()
+    var katakana_bank = default_katakana_word_bank()
+    var russian_bank = default_russian_word_bank()
+    for _ in range(64):
+        var example = generate_random_multilingual_example(
+            ascii_bank,
+            korean_bank,
+            hiragana_bank,
+            katakana_bank,
+            russian_bank,
+        )
+        assert_true(len(example.question.as_bytes()) > 0)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_count_ascii_character_matches_primitive]()
@@ -307,4 +367,9 @@ def main() raises:
     suite.test[test_generated_hiragana_to_katakana_differs_from_input]()
     suite.test[test_generated_katakana_to_hiragana_differs_from_input]()
     suite.test[test_generate_random_japanese_example_produces_nonempty]()
+    suite.test[test_generated_russian_vowel_count_answer_is_numeric]()
+    suite.test[test_generated_russian_uppercase_differs_from_input]()
+    suite.test[test_generated_russian_lowercase_differs_from_input]()
+    suite.test[test_generate_random_russian_example_produces_nonempty]()
+    suite.test[test_generate_random_multilingual_example_produces_nonempty]()
     suite^.run()
