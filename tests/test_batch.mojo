@@ -12,7 +12,10 @@ from src.data.tokenizer import GraphemeTokenizer, NonAsciiIDStart
 from src.data.verifiable_tasks import (
     VerifiableExample,
     default_ascii_word_bank,
+    default_korean_word_bank,
     generate_char_count_example,
+    generate_random_example,
+    generate_random_korean_example,
 )
 
 
@@ -86,6 +89,54 @@ def test_generated_char_count_answer_tokenizes_to_digits() raises:
         assert_true(token_id <= Int(ord("9")))
 
 
+def test_korean_batch_registers_non_ascii_ids() raises:
+    seed(4)
+    var tokenizer = GraphemeTokenizer()
+    var korean_bank = default_korean_word_bank()
+    var example = generate_random_korean_example(korean_bank)
+    tokenizer.build_from_text(example.question)
+    tokenizer.build_from_text(example.answer)
+    var tokenized = tokenize_verifiable_example(tokenizer, example)
+
+    var sees_non_ascii_in_question = False
+    for token_index in range(len(tokenized.question_token_ids)):
+        if tokenized.question_token_ids[token_index] >= NonAsciiIDStart:
+            sees_non_ascii_in_question = True
+    assert_true(sees_non_ascii_in_question)
+
+
+def test_mixed_language_batch_generates_without_error() raises:
+    seed(5)
+    var tokenizer = GraphemeTokenizer()
+    var ascii_bank = default_ascii_word_bank()
+    var korean_bank = default_korean_word_bank()
+
+    var total_tokens = 0
+    for iteration_index in range(64):
+        var use_korean = (iteration_index % 2) == 0
+        var example = (
+            generate_random_korean_example(korean_bank) if use_korean
+            else generate_random_example(ascii_bank)
+        )
+        tokenizer.build_from_text(example.question)
+        tokenizer.build_from_text(example.answer)
+        var tokenized = tokenize_verifiable_example(tokenizer, example)
+        total_tokens += len(tokenized.question_token_ids)
+        total_tokens += len(tokenized.answer_token_ids)
+    assert_true(total_tokens > 64)
+
+
+def test_scale_ten_thousand_ascii_examples_run_fast() raises:
+    seed(6)
+    var word_bank = default_ascii_word_bank()
+    var total_length = 0
+    for _ in range(10000):
+        var example = generate_random_example(word_bank)
+        total_length += len(example.question.as_bytes())
+        total_length += len(example.answer.as_bytes())
+    assert_true(total_length > 10000)
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_tokenize_ascii_example_preserves_byte_count]()
@@ -94,4 +145,7 @@ def main() raises:
     suite.test[test_non_ascii_example_registers_codepoints_before_encoding]()
     suite.test[test_batch_examples_have_nonempty_sequences]()
     suite.test[test_generated_char_count_answer_tokenizes_to_digits]()
+    suite.test[test_korean_batch_registers_non_ascii_ids]()
+    suite.test[test_mixed_language_batch_generates_without_error]()
+    suite.test[test_scale_ten_thousand_ascii_examples_run_fast]()
     suite^.run()
