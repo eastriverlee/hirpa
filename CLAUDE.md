@@ -152,21 +152,30 @@ In order, from the user's global rules:
 
 This project follows the user's global style rules (`~/.claude/CLAUDE.md`). The load-bearing bits for Mojo:
 
-- **No abbreviations.** `response` not `res`; `cumulative` not `cum`; `dimension` only when not clashing with the math-convention `d`. Compound op names like `cumsum` are fine because they're recognized names.
-- **Math convention wins for hyperparameters.** `d`, `N`, `B`, `T_ref` mirror `architecture.md`. Don't invent `dimension` / `slot_count` / `batch_size` when the doc already fixed the letter.
+- **No abbreviations by default.** `response` not `res`; `cumulative` not `cum`; `byte_count` not `num_bytes`; `token_count` not `num_tokens`. Reach for the full word unless a specific exception applies.
+- **Exception: recognized math / programming conventions stay abbreviated.**
+  - Math: `max`, `min`, `sum`, `exp`, `log`, `abs`, `sqrt`, `cumsum`, `softmax`. These are widely understood standalone words in math and ML.
+  - Hyperparameter math symbols from `architecture.md`: `d` (slot dim), `N` (slot count), `B` / `B_max` (batch / max pondering), `T_ref`, `W_q` / `W_k` / `W_v`, `η` / `eta`, `α` / `alpha`, `β` / `beta`. Don't rename these to `dimension` / `slot_count` / `batch_size`.
+  - Established Python/ML idioms: `init_scale`, `__init__`, `len`.
+- **`num_` is always wrong.** Use `_count` suffix. `num_bytes` → `byte_count`, `num_tokens` → `token_count`.
+- **Audit at write time, not after.** Whenever you add a variable, pause and check: is this an abbreviation? If yes, is it in the exception list above? If no, spell it out before moving on. Don't rely on a later `/refactor` pass to catch it.
 - **Initialism casing in camelCase** (when writing Python later): leading initialisms lowercase (`idToken`, `urlParams`), trailing UPPERCASE (`userID`, `callbackURL`).
 - **No comments by default.** Rely on descriptive names. Only add a comment when it explains a non-obvious *why* (a hidden constraint, a workaround for a bug). Never explain *what* the code does — the identifiers do that.
 - **Functions do one thing, ~10–20 lines.** Same level of abstraction within a function. Use guard clauses / early returns, not nested conditionals.
 - **Functional preference, readability wins.** Pure functions by default; imperative loops are fine when they're clearer than a chain of transforms.
 - **Leading `_` on free functions = module-internal.** Don't import them from tests.
 
-Refactor corrections that have already happened in this repo:
+Refactor corrections that have already happened in this repo (consult before choosing a name — if you're about to write one of these, use the right-hand form instead):
 - `alias` → `comptime` for type/value aliases (deprecation).
 - `gate_bias_cum` → `gate_bias_cumulative` (abbreviation, and `cum` has unfortunate English reading).
 - `_softmax_2d_inplace` → `_softmax_rows` (was not actually in-place and the dimension suffix was redundant).
 - `_vector_dot_rows` → `_matvec` (it was a matrix-vector product, the name obscured that).
 - `scratch.__init__(batch, slot_count, dimension)` → `(batch, N, d)` (consistency with `State`).
-- `MemoryArrayState` + `forward`/`forward_with_hebbian` → `MemoryArrayBase` + `HIRPA[R, U]` with trait-dispatched `forward` (single entry point via `ReadStrategy` + `PlasticityUpdate`).
+- `MemoryArrayState` + `forward`/`forward_with_hebbian` → `MemoryArrayBase` + `HIRPA[P, G, R, U]` with trait-dispatched `forward` (single entry point via strategy traits).
+- `num_tokens` → `token_count`, `num_bytes` → `byte_count`. `num_` prefix is never the right answer — use `_count` suffix.
+- `lhs` / `rhs` → `left` / `right` in matmul wrappers.
+- `PCPath` → `PredictivePath` (abbreviation).
+- `<sp:N>` / `<thk:N>` / `<act:N>` / `<narr>` special-token names → spelled out `<speech:N>` / `<thought:N>` / `<action:N>` / `<narration>`.
 
 ## Error handling
 
