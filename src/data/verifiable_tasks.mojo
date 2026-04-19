@@ -36,6 +36,10 @@ from src.data.cyrillic import (
     convert_cyrillic_to_uppercase,
     count_russian_vowels,
 )
+from src.data.latin_diacritics import (
+    count_diacritics,
+    strip_diacritics,
+)
 
 
 struct VerifiableExample(Copyable, Movable):
@@ -428,6 +432,58 @@ comptime RussianTaskKindToLowercase = 2
 comptime RussianTaskKindCount = 3
 
 
+comptime EuropeanTaskKindStripDiacritics = 0
+comptime EuropeanTaskKindDiacriticCount = 1
+comptime EuropeanTaskKindCount = 2
+
+
+fn default_european_word_bank() -> List[String]:
+    var bank = List[String]()
+    bank.append(String("niño"))
+    bank.append(String("mañana"))
+    bank.append(String("corazón"))
+    bank.append(String("señor"))
+    bank.append(String("año"))
+    bank.append(String("café"))
+    bank.append(String("naïve"))
+    bank.append(String("être"))
+    bank.append(String("château"))
+    bank.append(String("garçon"))
+    bank.append(String("fête"))
+    bank.append(String("œuvre"))
+    bank.append(String("über"))
+    bank.append(String("schön"))
+    bank.append(String("straße"))
+    bank.append(String("fröhlich"))
+    bank.append(String("groß"))
+    bank.append(String("müde"))
+    return bank^
+
+
+fn generate_strip_diacritics_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var stripped = strip_diacritics(word)
+    var question = (
+        String("Remove diacritics from '") + word
+        + String("'. Answer with the ASCII form only.")
+    )
+    return VerifiableExample(question, stripped)
+
+
+fn generate_diacritic_count_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var diacritic_count = count_diacritics(word)
+    var question = (
+        String("How many accented letters are in '") + word
+        + String("'? Answer with a number only.")
+    )
+    return VerifiableExample(question, String(diacritic_count))
+
+
 fn default_russian_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("привет"))
@@ -597,7 +653,17 @@ comptime LanguageChoiceAscii = 0
 comptime LanguageChoiceKorean = 1
 comptime LanguageChoiceJapanese = 2
 comptime LanguageChoiceRussian = 3
-comptime LanguageChoiceCount = 4
+comptime LanguageChoiceEuropean = 4
+comptime LanguageChoiceCount = 5
+
+
+fn generate_random_european_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var task_kind = Int(random_si64(0, Int64(EuropeanTaskKindCount - 1)))
+    if task_kind == EuropeanTaskKindStripDiacritics:
+        return generate_strip_diacritics_example(word_bank)
+    return generate_diacritic_count_example(word_bank)
 
 
 fn generate_random_multilingual_example(
@@ -606,6 +672,7 @@ fn generate_random_multilingual_example(
     hiragana_bank: List[String],
     katakana_bank: List[String],
     russian_bank: List[String],
+    european_bank: List[String],
 ) raises -> VerifiableExample:
     var language_choice = Int(random_si64(0, Int64(LanguageChoiceCount - 1)))
     if language_choice == LanguageChoiceAscii:
@@ -614,4 +681,6 @@ fn generate_random_multilingual_example(
         return generate_random_korean_example(korean_bank)
     if language_choice == LanguageChoiceJapanese:
         return generate_random_japanese_example(hiragana_bank, katakana_bank)
-    return generate_random_russian_example(russian_bank)
+    if language_choice == LanguageChoiceRussian:
+        return generate_random_russian_example(russian_bank)
+    return generate_random_european_example(european_bank)

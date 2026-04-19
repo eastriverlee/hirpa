@@ -11,6 +11,7 @@ from src.data.verifiable_tasks import (
     count_unique_ascii_characters,
     count_jamo_in_word,
     default_ascii_word_bank,
+    default_european_word_bank,
     default_hiragana_word_bank,
     default_katakana_word_bank,
     default_korean_word_bank,
@@ -25,11 +26,14 @@ from src.data.verifiable_tasks import (
     generate_length_example,
     generate_palindrome_check_example,
     generate_position_example,
+    generate_diacritic_count_example,
+    generate_random_european_example,
     generate_random_example,
     generate_random_japanese_example,
     generate_random_korean_example,
     generate_random_multilingual_example,
     generate_random_russian_example,
+    generate_strip_diacritics_example,
     generate_repeat_example,
     generate_replace_example,
     generate_reverse_example,
@@ -319,13 +323,45 @@ def test_generate_random_russian_example_produces_nonempty() raises:
         assert_true(len(example.answer.as_bytes()) > 0)
 
 
-def test_generate_random_multilingual_example_produces_nonempty() raises:
+def test_generated_strip_diacritics_answer_is_ascii() raises:
     seed(22)
+    var word_bank = default_european_word_bank()
+    for _ in range(16):
+        var example = generate_strip_diacritics_example(word_bank)
+        var bytes = example.answer.as_bytes()
+        var all_ascii = True
+        for byte_index in range(len(bytes)):
+            if bytes[byte_index] >= UInt8(128):
+                all_ascii = False
+        assert_true(all_ascii)
+
+
+def test_generated_diacritic_count_answer_is_numeric() raises:
+    seed(23)
+    var word_bank = default_european_word_bank()
+    for _ in range(16):
+        var example = generate_diacritic_count_example(word_bank)
+        var answer_as_int = atol(example.answer)
+        assert_true(answer_as_int >= 0)
+
+
+def test_generate_random_european_example_produces_nonempty() raises:
+    seed(24)
+    var word_bank = default_european_word_bank()
+    for _ in range(32):
+        var example = generate_random_european_example(word_bank)
+        assert_true(len(example.question.as_bytes()) > 0)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generate_random_multilingual_example_produces_nonempty() raises:
+    seed(25)
     var ascii_bank = default_ascii_word_bank()
     var korean_bank = default_korean_word_bank()
     var hiragana_bank = default_hiragana_word_bank()
     var katakana_bank = default_katakana_word_bank()
     var russian_bank = default_russian_word_bank()
+    var european_bank = default_european_word_bank()
     for _ in range(64):
         var example = generate_random_multilingual_example(
             ascii_bank,
@@ -333,6 +369,7 @@ def test_generate_random_multilingual_example_produces_nonempty() raises:
             hiragana_bank,
             katakana_bank,
             russian_bank,
+            european_bank,
         )
         assert_true(len(example.question.as_bytes()) > 0)
         assert_true(len(example.answer.as_bytes()) > 0)
@@ -371,5 +408,8 @@ def main() raises:
     suite.test[test_generated_russian_uppercase_differs_from_input]()
     suite.test[test_generated_russian_lowercase_differs_from_input]()
     suite.test[test_generate_random_russian_example_produces_nonempty]()
+    suite.test[test_generated_strip_diacritics_answer_is_ascii]()
+    suite.test[test_generated_diacritic_count_answer_is_numeric]()
+    suite.test[test_generate_random_european_example_produces_nonempty]()
     suite.test[test_generate_random_multilingual_example_produces_nonempty]()
     suite^.run()
