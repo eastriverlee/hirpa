@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 **HIerarchical Recursive Plastic Architecture** — a 0.5–0.8B non-transformer LM trained from scratch, char-level across 7 languages, with a brain-inspired memory array instead of attention. Full design in `architecture.md` (English primary) / `architecture.ko.md` (Korean). Design discussion archives live in `ideas/`.
 
-Implementation currently sits at **Milestone 2c** — memory array primitive + Hebbian fast weights + Predictive Coding + Neuromodulation, wired through a trait-composed `HIRPA[P, G, R, U]` struct. Subsequent milestones layer Sleep, then encoder/decoder, then the 4-phase training pipeline (Autoencoder → MLE → GAN → Self-play). See `architecture.md` §9.2. Milestones are deliverable-driven; there are no time estimates and the doc deliberately avoids week/month wording.
+Implementation currently sits at **Milestone 2d** — memory array primitive + Hebbian fast weights + Predictive Coding + Neuromodulation + Sleep consolidation. All four brain features operational, wired through the trait-composed `HIRPA[P, G, R, U]` struct (Sleep is a separate `HIRPA.sleep_step` method rather than a forward-path hook). Subsequent milestones: encoder/decoder + full model (M3), then the 4-phase training pipeline (Autoencoder → MLE → GAN → Self-play). See `architecture.md` §9.2. Milestones are deliverable-driven; there are no time estimates and the doc deliberately avoids week/month wording.
 
 ## Behavioral rules (load-bearing, read first)
 
@@ -34,6 +34,7 @@ pixi run mojo run -I . tests/test_memory_array.mojo        # base HIRPA[] — 4 
 pixi run mojo run -I . tests/test_hebbian.mojo             # Hebbian variant — 4 tests
 pixi run mojo run -I . tests/test_predictive.mojo          # PC variant — 3 tests
 pixi run mojo run -I . tests/test_neuromodulation.mojo     # Neuromod variant — 4 tests
+pixi run mojo run -I . tests/test_sleep.mojo               # Sleep consolidation — 4 tests
 
 # Run a single Mojo file
 pixi run mojo run -I . path/to/file.mojo
@@ -60,6 +61,7 @@ src/
       hebbian.mojo                # HebbianRead (ReadStrategy) + HebbianPlasticity (PlasticityUpdate)
       predictive.mojo             # PredictivePath (PathStrategy) with per-slot W_pred_i
       neuromodulation.mojo        # NeuromodGate (GateModulator) with f_mod MLP
+      sleep.mojo                  # distill / decay / reset primitives (no forward hook)
 ```
 
 **LayoutTensor-first.** `LayoutTensor` is the primary abstraction for all kernels. Raw `UnsafePointer` storage is **only** held inside `MemoryArrayBase`, `MemoryArrayScratch`, and feature strategies (e.g. `HebbianPlasticity._eta_raw_storage`). Every kernel takes `LayoutTensor` values. Do not pass pointers around in new code.
@@ -131,6 +133,7 @@ Three test files, each with its own `TestSuite`:
 - `tests/test_hebbian.mojo` — exercises `HIRPA[R=HebbianRead, U=HebbianPlasticity]`. 4 tests: forward runs, H=0 matches base read numerically (proves Hebbian read is a superset of Default), H≠0 diverges, Hebbian update from H=0 produces nonzero H_out.
 - `tests/test_predictive.mojo` — exercises `HIRPA[P=PredictivePath]` and the PC+Hebbian composition. 3 tests: forward runs, PC diverges from Default (u_0 differs by > 1e-3), PC+Hebbian composition runs finite.
 - `tests/test_neuromodulation.mojo` — exercises `HIRPA[P=PredictivePath, G=NeuromodGate, ...]`. 4 tests: forward runs, NeuromodGate diverges from DefaultGate, modulation stays in [0, 1], full 4-way composition (PC + Neuromod + Hebbian) runs finite.
+- `tests/test_sleep.mojo` — exercises `HIRPA.sleep_step` and its three underlying primitives. 4 tests: `decay_hebbian` gives exact `(1-β)·H` everywhere, `reset_shallow_slots` zeros the first k slot rows and leaves deep ones untouched, `distill_hebbian_into_slow` shifts `W_v` to exactly `mean(H)` when α=1 and `W_v` started at 0, and the composed `sleep_step` runs end-to-end on a Hebbian-enabled HIRPA.
 
 Each test allocates `FloatStorage` directly (no tensor library), instantiates a `HIRPA[]` variant, calls `.forward(...)`, then frees. Re-seed `random.seed()` before each `HIRPA` construction when you want two variants to share identical base parameters (see the `H=0` equivalence test).
 

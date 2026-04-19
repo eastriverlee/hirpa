@@ -46,6 +46,11 @@ from src.model.contracts import (
     PlasticityUpdate,
     ReadStrategy,
 )
+from src.model.brain.sleep import (
+    decay_hebbian,
+    distill_hebbian_into_slow,
+    reset_shallow_slots,
+)
 
 
 struct MemoryArrayBase:
@@ -409,6 +414,28 @@ struct HIRPA[
             self.scratch.modulation(),
             batch, N, d,
         )
+
+    fn sleep_step(
+        self,
+        slots: Float3D,
+        hebbian_in: Float4D,
+        hebbian_out: Float4D,
+        alpha: Float32,
+        beta: Float32,
+        shallow_count: Int,
+        reset_factor: Float32,
+    ) raises:
+        # One sleep / consolidation cycle (architecture §2.6).
+        # Distill fast-weight knowledge into the slow W_v, decay the fast
+        # weights, and partially reset the shallow slots. Replay generation
+        # and replay-driven gradient steps are a training-pipeline concern
+        # and live elsewhere.
+        var batch = self.scratch.batch
+        var N = self.base.N
+        var d = self.base.d
+        distill_hebbian_into_slow(self.base.W_v(), hebbian_in, alpha, batch, N, d)
+        decay_hebbian(hebbian_out, hebbian_in, beta, batch, N, d)
+        reset_shallow_slots(slots, shallow_count, reset_factor, batch, d)
 
 
 fn _compute_gate(
