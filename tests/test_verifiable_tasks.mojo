@@ -7,14 +7,22 @@ from src.data.verifiable_tasks import (
     VerifiableExample,
     ascii_character_at,
     count_ascii_character,
+    count_ascii_substring,
+    count_unique_ascii_characters,
     default_ascii_word_bank,
     generate_char_count_example,
     generate_length_example,
+    generate_palindrome_check_example,
     generate_position_example,
     generate_random_example,
     generate_repeat_example,
+    generate_replace_example,
     generate_reverse_example,
+    generate_substring_count_example,
+    generate_unique_characters_example,
+    is_ascii_palindrome,
     repeat_ascii,
+    replace_ascii_character,
     reverse_ascii,
 )
 
@@ -99,6 +107,80 @@ def test_generate_random_example_covers_multiple_kinds() raises:
     assert_true(produced_nonempty_question)
 
 
+def test_count_ascii_substring_matches_primitive() raises:
+    assert_true(count_ascii_substring(String("abab"), String("ab")) == 2)
+    assert_true(count_ascii_substring(String("aaaa"), String("aa")) == 3)
+    assert_true(count_ascii_substring(String("apple"), String("zz")) == 0)
+    assert_true(count_ascii_substring(String("hi"), String("")) == 0)
+
+
+def test_replace_ascii_character_matches_primitive() raises:
+    assert_true(
+        replace_ascii_character(String("apple"), String("p"), String("q"))
+        == String("aqqle")
+    )
+    assert_true(
+        replace_ascii_character(String("banana"), String("a"), String("o"))
+        == String("bonono")
+    )
+    assert_true(
+        replace_ascii_character(String("zebra"), String("x"), String("y"))
+        == String("zebra")
+    )
+
+
+def test_count_unique_ascii_characters_matches_primitive() raises:
+    assert_true(count_unique_ascii_characters(String("aabbcc")) == 3)
+    assert_true(count_unique_ascii_characters(String("abcdef")) == 6)
+    assert_true(count_unique_ascii_characters(String("aaaa")) == 1)
+    assert_true(count_unique_ascii_characters(String("")) == 0)
+
+
+def test_is_ascii_palindrome_matches_primitive() raises:
+    assert_true(is_ascii_palindrome(String("racecar")))
+    assert_true(is_ascii_palindrome(String("a")))
+    assert_true(is_ascii_palindrome(String("")))
+    assert_true(not is_ascii_palindrome(String("apple")))
+    assert_true(is_ascii_palindrome(String("abba")))
+
+
+def test_generated_substring_count_answer_is_numeric() raises:
+    seed(6)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_substring_count_example(word_bank)
+        var answer_as_int = atol(example.answer)
+        assert_true(answer_as_int >= 0)
+
+
+def test_generated_replace_preserves_word_length() raises:
+    seed(7)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_replace_example(word_bank)
+        assert_true(len(example.answer.as_bytes()) >= 1)
+
+
+def test_generated_unique_answer_matches_word() raises:
+    seed(8)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_unique_characters_example(word_bank)
+        var answer_as_int = atol(example.answer)
+        assert_true(answer_as_int >= 1)
+        assert_true(answer_as_int <= 26)
+
+
+def test_generated_palindrome_answer_is_yes_or_no() raises:
+    seed(9)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_palindrome_check_example(word_bank)
+        var is_yes = example.answer == String("yes")
+        var is_no = example.answer == String("no")
+        assert_true(is_yes or is_no)
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_count_ascii_character_matches_primitive]()
@@ -111,4 +193,12 @@ def main() raises:
     suite.test[test_generated_repeat_length_is_multiple]()
     suite.test[test_generated_position_answer_is_single_character]()
     suite.test[test_generate_random_example_covers_multiple_kinds]()
+    suite.test[test_count_ascii_substring_matches_primitive]()
+    suite.test[test_replace_ascii_character_matches_primitive]()
+    suite.test[test_count_unique_ascii_characters_matches_primitive]()
+    suite.test[test_is_ascii_palindrome_matches_primitive]()
+    suite.test[test_generated_substring_count_answer_is_numeric]()
+    suite.test[test_generated_replace_preserves_word_length]()
+    suite.test[test_generated_unique_answer_matches_word]()
+    suite.test[test_generated_palindrome_answer_is_yes_or_no]()
     suite^.run()

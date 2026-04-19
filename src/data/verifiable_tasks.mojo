@@ -152,12 +152,144 @@ fn generate_position_example(word_bank: List[String]) raises -> VerifiableExampl
     return VerifiableExample(question, character)
 
 
+fn count_ascii_substring(text: String, substring: String) -> Int:
+    var text_bytes = text.as_bytes()
+    var substring_bytes = substring.as_bytes()
+    var text_length = len(text_bytes)
+    var substring_length = len(substring_bytes)
+    if substring_length == 0 or substring_length > text_length:
+        return 0
+    var count = 0
+    var start_index = 0
+    while start_index <= text_length - substring_length:
+        var matches = True
+        for offset in range(substring_length):
+            if text_bytes[start_index + offset] != substring_bytes[offset]:
+                matches = False
+                break
+        if matches:
+            count += 1
+        start_index += 1
+    return count
+
+
+fn replace_ascii_character(text: String, original: String, replacement: String) -> String:
+    var text_bytes = text.as_bytes()
+    var original_bytes = original.as_bytes()
+    var replacement_bytes = replacement.as_bytes()
+    if len(original_bytes) != 1 or len(replacement_bytes) != 1:
+        return String(text)
+    var target = original_bytes[0]
+    var substitute = Int(replacement_bytes[0])
+    var result = String("")
+    for index in range(len(text_bytes)):
+        if text_bytes[index] == target:
+            result += chr(substitute)
+        else:
+            result += chr(Int(text_bytes[index]))
+    return result
+
+
+fn count_unique_ascii_characters(text: String) -> Int:
+    var text_bytes = text.as_bytes()
+    var seen = List[Bool]()
+    for _ in range(256):
+        seen.append(False)
+    var unique_count = 0
+    for index in range(len(text_bytes)):
+        var byte_value = Int(text_bytes[index])
+        if not seen[byte_value]:
+            seen[byte_value] = True
+            unique_count += 1
+    return unique_count
+
+
+fn is_ascii_palindrome(text: String) -> Bool:
+    var text_bytes = text.as_bytes()
+    var length = len(text_bytes)
+    for offset in range(length // 2):
+        if text_bytes[offset] != text_bytes[length - 1 - offset]:
+            return False
+    return True
+
+
+fn _pick_character_from_word(word: String) raises -> String:
+    var word_bytes = word.as_bytes()
+    var position = Int(random_si64(0, Int64(len(word_bytes) - 1)))
+    return String(chr(Int(word_bytes[position])))
+
+
+fn _pick_distinct_lowercase_letter(avoided: String) raises -> String:
+    var avoided_bytes = avoided.as_bytes()
+    var avoided_value = Int(avoided_bytes[0]) if len(avoided_bytes) == 1 else -1
+    while True:
+        var candidate = _pick_random_lowercase_letter()
+        var candidate_bytes = candidate.as_bytes()
+        if Int(candidate_bytes[0]) != avoided_value:
+            return candidate
+
+
+fn generate_substring_count_example(word_bank: List[String]) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var first_character = _pick_character_from_word(word)
+    var second_character = _pick_random_lowercase_letter()
+    var substring = first_character + second_character
+    var occurrence_count = count_ascii_substring(word, substring)
+    var question = (
+        String("How many times does the substring '") + substring
+        + String("' appear in '") + word
+        + String("'? Answer with a number only.")
+    )
+    return VerifiableExample(question, String(occurrence_count))
+
+
+fn generate_replace_example(word_bank: List[String]) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var original = _pick_character_from_word(word)
+    var replacement = _pick_distinct_lowercase_letter(original)
+    var replaced = replace_ascii_character(word, original, replacement)
+    var question = (
+        String("In '") + word
+        + String("', replace every '") + original
+        + String("' with '") + replacement
+        + String("'. Answer with the resulting word only.")
+    )
+    return VerifiableExample(question, replaced)
+
+
+fn generate_unique_characters_example(word_bank: List[String]) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var unique_count = count_unique_ascii_characters(word)
+    var question = (
+        String("How many distinct characters are in '") + word
+        + String("'? Answer with a number only.")
+    )
+    return VerifiableExample(question, String(unique_count))
+
+
+fn generate_palindrome_check_example(word_bank: List[String]) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var test_against = _pick_random_lowercase_letter()
+    var coin = Int(random_si64(0, 1))
+    var subject = reverse_ascii(word) + test_against + word if coin == 1 else word
+    var answer = String("yes") if is_ascii_palindrome(subject) else String("no")
+    var question = (
+        String("Is '") + subject
+        + String("' a palindrome? Answer with 'yes' or 'no'.")
+    )
+    return VerifiableExample(question, answer)
+
+
 comptime TaskKindCharCount = 0
 comptime TaskKindLength = 1
 comptime TaskKindRepeat = 2
 comptime TaskKindReverse = 3
 comptime TaskKindPosition = 4
-comptime TaskKindCount = 5
+comptime TaskKindSubstringCount = 5
+comptime TaskKindReplace = 6
+comptime TaskKindUniqueCharacters = 7
+comptime TaskKindPalindromeCheck = 8
+comptime TaskKindCount = 9
 
 
 fn generate_random_example(word_bank: List[String]) raises -> VerifiableExample:
@@ -170,4 +302,12 @@ fn generate_random_example(word_bank: List[String]) raises -> VerifiableExample:
         return generate_repeat_example(word_bank)
     if task_kind == TaskKindReverse:
         return generate_reverse_example(word_bank)
-    return generate_position_example(word_bank)
+    if task_kind == TaskKindPosition:
+        return generate_position_example(word_bank)
+    if task_kind == TaskKindSubstringCount:
+        return generate_substring_count_example(word_bank)
+    if task_kind == TaskKindReplace:
+        return generate_replace_example(word_bank)
+    if task_kind == TaskKindUniqueCharacters:
+        return generate_unique_characters_example(word_bank)
+    return generate_palindrome_check_example(word_bank)
