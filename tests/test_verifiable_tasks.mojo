@@ -10,7 +10,10 @@ from src.data.verifiable_tasks import (
     count_ascii_substring,
     count_unique_ascii_characters,
     default_ascii_word_bank,
+    default_korean_word_bank,
     generate_char_count_example,
+    generate_choseong_extraction_example,
+    generate_has_batchim_example,
     generate_length_example,
     generate_palindrome_check_example,
     generate_position_example,
@@ -181,6 +184,26 @@ def test_generated_palindrome_answer_is_yes_or_no() raises:
         assert_true(is_yes or is_no)
 
 
+def test_generated_has_batchim_answer_is_yes_or_no() raises:
+    seed(10)
+    var word_bank = default_korean_word_bank()
+    for _ in range(16):
+        var example = generate_has_batchim_example(word_bank)
+        var is_yes = example.answer == String("yes")
+        var is_no = example.answer == String("no")
+        assert_true(is_yes or is_no)
+
+
+def test_generated_choseong_extraction_has_jamo_only() raises:
+    seed(11)
+    var word_bank = default_korean_word_bank()
+    for _ in range(16):
+        var example = generate_choseong_extraction_example(word_bank)
+        var answer_bytes = example.answer.as_bytes()
+        assert_true(len(answer_bytes) > 0)
+        assert_true(len(answer_bytes) % 3 == 0)
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_count_ascii_character_matches_primitive]()
@@ -201,4 +224,6 @@ def main() raises:
     suite.test[test_generated_replace_preserves_word_length]()
     suite.test[test_generated_unique_answer_matches_word]()
     suite.test[test_generated_palindrome_answer_is_yes_or_no]()
+    suite.test[test_generated_has_batchim_answer_is_yes_or_no]()
+    suite.test[test_generated_choseong_extraction_has_jamo_only]()
     suite^.run()

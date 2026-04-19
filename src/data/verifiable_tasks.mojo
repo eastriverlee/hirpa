@@ -18,6 +18,13 @@ RNG state is global.
 
 from std.random import random_si64
 
+from src.data.hangul import (
+    choseong_compatibility_codepoint,
+    decompose_hangul_syllable,
+    hangul_syllable_codepoints,
+    has_batchim,
+)
+
 
 struct VerifiableExample(Copyable, Movable):
     var question: String
@@ -265,6 +272,58 @@ fn generate_unique_characters_example(word_bank: List[String]) raises -> Verifia
         + String("'? Answer with a number only.")
     )
     return VerifiableExample(question, String(unique_count))
+
+
+fn default_korean_word_bank() -> List[String]:
+    var bank = List[String]()
+    bank.append(String("안녕"))
+    bank.append(String("사과"))
+    bank.append(String("학교"))
+    bank.append(String("바다"))
+    bank.append(String("나무"))
+    bank.append(String("하늘"))
+    bank.append(String("구름"))
+    bank.append(String("강아지"))
+    bank.append(String("사랑"))
+    bank.append(String("행복"))
+    bank.append(String("친구"))
+    bank.append(String("한국"))
+    bank.append(String("서울"))
+    bank.append(String("음악"))
+    bank.append(String("책상"))
+    return bank^
+
+
+fn generate_has_batchim_example(word_bank: List[String]) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var syllables = hangul_syllable_codepoints(word)
+    if len(syllables) == 0:
+        raise Error("generate_has_batchim_example: word has no Hangul syllables")
+    var syllable_index = Int(random_si64(0, Int64(len(syllables) - 1)))
+    var selected_codepoint = syllables[syllable_index]
+    var selected_syllable = String(chr(selected_codepoint))
+    var answer = String("yes") if has_batchim(selected_codepoint) else String("no")
+    var question = (
+        String("'") + selected_syllable
+        + String("'에 받침이 있나요? 'yes' 또는 'no'로 답하세요.")
+    )
+    return VerifiableExample(question, answer)
+
+
+fn generate_choseong_extraction_example(word_bank: List[String]) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var syllables = hangul_syllable_codepoints(word)
+    if len(syllables) == 0:
+        raise Error("generate_choseong_extraction_example: word has no Hangul syllables")
+    var answer = String("")
+    for syllable_index in range(len(syllables)):
+        var indices = decompose_hangul_syllable(syllables[syllable_index])
+        var choseong_cp = choseong_compatibility_codepoint(indices.choseong_index)
+        answer += chr(choseong_cp)
+    var question = (
+        String("'") + word + String("'의 초성만 추출하세요.")
+    )
+    return VerifiableExample(question, answer)
 
 
 fn generate_palindrome_check_example(word_bank: List[String]) raises -> VerifiableExample:
