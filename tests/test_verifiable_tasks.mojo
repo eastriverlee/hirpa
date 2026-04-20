@@ -21,12 +21,16 @@ from src.data.verifiable_tasks import (
     default_pangram_sentence_bank,
     default_russian_word_bank,
     default_swahili_word_bank,
+    avoids_ascii_character,
+    contains_ascii_substring,
+    ends_with_ascii,
     first_codepoint_of_text,
     first_occurrence_position,
     is_ascii_isogram,
     is_ascii_pangram,
     sort_ascii_characters,
     split_text_lines,
+    starts_with_ascii,
     to_ascii_lowercase,
     to_ascii_uppercase,
     generate_char_count_example,
@@ -40,9 +44,12 @@ from src.data.verifiable_tasks import (
     generate_palindrome_check_example,
     generate_position_example,
     generate_acrostic_extraction_example,
+    generate_avoids_letter_example,
     generate_cjk_count_example,
+    generate_contains_substring_example,
     generate_devanagari_letter_count_example,
     generate_diacritic_count_example,
+    generate_ends_with_example,
     generate_first_occurrence_example,
     generate_is_isogram_example,
     generate_is_pangram_example,
@@ -55,6 +62,7 @@ from src.data.verifiable_tasks import (
     generate_random_multilingual_example,
     generate_random_russian_example,
     generate_sort_characters_example,
+    generate_starts_with_example,
     generate_strip_diacritics_example,
     generate_strip_harakat_example,
     generate_to_lowercase_example,
@@ -516,6 +524,71 @@ def test_pangram_bank_contains_both_classes() raises:
     assert_true(saw_non_pangram)
 
 
+def test_contains_ascii_substring_matches_primitive() raises:
+    assert_true(contains_ascii_substring(String("strawberry"), String("berry")))
+    assert_true(contains_ascii_substring(String("strawberry"), String("raw")))
+    assert_true(not contains_ascii_substring(String("strawberry"), String("xyz")))
+
+
+def test_avoids_ascii_character_matches_primitive() raises:
+    assert_true(avoids_ascii_character(String("bcdfg"), String("a")))
+    assert_true(not avoids_ascii_character(String("apple"), String("a")))
+
+
+def test_starts_with_ascii_matches_primitive() raises:
+    assert_true(starts_with_ascii(String("strawberry"), String("str")))
+    assert_true(starts_with_ascii(String("apple"), String("a")))
+    assert_true(not starts_with_ascii(String("apple"), String("b")))
+    assert_true(not starts_with_ascii(String("ab"), String("abc")))
+
+
+def test_ends_with_ascii_matches_primitive() raises:
+    assert_true(ends_with_ascii(String("strawberry"), String("berry")))
+    assert_true(ends_with_ascii(String("apple"), String("e")))
+    assert_true(not ends_with_ascii(String("apple"), String("a")))
+    assert_true(not ends_with_ascii(String("ab"), String("abc")))
+
+
+def test_generated_contains_substring_answer_is_yes_or_no() raises:
+    seed(38)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_contains_substring_example(word_bank)
+        var is_yes = example.answer == String("yes")
+        var is_no = example.answer == String("no")
+        assert_true(is_yes or is_no)
+
+
+def test_generated_avoids_letter_answer_is_yes_or_no() raises:
+    seed(39)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_avoids_letter_example(word_bank)
+        var is_yes = example.answer == String("yes")
+        var is_no = example.answer == String("no")
+        assert_true(is_yes or is_no)
+
+
+def test_generated_starts_with_answer_is_yes_or_no() raises:
+    seed(40)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_starts_with_example(word_bank)
+        var is_yes = example.answer == String("yes")
+        var is_no = example.answer == String("no")
+        assert_true(is_yes or is_no)
+
+
+def test_generated_ends_with_answer_is_yes_or_no() raises:
+    seed(41)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_ends_with_example(word_bank)
+        var is_yes = example.answer == String("yes")
+        var is_no = example.answer == String("no")
+        assert_true(is_yes or is_no)
+
+
 def test_split_text_lines_splits_on_newline() raises:
     var lines = split_text_lines(String("a\nb\nc"))
     assert_true(len(lines) == 3)
@@ -645,6 +718,14 @@ def main() raises:
     suite.test[test_generated_isogram_answer_is_yes_or_no]()
     suite.test[test_generated_pangram_answer_is_yes_or_no]()
     suite.test[test_pangram_bank_contains_both_classes]()
+    suite.test[test_contains_ascii_substring_matches_primitive]()
+    suite.test[test_avoids_ascii_character_matches_primitive]()
+    suite.test[test_starts_with_ascii_matches_primitive]()
+    suite.test[test_ends_with_ascii_matches_primitive]()
+    suite.test[test_generated_contains_substring_answer_is_yes_or_no]()
+    suite.test[test_generated_avoids_letter_answer_is_yes_or_no]()
+    suite.test[test_generated_starts_with_answer_is_yes_or_no]()
+    suite.test[test_generated_ends_with_answer_is_yes_or_no]()
     suite.test[test_split_text_lines_splits_on_newline]()
     suite.test[test_split_text_lines_single_line]()
     suite.test[test_first_codepoint_of_korean_text]()

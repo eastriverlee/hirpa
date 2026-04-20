@@ -316,6 +316,37 @@ fn is_ascii_isogram(text: String) -> Bool:
     return True
 
 
+fn contains_ascii_substring(text: String, substring: String) -> Bool:
+    return count_ascii_substring(text, substring) > 0
+
+
+fn avoids_ascii_character(text: String, target: String) -> Bool:
+    return count_ascii_character(text, target) == 0
+
+
+fn starts_with_ascii(text: String, prefix: String) -> Bool:
+    var text_bytes = text.as_bytes()
+    var prefix_bytes = prefix.as_bytes()
+    if len(prefix_bytes) > len(text_bytes):
+        return False
+    for byte_index in range(len(prefix_bytes)):
+        if text_bytes[byte_index] != prefix_bytes[byte_index]:
+            return False
+    return True
+
+
+fn ends_with_ascii(text: String, suffix: String) -> Bool:
+    var text_bytes = text.as_bytes()
+    var suffix_bytes = suffix.as_bytes()
+    if len(suffix_bytes) > len(text_bytes):
+        return False
+    var text_start = len(text_bytes) - len(suffix_bytes)
+    for byte_index in range(len(suffix_bytes)):
+        if text_bytes[text_start + byte_index] != suffix_bytes[byte_index]:
+            return False
+    return True
+
+
 fn is_ascii_pangram(text: String) -> Bool:
     var bytes = text.as_bytes()
     var seen_letters = List[Bool]()
@@ -613,6 +644,97 @@ fn generate_is_isogram_example(
     return VerifiableExample(question, answer)
 
 
+fn _pick_substring_of_length_from_word(word: String, length: Int) raises -> String:
+    var bytes = word.as_bytes()
+    if length >= len(bytes):
+        return String(word)
+    var start_index = Int(random_si64(0, Int64(len(bytes) - length)))
+    var result = String("")
+    for offset in range(length):
+        result += chr(Int(bytes[start_index + offset]))
+    return result
+
+
+fn _pick_random_letter_pair() raises -> String:
+    var first = _pick_random_lowercase_letter()
+    var second = _pick_random_lowercase_letter()
+    return first + second
+
+
+fn generate_contains_substring_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var use_word_substring = Int(random_si64(0, 1)) == 1
+    var substring = (
+        _pick_substring_of_length_from_word(word, 2) if use_word_substring
+        else _pick_random_letter_pair()
+    )
+    var answer = (
+        String("yes") if contains_ascii_substring(word, substring)
+        else String("no")
+    )
+    var question = (
+        String("Does '") + word + String("' contain '") + substring
+        + String("' as a substring? Answer with 'yes' or 'no'.")
+    )
+    return VerifiableExample(question, answer)
+
+
+fn generate_avoids_letter_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var letter = _pick_random_lowercase_letter()
+    var answer = (
+        String("yes") if avoids_ascii_character(word, letter) else String("no")
+    )
+    var question = (
+        String("Does '") + word + String("' avoid the letter '") + letter
+        + String("'? Answer with 'yes' or 'no'.")
+    )
+    return VerifiableExample(question, answer)
+
+
+fn generate_starts_with_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var use_first_letter = Int(random_si64(0, 1)) == 1
+    var prefix = (
+        String(chr(Int(word.as_bytes()[0]))) if use_first_letter
+        else _pick_random_lowercase_letter()
+    )
+    var answer = (
+        String("yes") if starts_with_ascii(word, prefix) else String("no")
+    )
+    var question = (
+        String("Does '") + word + String("' start with '") + prefix
+        + String("'? Answer with 'yes' or 'no'.")
+    )
+    return VerifiableExample(question, answer)
+
+
+fn generate_ends_with_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var word_bytes = word.as_bytes()
+    var use_last_letter = Int(random_si64(0, 1)) == 1
+    var suffix = (
+        String(chr(Int(word_bytes[len(word_bytes) - 1]))) if use_last_letter
+        else _pick_random_lowercase_letter()
+    )
+    var answer = (
+        String("yes") if ends_with_ascii(word, suffix) else String("no")
+    )
+    var question = (
+        String("Does '") + word + String("' end with '") + suffix
+        + String("'? Answer with 'yes' or 'no'.")
+    )
+    return VerifiableExample(question, answer)
+
+
 fn generate_is_pangram_example(
     sentence_bank: List[String],
 ) raises -> VerifiableExample:
@@ -639,7 +761,11 @@ comptime TaskKindFirstOccurrence = 10
 comptime TaskKindToUppercase = 11
 comptime TaskKindToLowercase = 12
 comptime TaskKindIsIsogram = 13
-comptime TaskKindCount = 14
+comptime TaskKindContainsSubstring = 14
+comptime TaskKindAvoidsLetter = 15
+comptime TaskKindStartsWith = 16
+comptime TaskKindEndsWith = 17
+comptime TaskKindCount = 18
 
 
 comptime KoreanTaskKindHasBatchim = 0
@@ -1041,7 +1167,15 @@ fn generate_random_example(word_bank: List[String]) raises -> VerifiableExample:
         return generate_to_uppercase_example(word_bank)
     if task_kind == TaskKindToLowercase:
         return generate_to_lowercase_example(word_bank)
-    return generate_is_isogram_example(word_bank)
+    if task_kind == TaskKindIsIsogram:
+        return generate_is_isogram_example(word_bank)
+    if task_kind == TaskKindContainsSubstring:
+        return generate_contains_substring_example(word_bank)
+    if task_kind == TaskKindAvoidsLetter:
+        return generate_avoids_letter_example(word_bank)
+    if task_kind == TaskKindStartsWith:
+        return generate_starts_with_example(word_bank)
+    return generate_ends_with_example(word_bank)
 
 
 fn generate_random_korean_example(word_bank: List[String]) raises -> VerifiableExample:
