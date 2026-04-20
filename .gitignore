@@ -32,7 +32,8 @@ pip-wheel-metadata/
 Thumbs.db
 
 # Project-specific: data, checkpoints, outputs
-/data/
+/data/*
+!/data/cjk_readings.tsv
 /out/
 /outputs/
 /checkpoints/

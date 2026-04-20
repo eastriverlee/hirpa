@@ -50,6 +50,11 @@ from src.data.curated_haiku import (
     CuratedHaiku,
     default_public_domain_haiku_bank,
 )
+from src.data.cjk_readings import (
+    CjkReading,
+    CjkReadingsTable,
+    default_cjk_readings_table,
+)
 from src.data.arabic import (
     strip_arabic_harakat,
 )
@@ -1012,6 +1017,86 @@ fn generate_haiku_furigana_example(
         + haiku.full_text
     )
     return VerifiableExample(question, haiku.full_furigana())
+
+
+fn _pick_kanji_with_nonempty_japanese(
+    table: CjkReadingsTable,
+) raises -> CjkReading:
+    var last_index = table.size() - 1
+    for _ in range(32):
+        var picked_index = Int(random_si64(0, Int64(last_index)))
+        var entry = table.entries[picked_index].copy()
+        if len(entry.japanese.as_bytes()) > 0:
+            return entry^
+    raise Error("_pick_kanji_with_nonempty_japanese: exhausted retries")
+
+
+fn _pick_kanji_with_nonempty_mandarin(
+    table: CjkReadingsTable,
+) raises -> CjkReading:
+    var last_index = table.size() - 1
+    for _ in range(32):
+        var picked_index = Int(random_si64(0, Int64(last_index)))
+        var entry = table.entries[picked_index].copy()
+        if len(entry.mandarin.as_bytes()) > 0:
+            return entry^
+    raise Error("_pick_kanji_with_nonempty_mandarin: exhausted retries")
+
+
+fn generate_kanji_japanese_reading_example(
+    table: CjkReadingsTable,
+) raises -> VerifiableExample:
+    var entry = _pick_kanji_with_nonempty_japanese(table)
+    var kanji_text = String(chr(entry.codepoint))
+    var question = (
+        String("「") + kanji_text
+        + String("」の日本語の読みは? (音読み+訓読みを空白区切りで)")
+    )
+    return VerifiableExample(question, entry.japanese)
+
+
+fn generate_kanji_mandarin_reading_example(
+    table: CjkReadingsTable,
+) raises -> VerifiableExample:
+    var entry = _pick_kanji_with_nonempty_mandarin(table)
+    var kanji_text = String(chr(entry.codepoint))
+    var question = (
+        String("'") + kanji_text + String("'的普通话拼音是什么?")
+    )
+    return VerifiableExample(question, entry.mandarin)
+
+
+fn generate_kanji_hangul_reading_example(
+    table: CjkReadingsTable,
+) raises -> VerifiableExample:
+    var last_index = table.size() - 1
+    for _ in range(32):
+        var picked_index = Int(random_si64(0, Int64(last_index)))
+        var entry = table.entries[picked_index].copy()
+        if len(entry.hangul.as_bytes()) > 0:
+            var kanji_text = String(chr(entry.codepoint))
+            var question = (
+                String("'") + kanji_text + String("'의 한자음은?")
+            )
+            return VerifiableExample(question, entry.hangul)
+    raise Error("generate_kanji_hangul_reading_example: exhausted retries")
+
+
+fn generate_kanji_stroke_count_example(
+    table: CjkReadingsTable,
+) raises -> VerifiableExample:
+    var last_index = table.size() - 1
+    for _ in range(32):
+        var picked_index = Int(random_si64(0, Int64(last_index)))
+        var entry = table.entries[picked_index].copy()
+        if entry.strokes > 0:
+            var kanji_text = String(chr(entry.codepoint))
+            var question = (
+                String("「") + kanji_text
+                + String("」の総画数は? (数字のみで答えてください)")
+            )
+            return VerifiableExample(question, String(entry.strokes))
+    raise Error("generate_kanji_stroke_count_example: exhausted retries")
 
 
 fn generate_acrostic_extraction_example(
