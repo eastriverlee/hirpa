@@ -1003,6 +1003,17 @@ fn generate_haiku_is_traditional_example(
     return VerifiableExample(question, answer)
 
 
+fn generate_haiku_furigana_example(
+    haiku_bank: List[CuratedHaiku],
+) raises -> VerifiableExample:
+    var haiku = _pick_random_haiku(haiku_bank)
+    var question = (
+        String("次の俳句にふりがなをつけてください (全てひらがなで、改行はそのまま):\n")
+        + haiku.full_text
+    )
+    return VerifiableExample(question, haiku.full_furigana())
+
+
 fn generate_acrostic_extraction_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:

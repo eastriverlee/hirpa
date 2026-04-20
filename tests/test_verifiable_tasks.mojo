@@ -54,6 +54,7 @@ from src.data.verifiable_tasks import (
     generate_first_occurrence_example,
     generate_is_isogram_example,
     generate_is_pangram_example,
+    generate_haiku_furigana_example,
     generate_haiku_is_traditional_example,
     generate_haiku_morae_pattern_example,
     generate_japanese_morae_pattern_example,
@@ -659,6 +660,38 @@ def test_generated_haiku_morae_pattern_from_curated_bank() raises:
         assert_true(comma_count == 2)
 
 
+def test_generated_haiku_furigana_is_all_kana() raises:
+    seed(44)
+    var haiku_bank = default_public_domain_haiku_bank()
+    for _ in range(10):
+        var example = generate_haiku_furigana_example(haiku_bank)
+        # Answer should contain only hiragana + newline + common line breaks
+        # (no kanji — all kanji should have been converted)
+        var bytes = example.answer.as_bytes()
+        var offset = 0
+        while offset < len(bytes):
+            var first = Int(bytes[offset])
+            if first < 0x80:
+                # ASCII — expect only newline
+                if first != Int(ord("\n")):
+                    assert_true(False)
+                offset += 1
+            elif (first & 0xE0) == 0xE0:
+                # 3-byte — hiragana is U+3041..U+3096, the only range we expect
+                var second = Int(bytes[offset + 1])
+                var third = Int(bytes[offset + 2])
+                var codepoint = (
+                    ((first & 0x0F) << 12)
+                    | ((second & 0x3F) << 6)
+                    | (third & 0x3F)
+                )
+                var is_hiragana = codepoint >= 0x3041 and codepoint <= 0x3096
+                assert_true(is_hiragana)
+                offset += 3
+            else:
+                assert_true(False)  # no 2- or 4-byte sequences expected
+
+
 def test_generated_haiku_traditional_check_yields_both_classes() raises:
     seed(43)
     var haiku_bank = default_public_domain_haiku_bank()
@@ -770,6 +803,7 @@ def main() raises:
     suite.test[test_generated_korean_syllable_pattern_answer_matches_manual_count]()
     suite.test[test_generated_japanese_morae_pattern_answer_is_numeric_csv]()
     suite.test[test_generated_haiku_morae_pattern_from_curated_bank]()
+    suite.test[test_generated_haiku_furigana_is_all_kana]()
     suite.test[test_generated_haiku_traditional_check_yields_both_classes]()
     suite.test[test_generated_acrostic_extraction_length_matches_line_count]()
     suite.test[test_generated_strip_diacritics_answer_is_ascii]()

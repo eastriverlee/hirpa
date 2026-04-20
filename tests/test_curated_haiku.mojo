@@ -6,6 +6,7 @@ from src.data.curated_haiku import (
     CuratedHaiku,
     default_public_domain_haiku_bank,
 )
+from src.data.kana import count_japanese_morae
 
 
 def test_haiku_bank_is_nonempty() raises:
@@ -73,6 +74,43 @@ def test_furu_ike_ya_has_known_pattern() raises:
     assert_true(found)
 
 
+def test_furigana_is_populated_for_every_entry() raises:
+    var bank = default_public_domain_haiku_bank()
+    for haiku_index in range(len(bank)):
+        var haiku = bank[haiku_index].copy()
+        assert_true(len(haiku.line1_furigana.as_bytes()) > 0)
+        assert_true(len(haiku.line2_furigana.as_bytes()) > 0)
+        assert_true(len(haiku.line3_furigana.as_bytes()) > 0)
+
+
+def test_furigana_mora_count_matches_pre_annotation() raises:
+    var bank = default_public_domain_haiku_bank()
+    for haiku_index in range(len(bank)):
+        var haiku = bank[haiku_index].copy()
+        assert_true(
+            count_japanese_morae(haiku.line1_furigana) == haiku.line1_morae
+        )
+        assert_true(
+            count_japanese_morae(haiku.line2_furigana) == haiku.line2_morae
+        )
+        assert_true(
+            count_japanese_morae(haiku.line3_furigana) == haiku.line3_morae
+        )
+
+
+def test_full_furigana_joins_three_lines() raises:
+    var bank = default_public_domain_haiku_bank()
+    for haiku_index in range(len(bank)):
+        var haiku = bank[haiku_index].copy()
+        var full = haiku.full_furigana()
+        var expected = (
+            haiku.line1_furigana + String("\n")
+            + haiku.line2_furigana + String("\n")
+            + haiku.line3_furigana
+        )
+        assert_true(full == expected)
+
+
 def test_suzume_no_ko_is_jiamari() raises:
     # 雀の子 (Issa) — famous 5-8-7 jiamari
     var bank = default_public_domain_haiku_bank()
@@ -96,5 +134,8 @@ def main() raises:
     suite.test[test_haiku_full_text_matches_three_line_concatenation]()
     suite.test[test_authors_are_public_domain_masters]()
     suite.test[test_furu_ike_ya_has_known_pattern]()
+    suite.test[test_furigana_is_populated_for_every_entry]()
+    suite.test[test_furigana_mora_count_matches_pre_annotation]()
+    suite.test[test_full_furigana_joins_three_lines]()
     suite.test[test_suzume_no_ko_is_jiamari]()
     suite^.run()
