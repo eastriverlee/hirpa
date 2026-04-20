@@ -61,6 +61,11 @@ from src.data.slot_filling_ko import (
     select_subject_particle,
     select_topic_particle,
 )
+from src.data.slot_filling_fr import (
+    default_french_noun_bank,
+    default_french_short_word_bank,
+    elide_short_word,
+)
 from src.data.arabic import (
     strip_arabic_harakat,
 )
@@ -1189,6 +1194,20 @@ fn generate_strip_diacritics_example(
         + String("'. Answer with the ASCII form only.")
     )
     return VerifiableExample(question, stripped)
+
+
+fn generate_french_elision_example(
+    short_word_bank: List[String],
+    noun_bank: List[String],
+) raises -> VerifiableExample:
+    var short_word = _pick_random_word(short_word_bank)
+    var noun = _pick_random_word(noun_bank)
+    var elided = elide_short_word(short_word, noun)
+    var question = (
+        String("Combinez '") + short_word + String("' et '") + noun
+        + String("' avec l'élision correcte. Donnez uniquement la forme résultante.")
+    )
+    return VerifiableExample(question, elided)
 
 
 fn generate_diacritic_count_example(

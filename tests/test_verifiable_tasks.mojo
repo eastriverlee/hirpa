@@ -4,6 +4,10 @@ from std.random import seed
 from std.testing import TestSuite, assert_true
 
 from src.data.curated_haiku import default_public_domain_haiku_bank
+from src.data.slot_filling_fr import (
+    default_french_noun_bank,
+    default_french_short_word_bank,
+)
 from src.data.verifiable_tasks import (
     VerifiableExample,
     ascii_character_at,
@@ -46,6 +50,7 @@ from src.data.verifiable_tasks import (
     generate_position_example,
     generate_acrostic_extraction_example,
     generate_avoids_letter_example,
+    generate_french_elision_example,
     generate_korean_particle_example,
     generate_cjk_count_example,
     generate_contains_substring_example,
@@ -296,6 +301,30 @@ def test_generate_random_korean_example_produces_nonempty() raises:
         var example = generate_random_korean_example(word_bank)
         assert_true(len(example.question.as_bytes()) > 0)
         assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generated_french_elision_produces_valid_form() raises:
+    seed(46)
+    var short_words = default_french_short_word_bank()
+    var nouns = default_french_noun_bank()
+    var saw_apostrophe_form = False
+    var saw_space_form = False
+    for _ in range(64):
+        var example = generate_french_elision_example(short_words, nouns)
+        var bytes = example.answer.as_bytes()
+        var has_apostrophe = False
+        var has_space = False
+        for byte_index in range(len(bytes)):
+            if bytes[byte_index] == UInt8(ord("'")):
+                has_apostrophe = True
+            if bytes[byte_index] == UInt8(ord(" ")):
+                has_space = True
+        if has_apostrophe:
+            saw_apostrophe_form = True
+        if has_space:
+            saw_space_form = True
+    assert_true(saw_apostrophe_form)
+    assert_true(saw_space_form)
 
 
 def test_generated_korean_particle_answer_is_valid_particle() raises:
@@ -795,6 +824,7 @@ def main() raises:
     suite.test[test_generated_jamo_count_answer_is_numeric]()
     suite.test[test_generate_random_korean_example_produces_nonempty]()
     suite.test[test_generated_korean_particle_answer_is_valid_particle]()
+    suite.test[test_generated_french_elision_produces_valid_form]()
     suite.test[test_generated_hiragana_to_katakana_differs_from_input]()
     suite.test[test_generated_katakana_to_hiragana_differs_from_input]()
     suite.test[test_generate_random_japanese_example_produces_nonempty]()
