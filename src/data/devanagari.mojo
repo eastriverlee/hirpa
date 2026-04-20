@@ -96,3 +96,24 @@ fn strip_devanagari_matras(text: String) raises -> String:
             result += chr(decoded.codepoint)
         offset += decoded.byte_length
     return result^
+
+
+fn attach_matra_to_consonant(
+    consonant_codepoint: Int,
+    matra_codepoint: Int,
+) raises -> String:
+    if not is_devanagari_consonant(consonant_codepoint):
+        raise Error("attach_matra_to_consonant: first argument is not a Devanagari consonant")
+    if not is_devanagari_matra(matra_codepoint):
+        raise Error("attach_matra_to_consonant: second argument is not a Devanagari matra")
+    return String(chr(consonant_codepoint)) + String(chr(matra_codepoint))
+
+
+fn extract_base_consonant(syllable: String) raises -> Int:
+    var bytes = syllable.as_bytes()
+    if len(bytes) == 0:
+        raise Error("extract_base_consonant: empty input")
+    var decoded = _decode_utf8_codepoint(syllable, 0)
+    if not is_devanagari_consonant(decoded.codepoint):
+        raise Error("extract_base_consonant: first codepoint is not a consonant")
+    return decoded.codepoint

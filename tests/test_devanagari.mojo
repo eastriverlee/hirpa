@@ -3,8 +3,10 @@
 from std.testing import TestSuite, assert_true
 
 from src.data.devanagari import (
+    attach_matra_to_consonant,
     count_devanagari_letters,
     count_devanagari_matras,
+    extract_base_consonant,
     is_devanagari_consonant,
     is_devanagari_independent_vowel,
     is_devanagari_letter,
@@ -73,6 +75,47 @@ def test_non_devanagari_chars_stay_unchanged() raises:
     )
 
 
+def test_attach_matra_produces_syllable() raises:
+    # क (0x0915) + ा (0x093E) = का (ka)
+    assert_true(
+        attach_matra_to_consonant(0x0915, 0x093E) == String("का")
+    )
+    # न (0x0928) + ी (0x0940) = नी (nī)
+    assert_true(
+        attach_matra_to_consonant(0x0928, 0x0940) == String("नी")
+    )
+    # क (0x0915) + ु (0x0941) = कु (ku)
+    assert_true(
+        attach_matra_to_consonant(0x0915, 0x0941) == String("कु")
+    )
+
+
+def test_attach_matra_rejects_invalid_inputs() raises:
+    # Non-consonant base
+    var raised_first = False
+    try:
+        var _syllable = attach_matra_to_consonant(0x0041, 0x093E)  # A + ा
+    except Error:
+        raised_first = True
+    assert_true(raised_first)
+    # Non-matra second argument
+    var raised_second = False
+    try:
+        var _syllable = attach_matra_to_consonant(0x0915, 0x0915)  # क + क
+    except Error:
+        raised_second = True
+    assert_true(raised_second)
+
+
+def test_extract_base_consonant_from_syllable() raises:
+    # का → क
+    assert_true(extract_base_consonant(String("का")) == 0x0915)
+    # नी → न
+    assert_true(extract_base_consonant(String("नी")) == 0x0928)
+    # ह (bare consonant, no matra)
+    assert_true(extract_base_consonant(String("ह")) == 0x0939)
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_devanagari_independent_vowel_range]()
@@ -83,4 +126,7 @@ def main() raises:
     suite.test[test_count_devanagari_matras_in_word]()
     suite.test[test_strip_matras_removes_only_matras]()
     suite.test[test_non_devanagari_chars_stay_unchanged]()
+    suite.test[test_attach_matra_produces_syllable]()
+    suite.test[test_attach_matra_rejects_invalid_inputs]()
+    suite.test[test_extract_base_consonant_from_syllable]()
     suite^.run()

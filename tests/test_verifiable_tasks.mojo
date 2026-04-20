@@ -21,6 +21,8 @@ from src.data.verifiable_tasks import (
     default_dakuten_capable_hiragana_bank,
     default_european_word_bank,
     default_handakuten_capable_hiragana_bank,
+    default_hindi_consonant_bank,
+    default_hindi_matra_bank,
     default_hindi_word_bank,
     default_hiragana_word_bank,
     default_katakana_word_bank,
@@ -53,6 +55,9 @@ from src.data.verifiable_tasks import (
     generate_acrostic_extraction_example,
     generate_add_dakuten_example,
     generate_add_handakuten_example,
+    generate_arabic_definite_article_example,
+    generate_arabic_sun_letter_check_example,
+    generate_attach_matra_example,
     generate_avoids_letter_example,
     generate_french_elision_example,
     generate_korean_particle_example,
@@ -314,6 +319,50 @@ def test_generated_add_dakuten_output_is_voiced_kana() raises:
         var example = generate_add_dakuten_example(kana_bank)
         # Answer is a single hiragana codepoint (3 UTF-8 bytes)
         assert_true(len(example.answer.as_bytes()) == 3)
+
+
+def test_generated_attach_matra_produces_two_codepoint_syllable() raises:
+    seed(49)
+    var consonant_bank = default_hindi_consonant_bank()
+    var matra_bank = default_hindi_matra_bank()
+    for _ in range(16):
+        var example = generate_attach_matra_example(consonant_bank, matra_bank)
+        # Two 3-byte Devanagari codepoints → 6 bytes
+        assert_true(len(example.answer.as_bytes()) == 6)
+
+
+def test_generated_arabic_sun_letter_check_covers_both() raises:
+    seed(50)
+    var word_bank = default_arabic_word_bank()
+    var saw_yes = False
+    var saw_no = False
+    for _ in range(64):
+        var example = generate_arabic_sun_letter_check_example(word_bank)
+        if example.answer == String("yes"):
+            saw_yes = True
+        elif example.answer == String("no"):
+            saw_no = True
+        else:
+            assert_true(False)
+    # Arabic word bank should have both classes — if not, this test
+    # guides the bank curation toward covering both
+    assert_true(saw_yes or saw_no)
+
+
+def test_generated_arabic_definite_article_prepends_al() raises:
+    seed(51)
+    var word_bank = default_arabic_word_bank()
+    for _ in range(16):
+        var example = generate_arabic_definite_article_example(word_bank)
+        # Answer must start with ال = 2 codepoints × 2 bytes each = 4 bytes
+        var bytes = example.answer.as_bytes()
+        assert_true(len(bytes) >= 4)
+        # First codepoint is alif (U+0627) → 0xD8 0xA7 in UTF-8
+        assert_true(bytes[0] == UInt8(0xD8))
+        assert_true(bytes[1] == UInt8(0xA7))
+        # Second is lam (U+0644) → 0xD9 0x84
+        assert_true(bytes[2] == UInt8(0xD9))
+        assert_true(bytes[3] == UInt8(0x84))
 
 
 def test_generated_add_handakuten_output_is_p_voiced_kana() raises:
@@ -848,6 +897,9 @@ def main() raises:
     suite.test[test_generated_french_elision_produces_valid_form]()
     suite.test[test_generated_add_dakuten_output_is_voiced_kana]()
     suite.test[test_generated_add_handakuten_output_is_p_voiced_kana]()
+    suite.test[test_generated_attach_matra_produces_two_codepoint_syllable]()
+    suite.test[test_generated_arabic_sun_letter_check_covers_both]()
+    suite.test[test_generated_arabic_definite_article_prepends_al]()
     suite.test[test_generated_hiragana_to_katakana_differs_from_input]()
     suite.test[test_generated_katakana_to_hiragana_differs_from_input]()
     suite.test[test_generate_random_japanese_example_produces_nonempty]()

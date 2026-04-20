@@ -71,9 +71,12 @@ from src.data.slot_filling_fr import (
     elide_short_word,
 )
 from src.data.arabic import (
+    prepend_definite_article,
+    starts_with_arabic_sun_letter,
     strip_arabic_harakat,
 )
 from src.data.devanagari import (
+    attach_matra_to_consonant,
     count_devanagari_letters,
 )
 
@@ -957,6 +960,90 @@ fn generate_devanagari_letter_count_example(
         + String("'? Answer with a number only.")
     )
     return VerifiableExample(question, String(letter_count))
+
+
+fn default_hindi_consonant_bank() -> List[Int]:
+    var bank = List[Int]()
+    bank.append(0x0915)   # क
+    bank.append(0x0917)   # ग
+    bank.append(0x091A)   # च
+    bank.append(0x091C)   # ज
+    bank.append(0x091F)   # ट
+    bank.append(0x0921)   # ड
+    bank.append(0x0924)   # त
+    bank.append(0x0926)   # द
+    bank.append(0x0928)   # न
+    bank.append(0x092A)   # प
+    bank.append(0x092C)   # ब
+    bank.append(0x092E)   # म
+    bank.append(0x092F)   # य
+    bank.append(0x0930)   # र
+    bank.append(0x0932)   # ल
+    bank.append(0x0935)   # व
+    bank.append(0x0938)   # स
+    bank.append(0x0939)   # ह
+    return bank^
+
+
+fn default_hindi_matra_bank() -> List[Int]:
+    var bank = List[Int]()
+    bank.append(0x093E)   # ा (aa)
+    bank.append(0x093F)   # ि (i)
+    bank.append(0x0940)   # ी (ii)
+    bank.append(0x0941)   # ु (u)
+    bank.append(0x0942)   # ू (uu)
+    bank.append(0x0947)   # े (e)
+    bank.append(0x0948)   # ै (ai)
+    bank.append(0x094B)   # ो (o)
+    bank.append(0x094C)   # ौ (au)
+    return bank^
+
+
+fn generate_attach_matra_example(
+    consonant_bank: List[Int],
+    matra_bank: List[Int],
+) raises -> VerifiableExample:
+    var consonant_index = Int(random_si64(0, Int64(len(consonant_bank) - 1)))
+    var matra_index = Int(random_si64(0, Int64(len(matra_bank) - 1)))
+    var consonant_codepoint = consonant_bank[consonant_index]
+    var matra_codepoint = matra_bank[matra_index]
+    var composed = attach_matra_to_consonant(consonant_codepoint, matra_codepoint)
+    var question = (
+        String("व्यंजन '") + String(chr(consonant_codepoint))
+        + String("' और मात्रा '") + String(chr(matra_codepoint))
+        + String("' को जोड़िए। केवल संयुक्त अक्षर उत्तर में दें।")
+    )
+    return VerifiableExample(question, composed)
+
+
+fn generate_arabic_sun_letter_check_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    # Strip harakat first so first-letter check doesn't trip on diacritics
+    var stripped_word = strip_arabic_harakat(word)
+    var answer = (
+        String("yes") if starts_with_arabic_sun_letter(stripped_word)
+        else String("no")
+    )
+    var question = (
+        String("Does '") + stripped_word
+        + String("' start with a sun letter (حرف شمسي)? Answer 'yes' or 'no'.")
+    )
+    return VerifiableExample(question, answer)
+
+
+fn generate_arabic_definite_article_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var stripped_word = strip_arabic_harakat(word)
+    var with_article = prepend_definite_article(stripped_word)
+    var question = (
+        String("Prepend the Arabic definite article ال to '") + stripped_word
+        + String("'. Answer with the definite form only.")
+    )
+    return VerifiableExample(question, with_article)
 
 
 fn _pick_line_count() raises -> Int:

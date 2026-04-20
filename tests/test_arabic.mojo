@@ -7,6 +7,10 @@ from src.data.arabic import (
     count_arabic_letters,
     is_arabic_harakat,
     is_arabic_letter,
+    is_arabic_moon_letter,
+    is_arabic_sun_letter,
+    prepend_definite_article,
+    starts_with_arabic_sun_letter,
     strip_arabic_harakat,
 )
 
@@ -60,6 +64,40 @@ def test_non_arabic_chars_stay_unchanged_through_strip() raises:
     assert_true(strip_arabic_harakat(String("Hello مَرْحَبًا!")) == String("Hello مرحبا!"))
 
 
+def test_sun_letter_identification() raises:
+    # Sun letters: ت ث د ذ ر ز س ش ص ض ط ظ ل ن
+    assert_true(is_arabic_sun_letter(0x062A))   # ت
+    assert_true(is_arabic_sun_letter(0x0633))   # س
+    assert_true(is_arabic_sun_letter(0x0634))   # ش
+    assert_true(is_arabic_sun_letter(0x0646))   # ن
+    assert_true(is_arabic_sun_letter(0x0644))   # ل
+    assert_true(not is_arabic_sun_letter(0x0628))  # ب — moon
+    assert_true(not is_arabic_sun_letter(0x0643))  # ك — moon
+
+
+def test_moon_letter_is_complement_within_arabic_letters() raises:
+    assert_true(is_arabic_moon_letter(0x0628))   # ب
+    assert_true(is_arabic_moon_letter(0x0643))   # ك
+    assert_true(is_arabic_moon_letter(0x0645))   # م
+    assert_true(is_arabic_moon_letter(0x0647))   # ه
+    assert_true(not is_arabic_moon_letter(0x0633))   # س — sun, not moon
+    assert_true(not is_arabic_moon_letter(0x0041))   # A — not Arabic
+
+
+def test_starts_with_sun_letter_detection() raises:
+    assert_true(starts_with_arabic_sun_letter(String("شمس")))      # starts with ش
+    assert_true(starts_with_arabic_sun_letter(String("تاريخ")))    # starts with ت
+    assert_true(not starts_with_arabic_sun_letter(String("قمر")))  # starts with ق — moon
+    assert_true(not starts_with_arabic_sun_letter(String("كتاب"))) # starts with ك — moon
+
+
+def test_prepend_definite_article() raises:
+    # ال + كتاب = الكتاب
+    assert_true(prepend_definite_article(String("كتاب")) == String("الكتاب"))
+    # ال + شمس = الشمس (written unchanged, pronunciation assimilates)
+    assert_true(prepend_definite_article(String("شمس")) == String("الشمس"))
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_arabic_letter_range_detection]()
@@ -70,4 +108,8 @@ def main() raises:
     suite.test[test_strip_harakat_removes_only_diacritics]()
     suite.test[test_strip_harakat_on_bare_word_is_identity]()
     suite.test[test_non_arabic_chars_stay_unchanged_through_strip]()
+    suite.test[test_sun_letter_identification]()
+    suite.test[test_moon_letter_is_complement_within_arabic_letters]()
+    suite.test[test_starts_with_sun_letter_detection]()
+    suite.test[test_prepend_definite_article]()
     suite^.run()
