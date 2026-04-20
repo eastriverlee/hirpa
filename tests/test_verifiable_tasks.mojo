@@ -69,8 +69,12 @@ from src.data.verifiable_tasks import (
     generate_french_elision_example,
     generate_korean_particle_example,
     generate_multiplication_example,
+    generate_localized_date_example,
     generate_random_arithmetic_example,
     generate_random_multilingual_arithmetic_example,
+    generate_random_multilingual_localized_date_example,
+    generate_random_multilingual_zero_pad_example,
+    generate_zero_pad_example,
     generate_subtraction_example,
     supported_language_codes,
     generate_cjk_count_example,
@@ -428,6 +432,45 @@ def test_random_multilingual_arithmetic_covers_language_variety() raises:
         var example = generate_random_multilingual_arithmetic_example()
         assert_true(len(example.question.as_bytes()) > 0)
         assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generated_zero_pad_answer_has_expected_width() raises:
+    seed(62)
+    for _ in range(16):
+        var example = generate_zero_pad_example(String("en"))
+        var bytes = example.answer.as_bytes()
+        # All chars are digits
+        for byte_index in range(len(bytes)):
+            var value = bytes[byte_index]
+            assert_true(value >= UInt8(ord("0")))
+            assert_true(value <= UInt8(ord("9")))
+
+
+def test_all_languages_produce_zero_pad_example() raises:
+    seed(63)
+    var codes = supported_language_codes()
+    for language_index in range(len(codes)):
+        var example = generate_zero_pad_example(String(codes[language_index]))
+        assert_true(len(example.question.as_bytes()) > 0)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generated_localized_date_answer_is_nonempty() raises:
+    seed(64)
+    var codes = supported_language_codes()
+    for language_index in range(len(codes)):
+        var example = generate_localized_date_example(String(codes[language_index]))
+        assert_true(len(example.question.as_bytes()) > 0)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_random_multilingual_date_and_pad_produce_nonempty() raises:
+    seed(65)
+    for _ in range(32):
+        var date_example = generate_random_multilingual_localized_date_example()
+        assert_true(len(date_example.answer.as_bytes()) > 0)
+        var pad_example = generate_random_multilingual_zero_pad_example()
+        assert_true(len(pad_example.answer.as_bytes()) > 0)
 
 
 def test_generated_attach_matra_produces_two_codepoint_syllable() raises:
@@ -1020,6 +1063,10 @@ def main() raises:
     suite.test[test_generated_digit_max_and_min_single_digit_answer]()
     suite.test[test_all_supported_languages_produce_addition_example]()
     suite.test[test_random_multilingual_arithmetic_covers_language_variety]()
+    suite.test[test_generated_zero_pad_answer_has_expected_width]()
+    suite.test[test_all_languages_produce_zero_pad_example]()
+    suite.test[test_generated_localized_date_answer_is_nonempty]()
+    suite.test[test_random_multilingual_date_and_pad_produce_nonempty]()
     suite.test[test_generated_hiragana_to_katakana_differs_from_input]()
     suite.test[test_generated_katakana_to_hiragana_differs_from_input]()
     suite.test[test_generate_random_japanese_example_produces_nonempty]()

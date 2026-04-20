@@ -86,6 +86,13 @@ from src.data.arithmetic import (
     subtract,
     sum_of_digits,
 )
+from src.data.formatting import (
+    IsoDate,
+    days_in_month,
+    format_iso_date,
+    format_localized_date,
+    pad_number_with_zeros,
+)
 from src.data.devanagari import (
     attach_matra_to_consonant,
     count_devanagari_letters,
@@ -1384,6 +1391,95 @@ fn generate_random_arithmetic_example(language: String) raises -> VerifiableExam
 fn generate_random_multilingual_arithmetic_example() raises -> VerifiableExample:
     var language = _pick_random_language_code()
     return generate_random_arithmetic_example(language)
+
+
+fn _format_pad_question(value: Int, width: Int, language: String) raises -> String:
+    var base = String(value)
+    var width_text = String(width)
+    if language == String("en"):
+        return String("Pad ") + base + String(" with leading zeros to width ") + width_text + String(".")
+    if language == String("ko"):
+        return base + String("을(를) 자리수 ") + width_text + String("로 0-패딩.")
+    if language == String("ja"):
+        return base + String(" を幅 ") + width_text + String(" まで0パディング。")
+    if language == String("zh"):
+        return String("将 ") + base + String(" 用前导零填充到 ") + width_text + String(" 位。")
+    if language == String("es"):
+        return String("Rellene ") + base + String(" con ceros a la izquierda hasta un ancho de ") + width_text + String(".")
+    if language == String("fr"):
+        return String("Complétez ") + base + String(" avec des zéros jusqu'à une largeur de ") + width_text + String(".")
+    if language == String("de"):
+        return String("Fülle ") + base + String(" mit führenden Nullen auf Breite ") + width_text + String(" auf.")
+    if language == String("ru"):
+        return String("Дополните ") + base + String(" ведущими нулями до ширины ") + width_text + String(".")
+    if language == String("ar"):
+        return String("املأ ") + base + String(" بالأصفار إلى عرض ") + width_text + String(".")
+    if language == String("hi"):
+        return base + String(" को ") + width_text + String(" चौड़ाई तक शून्य से पैड करें।")
+    if language == String("sw"):
+        return String("Jaza ") + base + String(" na sufuri hadi upana wa ") + width_text + String(".")
+    raise Error("_format_pad_question: unsupported language")
+
+
+fn generate_zero_pad_example(language: String) raises -> VerifiableExample:
+    var value = Int(random_si64(0, 9999))
+    var value_digit_count = count_digits(value)
+    var width = value_digit_count + Int(random_si64(1, 4))
+    var answer = pad_number_with_zeros(value, width)
+    var question = _format_pad_question(value, width, language)
+    return VerifiableExample(question, answer)
+
+
+fn _format_date_question(iso_text: String, language: String) raises -> String:
+    if language == String("en"):
+        return String("Reformat the ISO date ") + iso_text + String(" in English long form.")
+    if language == String("ko"):
+        return String("ISO 날짜 ") + iso_text + String("를 한국어 형식으로 변환.")
+    if language == String("ja"):
+        return String("ISO日付 ") + iso_text + String(" を日本語形式に変換してください。")
+    if language == String("zh"):
+        return String("将ISO日期 ") + iso_text + String(" 转换为中文日期格式。")
+    if language == String("es"):
+        return String("Convierta la fecha ISO ") + iso_text + String(" al formato español.")
+    if language == String("fr"):
+        return String("Convertissez la date ISO ") + iso_text + String(" au format français.")
+    if language == String("de"):
+        return String("Wandle das ISO-Datum ") + iso_text + String(" ins deutsche Format um.")
+    if language == String("ru"):
+        return String("Преобразуйте ISO дату ") + iso_text + String(" в русский формат.")
+    if language == String("ar"):
+        return String("حوّل التاريخ بصيغة ISO ") + iso_text + String(" إلى الصيغة العربية.")
+    if language == String("hi"):
+        return String("ISO दिनांक ") + iso_text + String(" को हिंदी प्रारूप में बदलें।")
+    if language == String("sw"):
+        return String("Badilisha tarehe ya ISO ") + iso_text + String(" kwa muundo wa Kiswahili.")
+    raise Error("_format_date_question: unsupported language")
+
+
+fn _pick_random_date() raises -> IsoDate:
+    var year = Int(random_si64(1900, 2100))
+    var month = Int(random_si64(1, 12))
+    var max_day = days_in_month(year, month)
+    var day = Int(random_si64(1, Int64(max_day)))
+    return IsoDate(year, month, day)
+
+
+fn generate_localized_date_example(language: String) raises -> VerifiableExample:
+    var date = _pick_random_date()
+    var iso_text = format_iso_date(date)
+    var localized = format_localized_date(date, language)
+    var question = _format_date_question(iso_text, language)
+    return VerifiableExample(question, localized)
+
+
+fn generate_random_multilingual_localized_date_example() raises -> VerifiableExample:
+    var language = _pick_random_language_code()
+    return generate_localized_date_example(language)
+
+
+fn generate_random_multilingual_zero_pad_example() raises -> VerifiableExample:
+    var language = _pick_random_language_code()
+    return generate_zero_pad_example(language)
 
 
 fn _pick_line_count() raises -> Int:
