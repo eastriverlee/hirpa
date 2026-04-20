@@ -46,6 +46,7 @@ from src.data.verifiable_tasks import (
     generate_position_example,
     generate_acrostic_extraction_example,
     generate_avoids_letter_example,
+    generate_korean_particle_example,
     generate_cjk_count_example,
     generate_contains_substring_example,
     generate_devanagari_letter_count_example,
@@ -295,6 +296,28 @@ def test_generate_random_korean_example_produces_nonempty() raises:
         var example = generate_random_korean_example(word_bank)
         assert_true(len(example.question.as_bytes()) > 0)
         assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generated_korean_particle_answer_is_valid_particle() raises:
+    seed(45)
+    var word_bank = default_korean_word_bank()
+    var saw_subject_particle = False
+    var saw_object_particle = False
+    var saw_topic_particle = False
+    for _ in range(64):
+        var example = generate_korean_particle_example(word_bank)
+        var answer = example.answer
+        if answer == String("이") or answer == String("가"):
+            saw_subject_particle = True
+        elif answer == String("을") or answer == String("를"):
+            saw_object_particle = True
+        elif answer == String("은") or answer == String("는"):
+            saw_topic_particle = True
+        else:
+            assert_true(False)
+    assert_true(saw_subject_particle)
+    assert_true(saw_object_particle)
+    assert_true(saw_topic_particle)
 
 
 def test_generated_hiragana_to_katakana_differs_from_input() raises:
@@ -771,6 +794,7 @@ def main() raises:
     suite.test[test_count_jamo_in_word_matches_manual_count]()
     suite.test[test_generated_jamo_count_answer_is_numeric]()
     suite.test[test_generate_random_korean_example_produces_nonempty]()
+    suite.test[test_generated_korean_particle_answer_is_valid_particle]()
     suite.test[test_generated_hiragana_to_katakana_differs_from_input]()
     suite.test[test_generated_katakana_to_hiragana_differs_from_input]()
     suite.test[test_generate_random_japanese_example_produces_nonempty]()

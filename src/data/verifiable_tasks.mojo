@@ -55,6 +55,12 @@ from src.data.cjk_readings import (
     CjkReadingsTable,
     default_cjk_readings_table,
 )
+from src.data.slot_filling_ko import (
+    default_korean_noun_bank,
+    select_object_particle,
+    select_subject_particle,
+    select_topic_particle,
+)
 from src.data.arabic import (
     strip_arabic_harakat,
 )
@@ -514,6 +520,39 @@ fn count_jamo_in_word(word: String, target_jamo_codepoint: Int) raises -> Int:
     return count
 
 
+comptime KoreanParticleKindSubject = 0
+comptime KoreanParticleKindObject = 1
+comptime KoreanParticleKindTopic = 2
+comptime KoreanParticleKindCount = 3
+
+
+fn generate_korean_particle_example(
+    noun_bank: List[String],
+) raises -> VerifiableExample:
+    var noun = _pick_random_word(noun_bank)
+    var particle_kind = Int(random_si64(0, Int64(KoreanParticleKindCount - 1)))
+    if particle_kind == KoreanParticleKindSubject:
+        var particle = select_subject_particle(noun)
+        var question = (
+            String("'") + noun
+            + String("' 다음에 올 올바른 주격조사는? (이/가)")
+        )
+        return VerifiableExample(question, particle)
+    if particle_kind == KoreanParticleKindObject:
+        var particle = select_object_particle(noun)
+        var question = (
+            String("'") + noun
+            + String("' 다음에 올 올바른 목적격조사는? (을/를)")
+        )
+        return VerifiableExample(question, particle)
+    var particle = select_topic_particle(noun)
+    var question = (
+        String("'") + noun
+        + String("' 다음에 올 올바른 보조사는? (은/는)")
+    )
+    return VerifiableExample(question, particle)
+
+
 fn generate_jamo_count_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var choseong_pool_index = Int(random_si64(0, Int64(ChoseongCount - 1)))
@@ -781,7 +820,8 @@ comptime KoreanTaskKindHasBatchim = 0
 comptime KoreanTaskKindChoseongExtraction = 1
 comptime KoreanTaskKindJungseongExtraction = 2
 comptime KoreanTaskKindJamoCount = 3
-comptime KoreanTaskKindCount = 4
+comptime KoreanTaskKindParticle = 4
+comptime KoreanTaskKindCount = 5
 
 
 comptime JapaneseTaskKindHiraganaToKatakana = 0
@@ -1322,7 +1362,9 @@ fn generate_random_korean_example(word_bank: List[String]) raises -> VerifiableE
         return generate_choseong_extraction_example(word_bank)
     if task_kind == KoreanTaskKindJungseongExtraction:
         return generate_jungseong_extraction_example(word_bank)
-    return generate_jamo_count_example(word_bank)
+    if task_kind == KoreanTaskKindJamoCount:
+        return generate_jamo_count_example(word_bank)
+    return generate_korean_particle_example(word_bank)
 
 
 fn generate_random_japanese_example(
