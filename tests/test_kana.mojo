@@ -3,13 +3,21 @@
 from std.testing import TestSuite, assert_true
 
 from src.data.kana import (
+    add_dakuten_codepoint,
+    add_handakuten_codepoint,
+    can_take_dakuten,
+    can_take_handakuten,
     convert_hiragana_to_katakana,
     convert_katakana_to_hiragana,
     count_japanese_morae,
+    has_dakuten,
+    has_handakuten,
     hiragana_to_katakana_codepoint,
     is_hiragana,
     is_katakana,
     katakana_to_hiragana_codepoint,
+    remove_dakuten_codepoint,
+    remove_handakuten_codepoint,
 )
 
 
@@ -82,6 +90,92 @@ def test_count_japanese_morae_ignores_non_kana() raises:
     assert_true(count_japanese_morae(String("123")) == 0)
 
 
+def test_can_take_dakuten_hiragana() raises:
+    assert_true(can_take_dakuten(0x304B))   # か
+    assert_true(can_take_dakuten(0x3053))   # こ
+    assert_true(can_take_dakuten(0x3064))   # つ
+    assert_true(can_take_dakuten(0x306F))   # は
+    assert_true(not can_take_dakuten(0x3042))   # あ
+    assert_true(not can_take_dakuten(0x304C))   # が — already voiced
+
+
+def test_can_take_dakuten_katakana() raises:
+    assert_true(can_take_dakuten(0x30AB))   # カ
+    assert_true(can_take_dakuten(0x30CF))   # ハ
+
+
+def test_can_take_handakuten_is_h_row_only() raises:
+    assert_true(can_take_handakuten(0x306F))   # は
+    assert_true(can_take_handakuten(0x3072))   # ひ
+    assert_true(not can_take_handakuten(0x304B))   # か
+    assert_true(not can_take_handakuten(0x3055))   # さ
+
+
+def test_add_dakuten_transforms_correctly() raises:
+    assert_true(add_dakuten_codepoint(0x304B) == 0x304C)   # か → が
+    assert_true(add_dakuten_codepoint(0x3053) == 0x3054)   # こ → ご
+    assert_true(add_dakuten_codepoint(0x3057) == 0x3058)   # し → じ
+    assert_true(add_dakuten_codepoint(0x3064) == 0x3065)   # つ → づ
+    assert_true(add_dakuten_codepoint(0x306F) == 0x3070)   # は → ば
+
+
+def test_add_handakuten_transforms_correctly() raises:
+    assert_true(add_handakuten_codepoint(0x306F) == 0x3071)   # は → ぱ
+    assert_true(add_handakuten_codepoint(0x3072) == 0x3074)   # ひ → ぴ
+    assert_true(add_handakuten_codepoint(0x3075) == 0x3077)   # ふ → ぷ
+    assert_true(add_handakuten_codepoint(0x3078) == 0x307A)   # へ → ぺ
+    assert_true(add_handakuten_codepoint(0x307B) == 0x307D)   # ほ → ぽ
+
+
+def test_add_dakuten_raises_for_invalid_input() raises:
+    var raised = False
+    try:
+        var _c = add_dakuten_codepoint(0x3042)  # あ, no dakuten
+    except Error:
+        raised = True
+    assert_true(raised)
+
+
+def test_has_dakuten_detection() raises:
+    assert_true(has_dakuten(0x304C))   # が
+    assert_true(has_dakuten(0x3070))   # ば
+    assert_true(not has_dakuten(0x304B))  # か
+    assert_true(not has_dakuten(0x3071))  # ぱ — handakuten, not dakuten
+
+
+def test_has_handakuten_detection() raises:
+    assert_true(has_handakuten(0x3071))   # ぱ
+    assert_true(has_handakuten(0x3074))   # ぴ
+    assert_true(not has_handakuten(0x3070))  # ば — dakuten
+    assert_true(not has_handakuten(0x306F))  # は
+
+
+def test_remove_dakuten_roundtrip() raises:
+    var bases = List[Int]()
+    bases.append(0x304B)
+    bases.append(0x3053)
+    bases.append(0x3057)
+    bases.append(0x3064)
+    bases.append(0x306F)
+    for base_index in range(len(bases)):
+        var voiced = add_dakuten_codepoint(bases[base_index])
+        var restored = remove_dakuten_codepoint(voiced)
+        assert_true(restored == bases[base_index])
+
+
+def test_remove_handakuten_roundtrip() raises:
+    var bases = List[Int]()
+    bases.append(0x306F)
+    bases.append(0x3072)
+    bases.append(0x3075)
+    bases.append(0x3078)
+    bases.append(0x307B)
+    for base_index in range(len(bases)):
+        var p_voiced = add_handakuten_codepoint(bases[base_index])
+        var restored = remove_handakuten_codepoint(p_voiced)
+        assert_true(restored == bases[base_index])
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_hiragana_range_detection]()
@@ -95,4 +189,14 @@ def main() raises:
     suite.test[test_count_japanese_morae_basic]()
     suite.test[test_count_japanese_morae_excludes_small_ya_yu_yo]()
     suite.test[test_count_japanese_morae_ignores_non_kana]()
+    suite.test[test_can_take_dakuten_hiragana]()
+    suite.test[test_can_take_dakuten_katakana]()
+    suite.test[test_can_take_handakuten_is_h_row_only]()
+    suite.test[test_add_dakuten_transforms_correctly]()
+    suite.test[test_add_handakuten_transforms_correctly]()
+    suite.test[test_add_dakuten_raises_for_invalid_input]()
+    suite.test[test_has_dakuten_detection]()
+    suite.test[test_has_handakuten_detection]()
+    suite.test[test_remove_dakuten_roundtrip]()
+    suite.test[test_remove_handakuten_roundtrip]()
     suite^.run()

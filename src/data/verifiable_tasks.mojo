@@ -29,6 +29,10 @@ from src.data.hangul import (
     jungseong_compatibility_codepoint,
 )
 from src.data.kana import (
+    add_dakuten_codepoint,
+    add_handakuten_codepoint,
+    can_take_dakuten,
+    can_take_handakuten,
     convert_hiragana_to_katakana,
     convert_katakana_to_hiragana,
     count_japanese_morae,
@@ -1323,6 +1327,74 @@ fn generate_hiragana_to_katakana_example(word_bank: List[String]) raises -> Veri
         String("'") + word + String("'をカタカナに変換してください。")
     )
     return VerifiableExample(question, converted)
+
+
+fn default_dakuten_capable_hiragana_bank() -> List[String]:
+    var bank = List[String]()
+    # K-row
+    bank.append(String("か"))
+    bank.append(String("き"))
+    bank.append(String("く"))
+    bank.append(String("け"))
+    bank.append(String("こ"))
+    # S-row
+    bank.append(String("さ"))
+    bank.append(String("し"))
+    bank.append(String("す"))
+    bank.append(String("せ"))
+    bank.append(String("そ"))
+    # T-row
+    bank.append(String("た"))
+    bank.append(String("ち"))
+    bank.append(String("つ"))
+    bank.append(String("て"))
+    bank.append(String("と"))
+    # H-row
+    bank.append(String("は"))
+    bank.append(String("ひ"))
+    bank.append(String("ふ"))
+    bank.append(String("へ"))
+    bank.append(String("ほ"))
+    return bank^
+
+
+fn default_handakuten_capable_hiragana_bank() -> List[String]:
+    var bank = List[String]()
+    bank.append(String("は"))
+    bank.append(String("ひ"))
+    bank.append(String("ふ"))
+    bank.append(String("へ"))
+    bank.append(String("ほ"))
+    return bank^
+
+
+fn generate_add_dakuten_example(
+    kana_bank: List[String],
+) raises -> VerifiableExample:
+    var kana = _pick_random_word(kana_bank)
+    var bytes = kana.as_bytes()
+    var decoded = _decode_utf8_codepoint(kana, 0)
+    var voiced_codepoint = add_dakuten_codepoint(decoded.codepoint)
+    var answer = String(chr(voiced_codepoint))
+    var question = (
+        String("「") + kana
+        + String("」に濁点をつけてください。結果のひらがな一文字だけを答えてください。")
+    )
+    return VerifiableExample(question, answer)
+
+
+fn generate_add_handakuten_example(
+    kana_bank: List[String],
+) raises -> VerifiableExample:
+    var kana = _pick_random_word(kana_bank)
+    var decoded = _decode_utf8_codepoint(kana, 0)
+    var p_voiced_codepoint = add_handakuten_codepoint(decoded.codepoint)
+    var answer = String(chr(p_voiced_codepoint))
+    var question = (
+        String("「") + kana
+        + String("」に半濁点をつけてください。結果のひらがな一文字だけを答えてください。")
+    )
+    return VerifiableExample(question, answer)
 
 
 fn generate_katakana_to_hiragana_example(word_bank: List[String]) raises -> VerifiableExample:

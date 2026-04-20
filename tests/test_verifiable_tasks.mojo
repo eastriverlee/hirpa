@@ -18,7 +18,9 @@ from src.data.verifiable_tasks import (
     default_arabic_word_bank,
     default_ascii_word_bank,
     default_chinese_word_bank,
+    default_dakuten_capable_hiragana_bank,
     default_european_word_bank,
+    default_handakuten_capable_hiragana_bank,
     default_hindi_word_bank,
     default_hiragana_word_bank,
     default_katakana_word_bank,
@@ -49,6 +51,8 @@ from src.data.verifiable_tasks import (
     generate_palindrome_check_example,
     generate_position_example,
     generate_acrostic_extraction_example,
+    generate_add_dakuten_example,
+    generate_add_handakuten_example,
     generate_avoids_letter_example,
     generate_french_elision_example,
     generate_korean_particle_example,
@@ -301,6 +305,23 @@ def test_generate_random_korean_example_produces_nonempty() raises:
         var example = generate_random_korean_example(word_bank)
         assert_true(len(example.question.as_bytes()) > 0)
         assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generated_add_dakuten_output_is_voiced_kana() raises:
+    seed(47)
+    var kana_bank = default_dakuten_capable_hiragana_bank()
+    for _ in range(16):
+        var example = generate_add_dakuten_example(kana_bank)
+        # Answer is a single hiragana codepoint (3 UTF-8 bytes)
+        assert_true(len(example.answer.as_bytes()) == 3)
+
+
+def test_generated_add_handakuten_output_is_p_voiced_kana() raises:
+    seed(48)
+    var kana_bank = default_handakuten_capable_hiragana_bank()
+    for _ in range(16):
+        var example = generate_add_handakuten_example(kana_bank)
+        assert_true(len(example.answer.as_bytes()) == 3)
 
 
 def test_generated_french_elision_produces_valid_form() raises:
@@ -825,6 +846,8 @@ def main() raises:
     suite.test[test_generate_random_korean_example_produces_nonempty]()
     suite.test[test_generated_korean_particle_answer_is_valid_particle]()
     suite.test[test_generated_french_elision_produces_valid_form]()
+    suite.test[test_generated_add_dakuten_output_is_voiced_kana]()
+    suite.test[test_generated_add_handakuten_output_is_p_voiced_kana]()
     suite.test[test_generated_hiragana_to_katakana_differs_from_input]()
     suite.test[test_generated_katakana_to_hiragana_differs_from_input]()
     suite.test[test_generate_random_japanese_example_produces_nonempty]()
