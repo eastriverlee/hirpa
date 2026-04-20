@@ -3,6 +3,7 @@
 from std.random import seed
 from std.testing import TestSuite, assert_true
 
+from src.data.curated_haiku import default_public_domain_haiku_bank
 from src.data.verifiable_tasks import (
     VerifiableExample,
     ascii_character_at,
@@ -53,6 +54,8 @@ from src.data.verifiable_tasks import (
     generate_first_occurrence_example,
     generate_is_isogram_example,
     generate_is_pangram_example,
+    generate_haiku_is_traditional_example,
+    generate_haiku_morae_pattern_example,
     generate_japanese_morae_pattern_example,
     generate_korean_syllable_pattern_example,
     generate_random_european_example,
@@ -636,6 +639,41 @@ def test_generated_japanese_morae_pattern_answer_is_numeric_csv() raises:
         assert_true(len(example.answer.as_bytes()) > 0)
 
 
+def test_generated_haiku_morae_pattern_from_curated_bank() raises:
+    seed(42)
+    var haiku_bank = default_public_domain_haiku_bank()
+    for _ in range(16):
+        var example = generate_haiku_morae_pattern_example(haiku_bank)
+        # Answer should be three comma-separated positive integers
+        assert_true(len(example.answer.as_bytes()) >= 5)  # "N,N,N" minimum
+        var has_digit = False
+        var comma_count = 0
+        var bytes = example.answer.as_bytes()
+        for byte_index in range(len(bytes)):
+            var byte_value = bytes[byte_index]
+            if byte_value >= UInt8(ord("0")) and byte_value <= UInt8(ord("9")):
+                has_digit = True
+            if byte_value == UInt8(ord(",")):
+                comma_count += 1
+        assert_true(has_digit)
+        assert_true(comma_count == 2)
+
+
+def test_generated_haiku_traditional_check_yields_both_classes() raises:
+    seed(43)
+    var haiku_bank = default_public_domain_haiku_bank()
+    var saw_yes = False
+    var saw_no = False
+    for _ in range(128):
+        var example = generate_haiku_is_traditional_example(haiku_bank)
+        if example.answer == String("yes"):
+            saw_yes = True
+        elif example.answer == String("no"):
+            saw_no = True
+    assert_true(saw_yes)
+    assert_true(saw_no)
+
+
 def test_generated_acrostic_extraction_length_matches_line_count() raises:
     seed(37)
     var word_bank = default_ascii_word_bank()
@@ -731,6 +769,8 @@ def main() raises:
     suite.test[test_first_codepoint_of_korean_text]()
     suite.test[test_generated_korean_syllable_pattern_answer_matches_manual_count]()
     suite.test[test_generated_japanese_morae_pattern_answer_is_numeric_csv]()
+    suite.test[test_generated_haiku_morae_pattern_from_curated_bank]()
+    suite.test[test_generated_haiku_traditional_check_yields_both_classes]()
     suite.test[test_generated_acrostic_extraction_length_matches_line_count]()
     suite.test[test_generated_strip_diacritics_answer_is_ascii]()
     suite.test[test_generated_diacritic_count_answer_is_numeric]()

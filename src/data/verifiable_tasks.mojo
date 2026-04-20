@@ -46,6 +46,10 @@ from src.data.latin_diacritics import (
 from src.data.cjk import (
     count_cjk_ideographs,
 )
+from src.data.curated_haiku import (
+    CuratedHaiku,
+    default_public_domain_haiku_bank,
+)
 from src.data.arabic import (
     strip_arabic_harakat,
 )
@@ -959,6 +963,42 @@ fn generate_japanese_morae_pattern_example(
     var question = (
         String("次のテキストの各行のモーラ数をコンマ区切りで答えてください:\n")
         + text
+    )
+    return VerifiableExample(question, answer)
+
+
+fn _pick_random_haiku(haiku_bank: List[CuratedHaiku]) raises -> CuratedHaiku:
+    var last_index = len(haiku_bank) - 1
+    var picked_index = Int(random_si64(0, Int64(last_index)))
+    return haiku_bank[picked_index].copy()
+
+
+fn generate_haiku_morae_pattern_example(
+    haiku_bank: List[CuratedHaiku],
+) raises -> VerifiableExample:
+    var haiku = _pick_random_haiku(haiku_bank)
+    var answer = (
+        String(haiku.line1_morae) + String(",")
+        + String(haiku.line2_morae) + String(",")
+        + String(haiku.line3_morae)
+    )
+    var question = (
+        String("次の俳句の各行のモーラ数をコンマ区切りで答えてください:\n")
+        + haiku.full_text
+    )
+    return VerifiableExample(question, answer)
+
+
+fn generate_haiku_is_traditional_example(
+    haiku_bank: List[CuratedHaiku],
+) raises -> VerifiableExample:
+    var haiku = _pick_random_haiku(haiku_bank)
+    var answer = (
+        String("yes") if haiku.is_traditional_five_seven_five() else String("no")
+    )
+    var question = (
+        String("この俳句は伝統的な5-7-5形式ですか? 'yes'か'no'で答えてください:\n")
+        + haiku.full_text
     )
     return VerifiableExample(question, answer)
 
