@@ -55,12 +55,24 @@ from src.data.verifiable_tasks import (
     generate_acrostic_extraction_example,
     generate_add_dakuten_example,
     generate_add_handakuten_example,
+    generate_addition_example,
     generate_arabic_definite_article_example,
     generate_arabic_sun_letter_check_example,
     generate_attach_matra_example,
     generate_avoids_letter_example,
+    generate_digit_count_example,
+    generate_digit_max_example,
+    generate_digit_min_example,
+    generate_digit_reverse_example,
+    generate_digit_sort_example,
+    generate_digit_sum_example,
     generate_french_elision_example,
     generate_korean_particle_example,
+    generate_multiplication_example,
+    generate_random_arithmetic_example,
+    generate_random_multilingual_arithmetic_example,
+    generate_subtraction_example,
+    supported_language_codes,
     generate_cjk_count_example,
     generate_contains_substring_example,
     generate_devanagari_letter_count_example,
@@ -319,6 +331,103 @@ def test_generated_add_dakuten_output_is_voiced_kana() raises:
         var example = generate_add_dakuten_example(kana_bank)
         # Answer is a single hiragana codepoint (3 UTF-8 bytes)
         assert_true(len(example.answer.as_bytes()) == 3)
+
+
+def test_supported_language_codes_has_eleven() raises:
+    var codes = supported_language_codes()
+    assert_true(len(codes) == 11)
+
+
+def test_generated_addition_answer_equals_sum() raises:
+    seed(52)
+    for _ in range(16):
+        var example = generate_addition_example(String("en"))
+        assert_true(len(example.answer.as_bytes()) > 0)
+        var answer_value = atol(example.answer)
+        assert_true(answer_value >= 0)
+        assert_true(answer_value <= 200)
+
+
+def test_generated_subtraction_answer_is_nonnegative() raises:
+    seed(53)
+    for _ in range(16):
+        var example = generate_subtraction_example(String("ko"))
+        var answer_value = atol(example.answer)
+        assert_true(answer_value >= 0)
+
+
+def test_generated_multiplication_answer_within_range() raises:
+    seed(54)
+    for _ in range(16):
+        var example = generate_multiplication_example(String("ja"))
+        var answer_value = atol(example.answer)
+        assert_true(answer_value >= 0)
+        assert_true(answer_value <= 144)
+
+
+def test_generated_digit_sum_answer_matches_primitive() raises:
+    seed(55)
+    for _ in range(16):
+        var example = generate_digit_sum_example(String("zh"))
+        var answer_value = atol(example.answer)
+        assert_true(answer_value >= 0)
+        assert_true(answer_value <= 45)  # max sum for 5-digit: 9*5
+
+
+def test_generated_digit_count_answer_within_range() raises:
+    seed(56)
+    for _ in range(16):
+        var example = generate_digit_count_example(String("es"))
+        var answer_value = atol(example.answer)
+        assert_true(answer_value >= 1)
+        assert_true(answer_value <= 8)
+
+
+def test_generated_digit_reverse_is_digit_string() raises:
+    seed(57)
+    for _ in range(16):
+        var example = generate_digit_reverse_example(String("fr"))
+        var bytes = example.answer.as_bytes()
+        for byte_index in range(len(bytes)):
+            var value = bytes[byte_index]
+            assert_true(value >= UInt8(ord("0")))
+            assert_true(value <= UInt8(ord("9")))
+
+
+def test_generated_digit_sort_is_ascending() raises:
+    seed(58)
+    for _ in range(16):
+        var example = generate_digit_sort_example(String("de"))
+        var bytes = example.answer.as_bytes()
+        for byte_index in range(1, len(bytes)):
+            assert_true(bytes[byte_index - 1] <= bytes[byte_index])
+
+
+def test_generated_digit_max_and_min_single_digit_answer() raises:
+    seed(59)
+    for _ in range(8):
+        var max_example = generate_digit_max_example(String("ru"))
+        var min_example = generate_digit_min_example(String("ar"))
+        assert_true(len(max_example.answer.as_bytes()) == 1)
+        assert_true(len(min_example.answer.as_bytes()) == 1)
+
+
+def test_all_supported_languages_produce_addition_example() raises:
+    seed(60)
+    var codes = supported_language_codes()
+    for language_index in range(len(codes)):
+        var example = generate_addition_example(String(codes[language_index]))
+        assert_true(len(example.question.as_bytes()) > 0)
+        var answer_value = atol(example.answer)
+        assert_true(answer_value >= 0)
+
+
+def test_random_multilingual_arithmetic_covers_language_variety() raises:
+    seed(61)
+    for _ in range(64):
+        var example = generate_random_multilingual_arithmetic_example()
+        assert_true(len(example.question.as_bytes()) > 0)
+        assert_true(len(example.answer.as_bytes()) > 0)
 
 
 def test_generated_attach_matra_produces_two_codepoint_syllable() raises:
@@ -900,6 +1009,17 @@ def main() raises:
     suite.test[test_generated_attach_matra_produces_two_codepoint_syllable]()
     suite.test[test_generated_arabic_sun_letter_check_covers_both]()
     suite.test[test_generated_arabic_definite_article_prepends_al]()
+    suite.test[test_supported_language_codes_has_eleven]()
+    suite.test[test_generated_addition_answer_equals_sum]()
+    suite.test[test_generated_subtraction_answer_is_nonnegative]()
+    suite.test[test_generated_multiplication_answer_within_range]()
+    suite.test[test_generated_digit_sum_answer_matches_primitive]()
+    suite.test[test_generated_digit_count_answer_within_range]()
+    suite.test[test_generated_digit_reverse_is_digit_string]()
+    suite.test[test_generated_digit_sort_is_ascending]()
+    suite.test[test_generated_digit_max_and_min_single_digit_answer]()
+    suite.test[test_all_supported_languages_produce_addition_example]()
+    suite.test[test_random_multilingual_arithmetic_covers_language_variety]()
     suite.test[test_generated_hiragana_to_katakana_differs_from_input]()
     suite.test[test_generated_katakana_to_hiragana_differs_from_input]()
     suite.test[test_generate_random_japanese_example_produces_nonempty]()

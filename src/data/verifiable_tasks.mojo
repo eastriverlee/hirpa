@@ -75,6 +75,17 @@ from src.data.arabic import (
     starts_with_arabic_sun_letter,
     strip_arabic_harakat,
 )
+from src.data.arithmetic import (
+    add,
+    count_digits,
+    max_digit,
+    min_digit,
+    multiply,
+    reverse_digits_string,
+    sorted_digits_ascending_string,
+    subtract,
+    sum_of_digits,
+)
 from src.data.devanagari import (
     attach_matra_to_consonant,
     count_devanagari_letters,
@@ -1044,6 +1055,335 @@ fn generate_arabic_definite_article_example(
         + String("'. Answer with the definite form only.")
     )
     return VerifiableExample(question, with_article)
+
+
+comptime LanguageCodeEnglish = "en"
+comptime LanguageCodeKorean = "ko"
+comptime LanguageCodeJapanese = "ja"
+comptime LanguageCodeChinese = "zh"
+comptime LanguageCodeSpanish = "es"
+comptime LanguageCodeFrench = "fr"
+comptime LanguageCodeGerman = "de"
+comptime LanguageCodeRussian = "ru"
+comptime LanguageCodeArabic = "ar"
+comptime LanguageCodeHindi = "hi"
+comptime LanguageCodeSwahili = "sw"
+
+
+fn supported_language_codes() -> List[String]:
+    var codes = List[String]()
+    codes.append(String("en"))
+    codes.append(String("ko"))
+    codes.append(String("ja"))
+    codes.append(String("zh"))
+    codes.append(String("es"))
+    codes.append(String("fr"))
+    codes.append(String("de"))
+    codes.append(String("ru"))
+    codes.append(String("ar"))
+    codes.append(String("hi"))
+    codes.append(String("sw"))
+    return codes^
+
+
+fn _pick_random_language_code() raises -> String:
+    var codes = supported_language_codes()
+    var picked_index = Int(random_si64(0, Int64(len(codes) - 1)))
+    return String(codes[picked_index])
+
+
+fn _format_binary_operation_question(
+    left: Int,
+    right: Int,
+    operator: String,
+    language: String,
+) raises -> String:
+    var expression = String(left) + String(" ") + operator + String(" ") + String(right)
+    if language == String("en"):
+        return String("What is ") + expression + String("? Answer with a number only.")
+    if language == String("ko"):
+        return expression + String(" = ? 숫자만 답하세요.")
+    if language == String("ja"):
+        return expression + String(" は? 数字のみで答えてください。")
+    if language == String("zh"):
+        return expression + String(" 等于多少? 只回答数字。")
+    if language == String("es"):
+        return String("¿Cuánto es ") + expression + String("? Responda solo con un número.")
+    if language == String("fr"):
+        return String("Combien font ") + expression + String(" ? Répondez uniquement par un nombre.")
+    if language == String("de"):
+        return String("Was ist ") + expression + String("? Antworten Sie nur mit einer Zahl.")
+    if language == String("ru"):
+        return String("Сколько будет ") + expression + String("? Ответьте только числом.")
+    if language == String("ar"):
+        return String("كم يساوي ") + expression + String("؟ أجب برقم فقط.")
+    if language == String("hi"):
+        return expression + String(" का उत्तर क्या है? केवल संख्या में उत्तर दें।")
+    if language == String("sw"):
+        return String("Jumla ya ") + expression + String(" ni ngapi? Jibu kwa nambari tu.")
+    raise Error("_format_binary_operation_question: unsupported language")
+
+
+fn _format_digit_sum_question(value: Int, language: String) raises -> String:
+    var number_text = String(value)
+    if language == String("en"):
+        return String("What is the sum of the digits of ") + number_text + String("? Answer with a number only.")
+    if language == String("ko"):
+        return number_text + String("의 자릿수 합은? 숫자만 답하세요.")
+    if language == String("ja"):
+        return number_text + String(" の各桁の合計は? 数字のみで答えてください。")
+    if language == String("zh"):
+        return number_text + String(" 各位数字之和是多少? 只回答数字。")
+    if language == String("es"):
+        return String("¿Cuál es la suma de los dígitos de ") + number_text + String("? Responda solo con un número.")
+    if language == String("fr"):
+        return String("Quelle est la somme des chiffres de ") + number_text + String(" ? Répondez par un nombre.")
+    if language == String("de"):
+        return String("Was ist die Quersumme von ") + number_text + String("? Antworten Sie nur mit einer Zahl.")
+    if language == String("ru"):
+        return String("Какова сумма цифр числа ") + number_text + String("? Ответьте только числом.")
+    if language == String("ar"):
+        return String("ما مجموع أرقام ") + number_text + String("؟ أجب برقم فقط.")
+    if language == String("hi"):
+        return number_text + String(" के अंकों का योग क्या है? केवल संख्या में उत्तर दें।")
+    if language == String("sw"):
+        return String("Jumla ya tarakimu za ") + number_text + String(" ni ngapi? Jibu kwa nambari tu.")
+    raise Error("_format_digit_sum_question: unsupported language")
+
+
+fn _format_digit_count_question(value: Int, language: String) raises -> String:
+    var number_text = String(value)
+    if language == String("en"):
+        return String("How many digits does ") + number_text + String(" have? Answer with a number only.")
+    if language == String("ko"):
+        return number_text + String("의 자릿수는? 숫자만 답하세요.")
+    if language == String("ja"):
+        return number_text + String(" は何桁? 数字のみで答えてください。")
+    if language == String("zh"):
+        return number_text + String(" 有多少位数字? 只回答数字。")
+    if language == String("es"):
+        return String("¿Cuántos dígitos tiene ") + number_text + String("? Responda solo con un número.")
+    if language == String("fr"):
+        return String("Combien de chiffres a ") + number_text + String(" ? Répondez par un nombre.")
+    if language == String("de"):
+        return String("Wie viele Ziffern hat ") + number_text + String("? Antworten Sie nur mit einer Zahl.")
+    if language == String("ru"):
+        return String("Сколько цифр в числе ") + number_text + String("? Ответьте только числом.")
+    if language == String("ar"):
+        return String("كم عدد أرقام ") + number_text + String("؟ أجب برقم فقط.")
+    if language == String("hi"):
+        return number_text + String(" में कितने अंक हैं? केवल संख्या में उत्तर दें।")
+    if language == String("sw"):
+        return number_text + String(" ina tarakimu ngapi? Jibu kwa nambari tu.")
+    raise Error("_format_digit_count_question: unsupported language")
+
+
+fn _format_digit_reverse_question(value: Int, language: String) raises -> String:
+    var number_text = String(value)
+    if language == String("en"):
+        return String("Reverse the digits of ") + number_text + String(". Answer with digits only.")
+    if language == String("ko"):
+        return number_text + String("의 자릿수를 역순으로. 숫자만 답하세요.")
+    if language == String("ja"):
+        return number_text + String(" の桁を逆順に。数字のみで答えてください。")
+    if language == String("zh"):
+        return String("将 ") + number_text + String(" 的数字顺序反转。只回答数字。")
+    if language == String("es"):
+        return String("Invierta los dígitos de ") + number_text + String(". Responda solo con dígitos.")
+    if language == String("fr"):
+        return String("Inversez les chiffres de ") + number_text + String(". Répondez avec les chiffres.")
+    if language == String("de"):
+        return String("Kehren Sie die Ziffern von ") + number_text + String(" um. Antworten Sie nur mit Ziffern.")
+    if language == String("ru"):
+        return String("Переверните цифры числа ") + number_text + String(". Ответьте только цифрами.")
+    if language == String("ar"):
+        return String("اعكس أرقام ") + number_text + String(". أجب بالأرقام فقط.")
+    if language == String("hi"):
+        return number_text + String(" के अंकों को उलट दें। केवल अंकों में उत्तर दें।")
+    if language == String("sw"):
+        return String("Pindua tarakimu za ") + number_text + String(". Jibu kwa tarakimu tu.")
+    raise Error("_format_digit_reverse_question: unsupported language")
+
+
+fn _format_digit_sort_question(value: Int, language: String) raises -> String:
+    var number_text = String(value)
+    if language == String("en"):
+        return String("Sort the digits of ") + number_text + String(" in ascending order. Answer with digits only.")
+    if language == String("ko"):
+        return number_text + String("의 자릿수를 오름차순 정렬. 숫자만 답하세요.")
+    if language == String("ja"):
+        return number_text + String(" の桁を昇順にソート。数字のみで答えてください。")
+    if language == String("zh"):
+        return String("将 ") + number_text + String(" 的数字按升序排列。只回答数字。")
+    if language == String("es"):
+        return String("Ordene los dígitos de ") + number_text + String(" en orden ascendente.")
+    if language == String("fr"):
+        return String("Triez les chiffres de ") + number_text + String(" dans l'ordre croissant.")
+    if language == String("de"):
+        return String("Sortieren Sie die Ziffern von ") + number_text + String(" aufsteigend.")
+    if language == String("ru"):
+        return String("Отсортируйте цифры числа ") + number_text + String(" по возрастанию.")
+    if language == String("ar"):
+        return String("رتب أرقام ") + number_text + String(" تصاعديًا.")
+    if language == String("hi"):
+        return number_text + String(" के अंकों को आरोही क्रम में छाँटें।")
+    if language == String("sw"):
+        return String("Panga tarakimu za ") + number_text + String(" kwa mpangilio wa kupanda.")
+    raise Error("_format_digit_sort_question: unsupported language")
+
+
+fn generate_addition_example(language: String) raises -> VerifiableExample:
+    var left = Int(random_si64(0, 99))
+    var right = Int(random_si64(0, 99))
+    var result = add(left, right)
+    var question = _format_binary_operation_question(left, right, String("+"), language)
+    return VerifiableExample(question, String(result))
+
+
+fn generate_subtraction_example(language: String) raises -> VerifiableExample:
+    var left = Int(random_si64(0, 99))
+    var right = Int(random_si64(0, left))  # prevent negative
+    var result = subtract(left, right)
+    var question = _format_binary_operation_question(left, right, String("-"), language)
+    return VerifiableExample(question, String(result))
+
+
+fn generate_multiplication_example(language: String) raises -> VerifiableExample:
+    var left = Int(random_si64(0, 12))
+    var right = Int(random_si64(0, 12))
+    var result = multiply(left, right)
+    var question = _format_binary_operation_question(left, right, String("×"), language)
+    return VerifiableExample(question, String(result))
+
+
+fn generate_digit_sum_example(language: String) raises -> VerifiableExample:
+    var value = Int(random_si64(0, 99999))
+    var total = sum_of_digits(value)
+    var question = _format_digit_sum_question(value, language)
+    return VerifiableExample(question, String(total))
+
+
+fn generate_digit_count_example(language: String) raises -> VerifiableExample:
+    var value = Int(random_si64(0, 99999999))
+    var digit_count_value = count_digits(value)
+    var question = _format_digit_count_question(value, language)
+    return VerifiableExample(question, String(digit_count_value))
+
+
+fn generate_digit_reverse_example(language: String) raises -> VerifiableExample:
+    var value = Int(random_si64(0, 99999))
+    var reversed_text = reverse_digits_string(value)
+    var question = _format_digit_reverse_question(value, language)
+    return VerifiableExample(question, reversed_text)
+
+
+fn generate_digit_sort_example(language: String) raises -> VerifiableExample:
+    var value = Int(random_si64(0, 99999))
+    var sorted_text = sorted_digits_ascending_string(value)
+    var question = _format_digit_sort_question(value, language)
+    return VerifiableExample(question, sorted_text)
+
+
+fn generate_digit_max_example(language: String) raises -> VerifiableExample:
+    var value = Int(random_si64(0, 99999))
+    var maximum = max_digit(value)
+    var number_text = String(value)
+    var question: String
+    if language == String("en"):
+        question = String("What is the largest digit in ") + number_text + String("? Answer with a number only.")
+    elif language == String("ko"):
+        question = number_text + String("의 가장 큰 자릿수는? 숫자만 답하세요.")
+    elif language == String("ja"):
+        question = number_text + String(" の最大の桁は? 数字のみで答えてください。")
+    elif language == String("zh"):
+        question = number_text + String(" 中最大的数字是多少? 只回答数字。")
+    elif language == String("es"):
+        question = String("¿Cuál es el dígito más grande de ") + number_text + String("?")
+    elif language == String("fr"):
+        question = String("Quel est le plus grand chiffre de ") + number_text + String(" ?")
+    elif language == String("de"):
+        question = String("Welche ist die größte Ziffer in ") + number_text + String("?")
+    elif language == String("ru"):
+        question = String("Какая самая большая цифра в числе ") + number_text + String("?")
+    elif language == String("ar"):
+        question = String("ما أكبر رقم في ") + number_text + String("؟")
+    elif language == String("hi"):
+        question = number_text + String(" का सबसे बड़ा अंक क्या है?")
+    elif language == String("sw"):
+        question = String("Tarakimu kubwa zaidi katika ") + number_text + String(" ni ipi?")
+    else:
+        raise Error("generate_digit_max_example: unsupported language")
+    return VerifiableExample(question, String(maximum))
+
+
+fn generate_digit_min_example(language: String) raises -> VerifiableExample:
+    var value = Int(random_si64(0, 99999))
+    var minimum = min_digit(value)
+    var number_text = String(value)
+    var question: String
+    if language == String("en"):
+        question = String("What is the smallest digit in ") + number_text + String("? Answer with a number only.")
+    elif language == String("ko"):
+        question = number_text + String("의 가장 작은 자릿수는? 숫자만 답하세요.")
+    elif language == String("ja"):
+        question = number_text + String(" の最小の桁は? 数字のみで答えてください。")
+    elif language == String("zh"):
+        question = number_text + String(" 中最小的数字是多少? 只回答数字。")
+    elif language == String("es"):
+        question = String("¿Cuál es el dígito más pequeño de ") + number_text + String("?")
+    elif language == String("fr"):
+        question = String("Quel est le plus petit chiffre de ") + number_text + String(" ?")
+    elif language == String("de"):
+        question = String("Welche ist die kleinste Ziffer in ") + number_text + String("?")
+    elif language == String("ru"):
+        question = String("Какая самая маленькая цифра в числе ") + number_text + String("?")
+    elif language == String("ar"):
+        question = String("ما أصغر رقم في ") + number_text + String("؟")
+    elif language == String("hi"):
+        question = number_text + String(" का सबसे छोटा अंक क्या है?")
+    elif language == String("sw"):
+        question = String("Tarakimu ndogo zaidi katika ") + number_text + String(" ni ipi?")
+    else:
+        raise Error("generate_digit_min_example: unsupported language")
+    return VerifiableExample(question, String(minimum))
+
+
+comptime ArithmeticTaskKindAddition = 0
+comptime ArithmeticTaskKindSubtraction = 1
+comptime ArithmeticTaskKindMultiplication = 2
+comptime ArithmeticTaskKindDigitSum = 3
+comptime ArithmeticTaskKindDigitCount = 4
+comptime ArithmeticTaskKindDigitReverse = 5
+comptime ArithmeticTaskKindDigitSort = 6
+comptime ArithmeticTaskKindDigitMax = 7
+comptime ArithmeticTaskKindDigitMin = 8
+comptime ArithmeticTaskKindCount = 9
+
+
+fn generate_random_arithmetic_example(language: String) raises -> VerifiableExample:
+    var kind = Int(random_si64(0, Int64(ArithmeticTaskKindCount - 1)))
+    if kind == ArithmeticTaskKindAddition:
+        return generate_addition_example(language)
+    if kind == ArithmeticTaskKindSubtraction:
+        return generate_subtraction_example(language)
+    if kind == ArithmeticTaskKindMultiplication:
+        return generate_multiplication_example(language)
+    if kind == ArithmeticTaskKindDigitSum:
+        return generate_digit_sum_example(language)
+    if kind == ArithmeticTaskKindDigitCount:
+        return generate_digit_count_example(language)
+    if kind == ArithmeticTaskKindDigitReverse:
+        return generate_digit_reverse_example(language)
+    if kind == ArithmeticTaskKindDigitSort:
+        return generate_digit_sort_example(language)
+    if kind == ArithmeticTaskKindDigitMax:
+        return generate_digit_max_example(language)
+    return generate_digit_min_example(language)
+
+
+fn generate_random_multilingual_arithmetic_example() raises -> VerifiableExample:
+    var language = _pick_random_language_code()
+    return generate_random_arithmetic_example(language)
 
 
 fn _pick_line_count() raises -> Int:
