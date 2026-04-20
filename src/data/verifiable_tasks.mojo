@@ -245,6 +245,92 @@ fn is_ascii_palindrome(text: String) -> Bool:
     return True
 
 
+fn sort_ascii_characters(text: String) -> String:
+    var bytes = text.as_bytes()
+    var byte_values = List[Int]()
+    for index in range(len(bytes)):
+        byte_values.append(Int(bytes[index]))
+    # insertion sort — small strings, simple and stable
+    for i in range(1, len(byte_values)):
+        var current = byte_values[i]
+        var j = i - 1
+        while j >= 0 and byte_values[j] > current:
+            byte_values[j + 1] = byte_values[j]
+            j -= 1
+        byte_values[j + 1] = current
+    var result = String("")
+    for index in range(len(byte_values)):
+        result += chr(byte_values[index])
+    return result
+
+
+fn first_occurrence_position(text: String, target: String) -> Int:
+    var text_bytes = text.as_bytes()
+    var target_bytes = target.as_bytes()
+    if len(target_bytes) != 1:
+        return 0
+    var needle = target_bytes[0]
+    for index in range(len(text_bytes)):
+        if text_bytes[index] == needle:
+            return index + 1
+    return 0
+
+
+fn to_ascii_uppercase(text: String) -> String:
+    var bytes = text.as_bytes()
+    var result = String("")
+    for index in range(len(bytes)):
+        var byte_value = Int(bytes[index])
+        if byte_value >= Int(ord("a")) and byte_value <= Int(ord("z")):
+            result += chr(byte_value - 32)
+        else:
+            result += chr(byte_value)
+    return result
+
+
+fn to_ascii_lowercase(text: String) -> String:
+    var bytes = text.as_bytes()
+    var result = String("")
+    for index in range(len(bytes)):
+        var byte_value = Int(bytes[index])
+        if byte_value >= Int(ord("A")) and byte_value <= Int(ord("Z")):
+            result += chr(byte_value + 32)
+        else:
+            result += chr(byte_value)
+    return result
+
+
+fn is_ascii_isogram(text: String) -> Bool:
+    var bytes = text.as_bytes()
+    var seen = List[Bool]()
+    for _ in range(256):
+        seen.append(False)
+    for index in range(len(bytes)):
+        var byte_value = Int(bytes[index])
+        if seen[byte_value]:
+            return False
+        seen[byte_value] = True
+    return True
+
+
+fn is_ascii_pangram(text: String) -> Bool:
+    var bytes = text.as_bytes()
+    var seen_letters = List[Bool]()
+    for _ in range(26):
+        seen_letters.append(False)
+    for index in range(len(bytes)):
+        var byte_value = Int(bytes[index])
+        var lowercase_value = byte_value
+        if byte_value >= Int(ord("A")) and byte_value <= Int(ord("Z")):
+            lowercase_value = byte_value + 32
+        if lowercase_value >= Int(ord("a")) and lowercase_value <= Int(ord("z")):
+            seen_letters[lowercase_value - Int(ord("a"))] = True
+    for letter_index in range(26):
+        if not seen_letters[letter_index]:
+            return False
+    return True
+
+
 fn _pick_character_from_word(word: String) raises -> String:
     var word_bytes = word.as_bytes()
     var position = Int(random_si64(0, Int64(len(word_bytes) - 1)))
@@ -411,6 +497,96 @@ fn generate_palindrome_check_example(word_bank: List[String]) raises -> Verifiab
     return VerifiableExample(question, answer)
 
 
+fn default_pangram_sentence_bank() -> List[String]:
+    var bank = List[String]()
+    bank.append(String("The quick brown fox jumps over the lazy dog"))
+    bank.append(String("Pack my box with five dozen liquor jugs"))
+    bank.append(String("How vexingly quick daft zebras jump"))
+    bank.append(String("Sphinx of black quartz judge my vow"))
+    bank.append(String("Amazingly few discotheques provide jukeboxes"))
+    bank.append(String("Apple pie is delicious and sweet"))
+    bank.append(String("The cat sat on the mat"))
+    bank.append(String("Red roses bloom in spring gardens"))
+    bank.append(String("Tests are useful tools for engineers"))
+    bank.append(String("Monkeys climb trees in tropical forests"))
+    return bank^
+
+
+fn generate_sort_characters_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var sorted_word = sort_ascii_characters(word)
+    var question = (
+        String("Sort the characters of '") + word
+        + String("' in ASCII order. Answer with the sorted string only.")
+    )
+    return VerifiableExample(question, sorted_word)
+
+
+fn generate_first_occurrence_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var target_letter = _pick_character_from_word(word)
+    var position = first_occurrence_position(word, target_letter)
+    var question = (
+        String("At what 1-indexed position does '") + target_letter
+        + String("' first appear in '") + word
+        + String("'? Answer with a number only.")
+    )
+    return VerifiableExample(question, String(position))
+
+
+fn generate_to_uppercase_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var uppercase_word = to_ascii_uppercase(word)
+    var question = (
+        String("Convert '") + word
+        + String("' to uppercase. Answer with the uppercase form only.")
+    )
+    return VerifiableExample(question, uppercase_word)
+
+
+fn generate_to_lowercase_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var uppercase_word = to_ascii_uppercase(word)
+    var lowercase_word = to_ascii_lowercase(uppercase_word)
+    var question = (
+        String("Convert '") + uppercase_word
+        + String("' to lowercase. Answer with the lowercase form only.")
+    )
+    return VerifiableExample(question, lowercase_word)
+
+
+fn generate_is_isogram_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var answer = String("yes") if is_ascii_isogram(word) else String("no")
+    var question = (
+        String("Is '") + word
+        + String("' an isogram (all characters unique)? Answer with 'yes' or 'no'.")
+    )
+    return VerifiableExample(question, answer)
+
+
+fn generate_is_pangram_example(
+    sentence_bank: List[String],
+) raises -> VerifiableExample:
+    var sentence = _pick_random_word(sentence_bank)
+    var answer = String("yes") if is_ascii_pangram(sentence) else String("no")
+    var question = (
+        String("Is '") + sentence
+        + String("' a pangram (contains every letter a-z)? Answer with 'yes' or 'no'.")
+    )
+    return VerifiableExample(question, answer)
+
+
 comptime TaskKindCharCount = 0
 comptime TaskKindLength = 1
 comptime TaskKindRepeat = 2
@@ -420,7 +596,12 @@ comptime TaskKindSubstringCount = 5
 comptime TaskKindReplace = 6
 comptime TaskKindUniqueCharacters = 7
 comptime TaskKindPalindromeCheck = 8
-comptime TaskKindCount = 9
+comptime TaskKindSortCharacters = 9
+comptime TaskKindFirstOccurrence = 10
+comptime TaskKindToUppercase = 11
+comptime TaskKindToLowercase = 12
+comptime TaskKindIsIsogram = 13
+comptime TaskKindCount = 14
 
 
 comptime KoreanTaskKindHasBatchim = 0
@@ -733,7 +914,17 @@ fn generate_random_example(word_bank: List[String]) raises -> VerifiableExample:
         return generate_replace_example(word_bank)
     if task_kind == TaskKindUniqueCharacters:
         return generate_unique_characters_example(word_bank)
-    return generate_palindrome_check_example(word_bank)
+    if task_kind == TaskKindPalindromeCheck:
+        return generate_palindrome_check_example(word_bank)
+    if task_kind == TaskKindSortCharacters:
+        return generate_sort_characters_example(word_bank)
+    if task_kind == TaskKindFirstOccurrence:
+        return generate_first_occurrence_example(word_bank)
+    if task_kind == TaskKindToUppercase:
+        return generate_to_uppercase_example(word_bank)
+    if task_kind == TaskKindToLowercase:
+        return generate_to_lowercase_example(word_bank)
+    return generate_is_isogram_example(word_bank)
 
 
 fn generate_random_korean_example(word_bank: List[String]) raises -> VerifiableExample:

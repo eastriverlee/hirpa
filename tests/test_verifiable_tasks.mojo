@@ -18,8 +18,15 @@ from src.data.verifiable_tasks import (
     default_hiragana_word_bank,
     default_katakana_word_bank,
     default_korean_word_bank,
+    default_pangram_sentence_bank,
     default_russian_word_bank,
     default_swahili_word_bank,
+    first_occurrence_position,
+    is_ascii_isogram,
+    is_ascii_pangram,
+    sort_ascii_characters,
+    to_ascii_lowercase,
+    to_ascii_uppercase,
     generate_char_count_example,
     generate_choseong_extraction_example,
     generate_has_batchim_example,
@@ -33,14 +40,20 @@ from src.data.verifiable_tasks import (
     generate_cjk_count_example,
     generate_devanagari_letter_count_example,
     generate_diacritic_count_example,
+    generate_first_occurrence_example,
+    generate_is_isogram_example,
+    generate_is_pangram_example,
     generate_random_european_example,
     generate_random_example,
     generate_random_japanese_example,
     generate_random_korean_example,
     generate_random_multilingual_example,
     generate_random_russian_example,
+    generate_sort_characters_example,
     generate_strip_diacritics_example,
     generate_strip_harakat_example,
+    generate_to_lowercase_example,
+    generate_to_uppercase_example,
     generate_repeat_example,
     generate_replace_example,
     generate_reverse_example,
@@ -397,6 +410,107 @@ def test_swahili_bank_flows_through_ascii_generator() raises:
         assert_true(len(example.answer.as_bytes()) > 0)
 
 
+def test_sort_ascii_characters_matches_primitive() raises:
+    assert_true(sort_ascii_characters(String("apple")) == String("aelpp"))
+    assert_true(sort_ascii_characters(String("banana")) == String("aaabnn"))
+    assert_true(sort_ascii_characters(String("")) == String(""))
+
+
+def test_first_occurrence_position_matches_primitive() raises:
+    assert_true(first_occurrence_position(String("apple"), String("p")) == 2)
+    assert_true(first_occurrence_position(String("apple"), String("e")) == 5)
+    assert_true(first_occurrence_position(String("apple"), String("z")) == 0)
+
+
+def test_case_conversion_primitives() raises:
+    assert_true(to_ascii_uppercase(String("hello")) == String("HELLO"))
+    assert_true(to_ascii_lowercase(String("HELLO")) == String("hello"))
+    assert_true(to_ascii_uppercase(String("Hello 123")) == String("HELLO 123"))
+
+
+def test_is_ascii_isogram_matches_primitive() raises:
+    assert_true(is_ascii_isogram(String("strange")))
+    assert_true(not is_ascii_isogram(String("apple")))
+    assert_true(is_ascii_isogram(String("")))
+    assert_true(is_ascii_isogram(String("a")))
+
+
+def test_is_ascii_pangram_matches_primitive() raises:
+    assert_true(
+        is_ascii_pangram(String("The quick brown fox jumps over the lazy dog"))
+    )
+    assert_true(
+        is_ascii_pangram(String("Pack my box with five dozen liquor jugs"))
+    )
+    assert_true(not is_ascii_pangram(String("Hello world")))
+    assert_true(not is_ascii_pangram(String("")))
+
+
+def test_generated_sort_answer_is_ascending() raises:
+    seed(30)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_sort_characters_example(word_bank)
+        var bytes = example.answer.as_bytes()
+        for byte_index in range(1, len(bytes)):
+            assert_true(bytes[byte_index - 1] <= bytes[byte_index])
+
+
+def test_generated_first_occurrence_answer_is_valid_position() raises:
+    seed(31)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_first_occurrence_example(word_bank)
+        var answer_as_int = atol(example.answer)
+        assert_true(answer_as_int >= 1)
+        assert_true(answer_as_int <= 20)
+
+
+def test_generated_uppercase_and_lowercase_shapes() raises:
+    seed(32)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var uppercase_example = generate_to_uppercase_example(word_bank)
+        var lowercase_example = generate_to_lowercase_example(word_bank)
+        assert_true(len(uppercase_example.answer.as_bytes()) > 0)
+        assert_true(len(lowercase_example.answer.as_bytes()) > 0)
+
+
+def test_generated_isogram_answer_is_yes_or_no() raises:
+    seed(33)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_is_isogram_example(word_bank)
+        var is_yes = example.answer == String("yes")
+        var is_no = example.answer == String("no")
+        assert_true(is_yes or is_no)
+
+
+def test_generated_pangram_answer_is_yes_or_no() raises:
+    seed(34)
+    var sentence_bank = default_pangram_sentence_bank()
+    for _ in range(16):
+        var example = generate_is_pangram_example(sentence_bank)
+        var is_yes = example.answer == String("yes")
+        var is_no = example.answer == String("no")
+        assert_true(is_yes or is_no)
+
+
+def test_pangram_bank_contains_both_classes() raises:
+    # Verify the bank isn't degenerate — has at least one pangram and one non-pangram
+    var sentence_bank = default_pangram_sentence_bank()
+    var saw_pangram = False
+    var saw_non_pangram = False
+    for sentence_index in range(len(sentence_bank)):
+        var sentence = String(sentence_bank[sentence_index])
+        if is_ascii_pangram(sentence):
+            saw_pangram = True
+        else:
+            saw_non_pangram = True
+    assert_true(saw_pangram)
+    assert_true(saw_non_pangram)
+
+
 def test_generate_random_multilingual_example_produces_nonempty() raises:
     seed(29)
     var ascii_bank = default_ascii_word_bank()
@@ -459,6 +573,17 @@ def main() raises:
     suite.test[test_generated_russian_uppercase_differs_from_input]()
     suite.test[test_generated_russian_lowercase_differs_from_input]()
     suite.test[test_generate_random_russian_example_produces_nonempty]()
+    suite.test[test_sort_ascii_characters_matches_primitive]()
+    suite.test[test_first_occurrence_position_matches_primitive]()
+    suite.test[test_case_conversion_primitives]()
+    suite.test[test_is_ascii_isogram_matches_primitive]()
+    suite.test[test_is_ascii_pangram_matches_primitive]()
+    suite.test[test_generated_sort_answer_is_ascending]()
+    suite.test[test_generated_first_occurrence_answer_is_valid_position]()
+    suite.test[test_generated_uppercase_and_lowercase_shapes]()
+    suite.test[test_generated_isogram_answer_is_yes_or_no]()
+    suite.test[test_generated_pangram_answer_is_yes_or_no]()
+    suite.test[test_pangram_bank_contains_both_classes]()
     suite.test[test_generated_strip_diacritics_answer_is_ascii]()
     suite.test[test_generated_diacritic_count_answer_is_numeric]()
     suite.test[test_generate_random_european_example_produces_nonempty]()
