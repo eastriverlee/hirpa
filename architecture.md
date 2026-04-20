@@ -337,12 +337,12 @@ score = MLP(combined)                                           # scalar, linear
 
 | Level | Method | Tooling |
 |---|---|---|
-| **1** | Grammar-aware slot filling | Python rule engine |
-| **1.5** | Verifiable tasks (char reasoning, repetition, format, include/exclude) | Python generator / Claude + verifier |
-| **1.8** | Monologue → dialogue transformation | Python |
-| **2** | World-model scenario simulation | Python + Scenario Cards (YAML) |
-| **3** | LLM rephrasing (BeyondWeb-style) | Claude API |
-| **Real** | Real-data mix | HF datasets |
+| **1** | Grammar-aware slot filling | Mojo rule engine (`slot_filling.mojo` + per-language extensions: Korean 조사, French elision) |
+| **1.5** | Verifiable tasks (char reasoning, arithmetic, format, include/exclude, script-specific ops) | Mojo generator (`verifiable_tasks.mojo`) |
+| **1.8** | Monologue → dialogue transformation | Python (future) |
+| **2** | World-model scenario simulation | Python + Scenario Cards (YAML) (future) |
+| **3** | LLM rephrasing (BeyondWeb-style) | Claude API (future) |
+| **Real** | Real-data mix | HF datasets → plain-text files via `text_corpus_loader.mojo` |
 
 ### 5.2 Language Mix
 
@@ -372,6 +372,32 @@ Never synthesized, at any Level:
 - Legal and medical facts
 
 → Must come from real sources (Project Gutenberg, OASST2, language-specific corpora).
+
+### 5.3.5 Char-Level Rule Modules (implemented)
+
+Script-specific deterministic primitives used by Level 1.5 verifiable
+tasks. Each module covers the char-level operations that the §3.2
+11-language char-level architecture should handle natively, in
+contrast to BPE models that would blur these across tokenization:
+
+| Module | Script / language | Primitives |
+|---|---|---|
+| `src/data/hangul.mojo` | Korean Hangul | decompose/compose syllables, has_batchim, jamo codepoint tables |
+| `src/data/kana.mojo` | Japanese kana | hiragana↔katakana, mora count, dakuten/handakuten add/remove |
+| `src/data/cjk.mojo` | CJK Unified Ideographs | range detection, count/extract in mixed text |
+| `src/data/cjk_readings.mojo` | CJK (JIS X 0208) | 6,356 kanji with on/kun-yomi, Mandarin pinyin, Korean 한자음, stroke counts, definitions — loaded from `data/cjk_readings.tsv` (Unicode Unihan source) |
+| `src/data/cyrillic.mojo` | Russian Cyrillic | case conversion (Ё/ё special case), vowel count |
+| `src/data/latin_diacritics.mojo` | Spanish / French / German | strip/count Latin-1 diacritics, Œ/ß/æ multi-char expansion |
+| `src/data/arabic.mojo` | Arabic | harakat strip, sun/moon letter classification, definite article ال prepend |
+| `src/data/devanagari.mojo` | Hindi Devanagari | consonant/vowel/matra classification, matra attach/strip |
+| `src/data/arithmetic.mojo` | numerical (lang-agnostic) | digit sum/count/reverse/sort, max/min, palindrome, binary ops |
+| `src/data/formatting.mojo` | format (multilingual) | ISO date → localized date (11 languages), zero-padding |
+
+`src/data/curated_haiku.mojo` ships 10 public-domain haikus (Bashō /
+Issa / Buson) with pre-annotated per-line mora counts **and
+furigana** (kanji → kana reading), per §5.3 — literary/poetry content
+must come from real sources, not synthesis, but the furigana data
+doubles as training signal for the kanji→pronunciation mapping.
 
 ### 5.4 Signal Structure (Input/Output)
 
@@ -578,12 +604,23 @@ hirpa/
 │   │   ├── discriminator.mojo           # 4.3 cross-attn critic (M7)
 │   │   └── hirpa.mojo                   # Full model with react() (M3)
 │   ├── data/
-│   │   ├── tokenizer.mojo               # grapheme-level Unicode (M3)
-│   │   ├── slot_filling.mojo            # Level 1
-│   │   ├── verifiable_tasks.mojo        # Level 1.5
-│   │   ├── world_model.mojo             # Level 2
-│   │   ├── rephrasing.mojo              # Level 3 (Claude API via Python interop)
-│   │   └── loaders.mojo                 # real data (HF datasets via Python interop)
+│   │   ├── tokenizer.mojo               # grapheme-level Unicode (M4a)
+│   │   ├── slot_filling.mojo            # Level 1 (English)
+│   │   ├── slot_filling_ko.mojo         # Korean 조사 agreement
+│   │   ├── slot_filling_fr.mojo         # French elision
+│   │   ├── verifiable_tasks.mojo        # Level 1.5 (11-language coverage)
+│   │   ├── hangul.mojo / kana.mojo / cjk.mojo / cyrillic.mojo
+│   │   ├── arabic.mojo / devanagari.mojo / latin_diacritics.mojo
+│   │   ├── arithmetic.mojo / formatting.mojo
+│   │   ├── cjk_readings.mojo            # Unihan-derived readings (6356 kanji)
+│   │   ├── curated_haiku.mojo           # Public-domain haiku bank
+│   │   ├── batch.mojo                   # TokenizedExample pipeline (M4b)
+│   │   ├── batch_iterator.mojo          # shuffle + fixed-size partition
+│   │   ├── serialization.mojo           # TSV persistence
+│   │   ├── phase_manifest.mojo          # weighted training-mix config
+│   │   ├── text_corpus_loader.mojo      # plain-text real-data loader
+│   │   ├── world_model.mojo             # Level 2 (future)
+│   │   └── rephrasing.mojo              # Level 3 via Python interop (future)
 │   ├── training/
 │   │   ├── phase0_autoencoder.mojo
 │   │   ├── phase1_mle.mojo
@@ -644,9 +681,18 @@ Each milestone is **deliverable-driven**. No time estimates — move to the next
 - Wire into `ImageEncoder` — frozen vision tower + trainable projection to `[T_patches, d]`
 - End-to-end test: raw image bytes → `ImageSignal` → `react(...)` → `Reaction` containing `Data` segments
 
-**M4 — Data Pipeline**
-- slot_filling, verifiable_tasks, loaders
-- End-to-end 1M-sample generation verified
+**M4 — Data Pipeline** ✓
+- Tokenizer (`GraphemeTokenizer`, §3.4 vocab layout) ✓
+- Verifiable tasks across 11 languages + script-specific rules (Korean 조사, French elision, Japanese dakuten, Hindi matra, Arabic sun letters, etc.) ✓
+- CJK readings table (6,356 kanji, Unihan-derived) ✓
+- Arithmetic + format-conversion tasks with 11-language prompts ✓
+- Slot-filling Level 1 (English + Korean particle agreement + French elision) ✓
+- Curated public-domain haiku bank with furigana ✓
+- TokenizedExample TSV serialization + shuffle/batch iterator ✓
+- Phase manifest (weighted-mix training config) ✓
+- Plain-text corpus loader for real data ✓
+- Scale: 10K examples in ~5.5s → extrapolated 1M ≈ 9 min
+- Deferred inside M4: Level 2 world_model, Level 3 Claude rephrasing, HF direct integration
 
 **M5 — Phase 0 (Autoencoder)**
 - phase0_autoencoder

@@ -337,12 +337,12 @@ step 50000+: 안정화
 
 | Level | 방법 | 도구 |
 |---|---|---|
-| **1** | Grammar-aware slot filling | Python 규칙 엔진 |
-| **1.5** | Verifiable tasks (char reasoning, repetition, format, include/exclude) | Python generator / Claude + verifier |
-| **1.8** | Monologue → dialogue transformation | Python |
-| **2** | World model scenario simulation | Python + Scenario Cards (YAML) |
-| **3** | LLM rephrasing (BeyondWeb style) | Claude API |
-| **실** | 실제 데이터 혼합 | HF datasets |
+| **1** | Grammar-aware slot filling | Mojo 규칙 엔진 (`slot_filling.mojo` + 언어별 확장: 한국어 조사, 프랑스어 elision) |
+| **1.5** | Verifiable tasks (char reasoning, 산술, format, 포함/배제, script별 연산) | Mojo generator (`verifiable_tasks.mojo`) |
+| **1.8** | Monologue → dialogue transformation | Python (미래) |
+| **2** | World model scenario simulation | Python + Scenario Cards (YAML) (미래) |
+| **3** | LLM rephrasing (BeyondWeb style) | Claude API (미래) |
+| **실** | 실제 데이터 혼합 | HF datasets → 평문 파일 → `text_corpus_loader.mojo` |
 
 ### 5.2 Language Mix
 
@@ -372,6 +372,25 @@ step 50000+: 안정화
 - 법률·의료 팩트
 
 → 반드시 실제 소스에서 (Project Gutenberg, OASST2, 특정 언어 코퍼스)
+
+### 5.3.5 Char-Level Rule 모듈 (구현됨)
+
+§3.2의 11개 언어 char-level 아키텍처가 native로 다루어야 할 script별 결정론적 primitive. BPE 모델이 토크나이즈 단계에서 뭉개는 부분들:
+
+| 모듈 | Script / 언어 | Primitive |
+|---|---|---|
+| `src/data/hangul.mojo` | 한국어 Hangul | 음절 decompose/compose, has_batchim, 자모 codepoint 테이블 |
+| `src/data/kana.mojo` | 일본어 가나 | hiragana↔katakana, mora count, dakuten/handakuten |
+| `src/data/cjk.mojo` | CJK Unified Ideographs | 범위 감지, 혼합 텍스트에서 count/extract |
+| `src/data/cjk_readings.mojo` | CJK (JIS X 0208) | 6,356 한자의 음독/훈독, pinyin, 한자음, 획수, 정의 — `data/cjk_readings.tsv` (Unicode Unihan 소스)에서 로드 |
+| `src/data/cyrillic.mojo` | 러시아어 Cyrillic | 대소문자 변환 (Ё/ё 특수), 모음 count |
+| `src/data/latin_diacritics.mojo` | 스페인어 / 프랑스어 / 독일어 | Latin-1 diacritic 제거·count, Œ/ß/æ 다문자 확장 |
+| `src/data/arabic.mojo` | 아랍어 | harakat strip, 태양/달 문자 분류, 정관사 ال 접두 |
+| `src/data/devanagari.mojo` | 힌디어 Devanagari | 자음/모음/mātrā 분류, mātrā 부착/제거 |
+| `src/data/arithmetic.mojo` | 숫자 (언어 독립) | 자릿수 sum/count/reverse/sort, max/min, palindrome, 이항 연산 |
+| `src/data/formatting.mojo` | 포맷 (다국어) | ISO 날짜 → localize 날짜 (11개 언어), zero-padding |
+
+`src/data/curated_haiku.mojo`는 공공영역 하이쿠 10수 (바쇼/잇사/부손) + **사전 annotate된 줄별 모라 수 + furigana** (한자→가나 독음). §5.3 원칙 준수 — 시·문학은 합성 금지, 실제 소스에서. 그리고 furigana는 그 자체가 한자→발음 매핑의 훈련 신호.
 
 ### 5.4 Signal 구조 (Input/Output)
 
@@ -578,12 +597,23 @@ hirpa/
 │   │   ├── discriminator.mojo           # 4.3 cross-attn critic (M7)
 │   │   └── hirpa.mojo                   # react() 포함 full model (M3)
 │   ├── data/
-│   │   ├── tokenizer.mojo               # grapheme-level Unicode (M3)
-│   │   ├── slot_filling.mojo            # Level 1
-│   │   ├── verifiable_tasks.mojo        # Level 1.5
-│   │   ├── world_model.mojo             # Level 2
-│   │   ├── rephrasing.mojo              # Level 3 (Claude API는 Python interop)
-│   │   └── loaders.mojo                 # 실제 데이터 (HF datasets는 Python interop)
+│   │   ├── tokenizer.mojo               # grapheme-level Unicode (M4a)
+│   │   ├── slot_filling.mojo            # Level 1 (영어)
+│   │   ├── slot_filling_ko.mojo         # 한국어 조사 규칙
+│   │   ├── slot_filling_fr.mojo         # 프랑스어 elision
+│   │   ├── verifiable_tasks.mojo        # Level 1.5 (11개 언어)
+│   │   ├── hangul.mojo / kana.mojo / cjk.mojo / cyrillic.mojo
+│   │   ├── arabic.mojo / devanagari.mojo / latin_diacritics.mojo
+│   │   ├── arithmetic.mojo / formatting.mojo
+│   │   ├── cjk_readings.mojo            # Unihan 기반 독음 (6356자)
+│   │   ├── curated_haiku.mojo           # 공공영역 하이쿠 뱅크
+│   │   ├── batch.mojo                   # TokenizedExample 파이프라인 (M4b)
+│   │   ├── batch_iterator.mojo          # shuffle + 고정 크기 분할
+│   │   ├── serialization.mojo           # TSV 영속화
+│   │   ├── phase_manifest.mojo          # 가중 훈련-mix 설정
+│   │   ├── text_corpus_loader.mojo      # 실제 데이터 평문 로더
+│   │   ├── world_model.mojo             # Level 2 (미래)
+│   │   └── rephrasing.mojo              # Level 3 Python interop (미래)
 │   ├── training/
 │   │   ├── phase0_autoencoder.mojo
 │   │   ├── phase1_mle.mojo
@@ -644,9 +674,18 @@ hirpa/
 - `ImageEncoder`에 연결 — frozen vision tower + 학습 projection to `[T_patches, d]`
 - End-to-end 테스트: raw 이미지 바이트 → `ImageSignal` → `react(...)` → `Data` 세그먼트 포함 `Reaction`
 
-**M4 — Data Pipeline**
-- slot_filling, verifiable_tasks, loaders
-- End-to-end 1M 샘플 생성 검증
+**M4 — Data Pipeline** ✓
+- Tokenizer (`GraphemeTokenizer`, §3.4 vocab layout) ✓
+- 11개 언어 verifiable tasks + script별 규칙 (한국어 조사, 프랑스어 elision, 일본어 dakuten, 힌디어 matra, 아랍어 sun letter 등) ✓
+- CJK readings table (6,356 한자, Unihan 기반) ✓
+- 산술 + 포맷 변환 태스크 11개 언어 prompt ✓
+- Slot-filling Level 1 (영어 + 한국어 조사 + 프랑스어 elision) ✓
+- 공공영역 하이쿠 뱅크 + furigana ✓
+- TokenizedExample TSV 직렬화 + shuffle/batch iterator ✓
+- Phase manifest (가중 mix 훈련 설정) ✓
+- 평문 실데이터 로더 ✓
+- Scale: 10K 예시 ~5.5초 → 1M 외삽 ≈ 9분
+- M4 내부 보류: Level 2 world_model, Level 3 Claude rephrasing, HF 직접 연동
 
 **M5 — Phase 0 (Autoencoder)**
 - phase0_autoencoder
