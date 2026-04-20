@@ -7,6 +7,7 @@ from src.data.hangul import (
     HangulSyllableStart,
     choseong_compatibility_codepoint,
     compose_hangul_syllable,
+    count_hangul_syllables,
     decompose_hangul_syllable,
     has_batchim,
     is_hangul_syllable,
@@ -86,6 +87,13 @@ def test_jongseong_codepoint_table() raises:
     assert_true(jongseong_compatibility_codepoint(27) == 0x314E)  # ㅎ
 
 
+def test_count_hangul_syllables() raises:
+    assert_true(count_hangul_syllables(String("안녕")) == 2)
+    assert_true(count_hangul_syllables(String("안녕하세요")) == 5)
+    assert_true(count_hangul_syllables(String("Hello 안녕 world")) == 2)
+    assert_true(count_hangul_syllables(String("hello")) == 0)
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_syllable_range_detection]()
@@ -96,4 +104,5 @@ def main() raises:
     suite.test[test_choseong_codepoint_table]()
     suite.test[test_jungseong_is_contiguous]()
     suite.test[test_jongseong_codepoint_table]()
+    suite.test[test_count_hangul_syllables]()
     suite^.run()

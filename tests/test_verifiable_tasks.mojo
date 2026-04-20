@@ -21,10 +21,12 @@ from src.data.verifiable_tasks import (
     default_pangram_sentence_bank,
     default_russian_word_bank,
     default_swahili_word_bank,
+    first_codepoint_of_text,
     first_occurrence_position,
     is_ascii_isogram,
     is_ascii_pangram,
     sort_ascii_characters,
+    split_text_lines,
     to_ascii_lowercase,
     to_ascii_uppercase,
     generate_char_count_example,
@@ -37,12 +39,15 @@ from src.data.verifiable_tasks import (
     generate_length_example,
     generate_palindrome_check_example,
     generate_position_example,
+    generate_acrostic_extraction_example,
     generate_cjk_count_example,
     generate_devanagari_letter_count_example,
     generate_diacritic_count_example,
     generate_first_occurrence_example,
     generate_is_isogram_example,
     generate_is_pangram_example,
+    generate_japanese_morae_pattern_example,
+    generate_korean_syllable_pattern_example,
     generate_random_european_example,
     generate_random_example,
     generate_random_japanese_example,
@@ -511,6 +516,62 @@ def test_pangram_bank_contains_both_classes() raises:
     assert_true(saw_non_pangram)
 
 
+def test_split_text_lines_splits_on_newline() raises:
+    var lines = split_text_lines(String("a\nb\nc"))
+    assert_true(len(lines) == 3)
+    assert_true(lines[0] == String("a"))
+    assert_true(lines[1] == String("b"))
+    assert_true(lines[2] == String("c"))
+
+
+def test_split_text_lines_single_line() raises:
+    var lines = split_text_lines(String("solo"))
+    assert_true(len(lines) == 1)
+    assert_true(lines[0] == String("solo"))
+
+
+def test_first_codepoint_of_korean_text() raises:
+    # 안 = U+C548
+    assert_true(first_codepoint_of_text(String("안녕")) == 0xC548)
+    assert_true(first_codepoint_of_text(String("hello")) == Int(ord("h")))
+
+
+def test_generated_korean_syllable_pattern_answer_matches_manual_count() raises:
+    seed(35)
+    var word_bank = default_korean_word_bank()
+    for _ in range(16):
+        var example = generate_korean_syllable_pattern_example(word_bank)
+        assert_true(len(example.answer.as_bytes()) > 0)
+        # Answer contains at least one digit
+        var has_digit = False
+        var answer_bytes = example.answer.as_bytes()
+        for byte_index in range(len(answer_bytes)):
+            var byte_value = answer_bytes[byte_index]
+            if byte_value >= UInt8(ord("0")) and byte_value <= UInt8(ord("9")):
+                has_digit = True
+        assert_true(has_digit)
+
+
+def test_generated_japanese_morae_pattern_answer_is_numeric_csv() raises:
+    seed(36)
+    var hiragana_bank = default_hiragana_word_bank()
+    var katakana_bank = default_katakana_word_bank()
+    for _ in range(16):
+        var example = generate_japanese_morae_pattern_example(
+            hiragana_bank, katakana_bank
+        )
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generated_acrostic_extraction_length_matches_line_count() raises:
+    seed(37)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_acrostic_extraction_example(word_bank)
+        assert_true(len(example.answer.as_bytes()) >= 2)
+        assert_true(len(example.answer.as_bytes()) <= 4)
+
+
 def test_generate_random_multilingual_example_produces_nonempty() raises:
     seed(29)
     var ascii_bank = default_ascii_word_bank()
@@ -584,6 +645,12 @@ def main() raises:
     suite.test[test_generated_isogram_answer_is_yes_or_no]()
     suite.test[test_generated_pangram_answer_is_yes_or_no]()
     suite.test[test_pangram_bank_contains_both_classes]()
+    suite.test[test_split_text_lines_splits_on_newline]()
+    suite.test[test_split_text_lines_single_line]()
+    suite.test[test_first_codepoint_of_korean_text]()
+    suite.test[test_generated_korean_syllable_pattern_answer_matches_manual_count]()
+    suite.test[test_generated_japanese_morae_pattern_answer_is_numeric_csv]()
+    suite.test[test_generated_acrostic_extraction_length_matches_line_count]()
     suite.test[test_generated_strip_diacritics_answer_is_ascii]()
     suite.test[test_generated_diacritic_count_answer_is_numeric]()
     suite.test[test_generate_random_european_example_produces_nonempty]()

@@ -5,6 +5,7 @@ from std.testing import TestSuite, assert_true
 from src.data.kana import (
     convert_hiragana_to_katakana,
     convert_katakana_to_hiragana,
+    count_japanese_morae,
     hiragana_to_katakana_codepoint,
     is_hiragana,
     is_katakana,
@@ -62,6 +63,25 @@ def test_roundtrip_hiragana_katakana() raises:
         assert_true(back == codepoint)
 
 
+def test_count_japanese_morae_basic() raises:
+    # さくら = さ + く + ら → 3 morae
+    assert_true(count_japanese_morae(String("さくら")) == 3)
+    # あり = あ + り → 2
+    assert_true(count_japanese_morae(String("あり")) == 2)
+
+
+def test_count_japanese_morae_excludes_small_ya_yu_yo() raises:
+    # きょう = き + ょ + う → small ょ combines with き → 2 morae (not 3)
+    assert_true(count_japanese_morae(String("きょう")) == 2)
+    # しゅみ = し + ゅ + み → 2 morae
+    assert_true(count_japanese_morae(String("しゅみ")) == 2)
+
+
+def test_count_japanese_morae_ignores_non_kana() raises:
+    assert_true(count_japanese_morae(String("hello さくら world")) == 3)
+    assert_true(count_japanese_morae(String("123")) == 0)
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_hiragana_range_detection]()
@@ -72,4 +92,7 @@ def main() raises:
     suite.test[test_convert_katakana_text_to_hiragana]()
     suite.test[test_chonpu_and_non_kana_stay_unchanged]()
     suite.test[test_roundtrip_hiragana_katakana]()
+    suite.test[test_count_japanese_morae_basic]()
+    suite.test[test_count_japanese_morae_excludes_small_ya_yu_yo]()
+    suite.test[test_count_japanese_morae_ignores_non_kana]()
     suite^.run()

@@ -21,6 +21,7 @@ from std.random import random_si64
 from src.data.hangul import (
     ChoseongCount,
     choseong_compatibility_codepoint,
+    count_hangul_syllables,
     decompose_hangul_syllable,
     hangul_syllable_codepoints,
     has_batchim,
@@ -30,7 +31,9 @@ from src.data.hangul import (
 from src.data.kana import (
     convert_hiragana_to_katakana,
     convert_katakana_to_hiragana,
+    count_japanese_morae,
 )
+from src.data.tokenizer import _decode_utf8_codepoint
 from src.data.cyrillic import (
     convert_cyrillic_to_lowercase,
     convert_cyrillic_to_uppercase,
@@ -497,6 +500,41 @@ fn generate_palindrome_check_example(word_bank: List[String]) raises -> Verifiab
     return VerifiableExample(question, answer)
 
 
+fn split_text_lines(text: String) raises -> List[String]:
+    var lines = List[String]()
+    var current_line = String("")
+    var bytes = text.as_bytes()
+    var total_bytes = len(bytes)
+    var offset = 0
+    while offset < total_bytes:
+        var decoded = _decode_utf8_codepoint(text, offset)
+        if decoded.codepoint == Int(ord("\n")):
+            lines.append(current_line)
+            current_line = String("")
+        else:
+            current_line += chr(decoded.codepoint)
+        offset += decoded.byte_length
+    lines.append(current_line)
+    return lines^
+
+
+fn first_codepoint_of_text(text: String) raises -> Int:
+    var bytes = text.as_bytes()
+    if len(bytes) == 0:
+        return -1
+    var decoded = _decode_utf8_codepoint(text, 0)
+    return decoded.codepoint
+
+
+fn _join_with_newlines(var pieces: List[String]) -> String:
+    var result = String("")
+    for piece_index in range(len(pieces)):
+        if piece_index > 0:
+            result += chr(Int(ord("\n")))
+        result += pieces[piece_index]
+    return result
+
+
 fn default_pangram_sentence_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("The quick brown fox jumps over the lazy dog"))
@@ -735,6 +773,85 @@ fn generate_devanagari_letter_count_example(
         + String("'? Answer with a number only.")
     )
     return VerifiableExample(question, String(letter_count))
+
+
+fn _pick_line_count() raises -> Int:
+    return Int(random_si64(2, 4))
+
+
+fn _pick_random_words(word_bank: List[String], count: Int) raises -> List[String]:
+    var picked = List[String]()
+    for _ in range(count):
+        picked.append(_pick_random_word(word_bank))
+    return picked^
+
+
+fn _syllable_counts_to_pattern_string(counts: List[Int]) -> String:
+    var result = String("")
+    for count_index in range(len(counts)):
+        if count_index > 0:
+            result += String(",")
+        result += String(counts[count_index])
+    return result
+
+
+fn generate_korean_syllable_pattern_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var line_count = _pick_line_count()
+    var lines = _pick_random_words(word_bank, line_count)
+    var syllable_counts = List[Int]()
+    for line_index in range(line_count):
+        syllable_counts.append(count_hangul_syllables(lines[line_index]))
+    var answer = _syllable_counts_to_pattern_string(syllable_counts)
+    var text = _join_with_newlines(lines^)
+    var question = (
+        String("다음 텍스트의 줄마다 한글 음절 수를 쉼표로 구분해 답하세요:\n")
+        + text
+    )
+    return VerifiableExample(question, answer)
+
+
+fn generate_japanese_morae_pattern_example(
+    hiragana_bank: List[String],
+    katakana_bank: List[String],
+) raises -> VerifiableExample:
+    var line_count = _pick_line_count()
+    var lines = List[String]()
+    for _ in range(line_count):
+        var use_hiragana = Int(random_si64(0, 1)) == 0
+        var picked = (
+            _pick_random_word(hiragana_bank) if use_hiragana
+            else _pick_random_word(katakana_bank)
+        )
+        lines.append(picked)
+    var mora_counts = List[Int]()
+    for line_index in range(line_count):
+        mora_counts.append(count_japanese_morae(lines[line_index]))
+    var answer = _syllable_counts_to_pattern_string(mora_counts)
+    var text = _join_with_newlines(lines^)
+    var question = (
+        String("次のテキストの各行のモーラ数をコンマ区切りで答えてください:\n")
+        + text
+    )
+    return VerifiableExample(question, answer)
+
+
+fn generate_acrostic_extraction_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var line_count = _pick_line_count()
+    var lines = _pick_random_words(word_bank, line_count)
+    var acrostic = String("")
+    for line_index in range(line_count):
+        var first_cp = first_codepoint_of_text(lines[line_index])
+        acrostic += chr(first_cp)
+    var text = _join_with_newlines(lines^)
+    var question = (
+        String("What do the first characters of each line spell? Answer with the ")
+        + String("concatenation only.\n") + text
+    )
+    return VerifiableExample(question, acrostic)
 
 
 fn default_european_word_bank() -> List[String]:

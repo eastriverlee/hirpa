@@ -103,6 +103,10 @@ fn hangul_syllable_codepoints(text: String) raises -> List[Int]:
     return codepoints^
 
 
+fn count_hangul_syllables(text: String) raises -> Int:
+    return len(hangul_syllable_codepoints(text))
+
+
 fn choseong_compatibility_codepoint(choseong_index: Int) raises -> Int:
     # 초성 lookup table — Hangul Compatibility Jamo codepoints. The
     # mapping is *not* linear because HCJ interleaves single/double

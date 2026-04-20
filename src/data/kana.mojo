@@ -32,6 +32,16 @@ comptime KatakanaStart = 0x30A1
 comptime KatakanaEnd = 0x30F6
 comptime HiraganaKatakanaOffset = 0x60
 
+# Small ya/yu/yo combine with the preceding mora (kya, shu, myo, …) and
+# don't add a mora of their own. Listed as individual codepoints for
+# mora counting in haiku/tanka structure tasks.
+comptime HiraganaSmallYa = 0x3083
+comptime HiraganaSmallYu = 0x3085
+comptime HiraganaSmallYo = 0x3087
+comptime KatakanaSmallYa = 0x30E3
+comptime KatakanaSmallYu = 0x30E5
+comptime KatakanaSmallYo = 0x30E7
+
 
 fn is_hiragana(codepoint: Int) -> Bool:
     return codepoint >= HiraganaStart and codepoint <= HiraganaEnd
@@ -51,6 +61,32 @@ fn katakana_to_hiragana_codepoint(codepoint: Int) raises -> Int:
     if not is_katakana(codepoint):
         raise Error("katakana_to_hiragana_codepoint: codepoint is not katakana")
     return codepoint - HiraganaKatakanaOffset
+
+
+fn _is_small_ya_yu_yo(codepoint: Int) -> Bool:
+    return (
+        codepoint == HiraganaSmallYa
+        or codepoint == HiraganaSmallYu
+        or codepoint == HiraganaSmallYo
+        or codepoint == KatakanaSmallYa
+        or codepoint == KatakanaSmallYu
+        or codepoint == KatakanaSmallYo
+    )
+
+
+fn count_japanese_morae(text: String) raises -> Int:
+    var bytes = text.as_bytes()
+    var total_bytes = len(bytes)
+    var offset = 0
+    var count = 0
+    while offset < total_bytes:
+        var decoded = _decode_utf8_codepoint(text, offset)
+        var codepoint = decoded.codepoint
+        if is_hiragana(codepoint) or is_katakana(codepoint):
+            if not _is_small_ya_yu_yo(codepoint):
+                count += 1
+        offset += decoded.byte_length
+    return count
 
 
 fn convert_hiragana_to_katakana(text: String) raises -> String:
