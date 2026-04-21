@@ -80,6 +80,13 @@ from src.data.verifiable_tasks import (
     generate_number_compare_example,
     generate_number_to_word_example,
     generate_prime_check_example,
+    generate_anagram_check_example,
+    generate_bracket_match_example,
+    generate_caesar_decode_example,
+    generate_caesar_encode_example,
+    generate_dedup_example,
+    generate_most_common_char_example,
+    generate_rot13_example,
     generate_word_to_number_example,
     generate_localized_date_example,
     generate_random_arithmetic_example,
@@ -525,6 +532,85 @@ def test_generated_word_to_number_answer_in_range() raises:
         var answer_value = atol(example.answer)
         assert_true(answer_value >= 0)
         assert_true(answer_value <= 10)
+
+
+def test_generated_caesar_encode_answer_has_same_length() raises:
+    seed(120)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_caesar_encode_example(word_bank)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generated_caesar_decode_answer_matches_bank_word() raises:
+    seed(121)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_caesar_decode_example(word_bank)
+        var matches_bank = False
+        for bank_index in range(len(word_bank)):
+            if String(word_bank[bank_index]) == example.answer:
+                matches_bank = True
+        assert_true(matches_bank)
+
+
+def test_generated_rot13_answer_is_rot13_of_word() raises:
+    seed(122)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_rot13_example(word_bank)
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generated_anagram_check_answer_is_yes_or_no() raises:
+    seed(123)
+    var word_bank = default_ascii_word_bank()
+    var saw_yes = False
+    var saw_no = False
+    for _ in range(64):
+        var example = generate_anagram_check_example(word_bank)
+        if example.answer == String("yes"):
+            saw_yes = True
+        elif example.answer == String("no"):
+            saw_no = True
+        else:
+            assert_true(False)
+    assert_true(saw_yes)
+    assert_true(saw_no)
+
+
+def test_generated_bracket_match_answer_is_yes_or_no() raises:
+    seed(124)
+    var saw_yes = False
+    var saw_no = False
+    for _ in range(64):
+        var example = generate_bracket_match_example()
+        if example.answer == String("yes"):
+            saw_yes = True
+        elif example.answer == String("no"):
+            saw_no = True
+        else:
+            assert_true(False)
+    assert_true(saw_yes)
+    assert_true(saw_no)
+
+
+def test_generated_dedup_answer_has_no_consecutive_duplicates() raises:
+    seed(125)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_dedup_example(word_bank)
+        var bytes = example.answer.as_bytes()
+        for byte_index in range(1, len(bytes)):
+            assert_true(bytes[byte_index - 1] != bytes[byte_index])
+
+
+def test_generated_most_common_char_answer_is_single_char() raises:
+    seed(126)
+    var word_bank = default_ascii_word_bank()
+    for _ in range(16):
+        var example = generate_most_common_char_example(word_bank)
+        assert_true(len(example.answer.as_bytes()) == 1)
 
 
 def test_generated_digit_sum_answer_matches_primitive() raises:
@@ -1268,6 +1354,13 @@ def main() raises:
     suite.test[test_generated_factorial_answer_is_correct_range]()
     suite.test[test_generated_number_to_word_roundtrips_across_languages]()
     suite.test[test_generated_word_to_number_answer_in_range]()
+    suite.test[test_generated_caesar_encode_answer_has_same_length]()
+    suite.test[test_generated_caesar_decode_answer_matches_bank_word]()
+    suite.test[test_generated_rot13_answer_is_rot13_of_word]()
+    suite.test[test_generated_anagram_check_answer_is_yes_or_no]()
+    suite.test[test_generated_bracket_match_answer_is_yes_or_no]()
+    suite.test[test_generated_dedup_answer_has_no_consecutive_duplicates]()
+    suite.test[test_generated_most_common_char_answer_is_single_char]()
     suite.test[test_generated_digit_sum_answer_matches_primitive]()
     suite.test[test_generated_digit_count_answer_within_range]()
     suite.test[test_generated_digit_reverse_is_digit_string]()

@@ -96,6 +96,14 @@ from src.data.number_words import (
     number_to_word,
     word_to_number,
 )
+from src.data.cipher import (
+    are_brackets_balanced,
+    caesar_shift,
+    dedup_consecutive,
+    is_anagram,
+    most_common_character,
+    rot13,
+)
 from src.data.prompt_variants import (
     addition_variants,
     fill_binary_variant,
@@ -1645,6 +1653,181 @@ fn generate_word_to_number_example(
     var word = number_to_word(language, value)
     var question = _format_word_to_number_question(word, language)
     return VerifiableExample(question, String(value))
+
+
+fn generate_caesar_encode_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var shift = Int(random_si64(1, 12))
+    var encoded = caesar_shift(word, shift)
+    var question = (
+        String("Encode '") + word + String("' with a Caesar cipher of shift ")
+        + String(shift) + String(". Answer with the encoded text only.")
+    )
+    return VerifiableExample(question, encoded)
+
+
+fn generate_caesar_decode_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var plaintext = _pick_random_word(word_bank)
+    var shift = Int(random_si64(1, 12))
+    var ciphertext = caesar_shift(plaintext, shift)
+    var question = (
+        String("Decode '") + ciphertext
+        + String("' as a Caesar cipher with shift ") + String(shift)
+        + String(". Answer with the decoded text only.")
+    )
+    return VerifiableExample(question, plaintext)
+
+
+fn generate_rot13_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var encoded = rot13(word)
+    var question = (
+        String("Apply ROT13 to '") + word
+        + String("'. Answer with the transformed text only.")
+    )
+    return VerifiableExample(question, encoded)
+
+
+fn _shuffle_ascii_characters(text: String) raises -> String:
+    var bytes = text.as_bytes()
+    var characters = List[Int]()
+    for index in range(len(bytes)):
+        characters.append(Int(bytes[index]))
+    for position in range(len(characters) - 1, 0, -1):
+        var swap_with = Int(random_si64(0, Int64(position)))
+        var temporary = characters[position]
+        characters[position] = characters[swap_with]
+        characters[swap_with] = temporary
+    var result = String("")
+    for index in range(len(characters)):
+        result += chr(characters[index])
+    return result
+
+
+fn generate_anagram_check_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var make_anagram = random_si64(0, 1) == 0
+    var candidate: String
+    if make_anagram:
+        candidate = _shuffle_ascii_characters(word)
+    else:
+        candidate = _pick_random_word(word_bank)
+    var answer = String("yes") if is_anagram(word, candidate) else String("no")
+    var question = (
+        String("Is '") + candidate + String("' an anagram of '") + word
+        + String("'? Answer with 'yes' or 'no'.")
+    )
+    return VerifiableExample(question, answer)
+
+
+fn _generate_random_bracket_string(length: Int) raises -> String:
+    var openers = List[String]()
+    openers.append(String("("))
+    openers.append(String("["))
+    openers.append(String("{"))
+    var closers = List[String]()
+    closers.append(String(")"))
+    closers.append(String("]"))
+    closers.append(String("}"))
+    var stack = List[Int]()
+    var result = String("")
+    for _ in range(length):
+        var can_open = len(stack) < length // 2
+        var can_close = len(stack) > 0
+        var opens: Bool
+        if not can_open:
+            opens = False
+        elif not can_close:
+            opens = True
+        else:
+            opens = random_si64(0, 1) == 0
+        if opens:
+            var kind = Int(random_si64(0, 2))
+            result += openers[kind]
+            stack.append(kind)
+        else:
+            var kind = stack.pop()
+            result += closers[kind]
+    while len(stack) > 0:
+        var kind = stack.pop()
+        result += closers[kind]
+    return result
+
+
+fn generate_bracket_match_example() raises -> VerifiableExample:
+    var length = Int(random_si64(4, 12))
+    var text = _generate_random_bracket_string(length)
+    var introduce_mismatch = random_si64(0, 1) == 0
+    if introduce_mismatch and len(text.as_bytes()) > 0:
+        var bytes = text.as_bytes()
+        var swap_index = Int(random_si64(0, Int64(len(bytes) - 1)))
+        var characters = List[Int]()
+        for index in range(len(bytes)):
+            characters.append(Int(bytes[index]))
+        var substitutes = List[Int]()
+        substitutes.append(Int(ord("(")))
+        substitutes.append(Int(ord(")")))
+        substitutes.append(Int(ord("[")))
+        substitutes.append(Int(ord("]")))
+        substitutes.append(Int(ord("{")))
+        substitutes.append(Int(ord("}")))
+        characters[swap_index] = substitutes[Int(random_si64(0, 5))]
+        text = String("")
+        for index in range(len(characters)):
+            text += chr(characters[index])
+    var answer = String("yes") if are_brackets_balanced(text) else String("no")
+    var question = (
+        String("Are the brackets in '") + text
+        + String("' balanced? Answer with 'yes' or 'no'.")
+    )
+    return VerifiableExample(question, answer)
+
+
+fn _introduce_consecutive_duplicates(text: String) raises -> String:
+    var bytes = text.as_bytes()
+    if len(bytes) == 0:
+        return String("")
+    var result = String("")
+    for index in range(len(bytes)):
+        var byte_value = Int(bytes[index])
+        result += chr(byte_value)
+        var repeat = Int(random_si64(0, 2))
+        for _ in range(repeat):
+            result += chr(byte_value)
+    return result
+
+
+fn generate_dedup_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var duplicated = _introduce_consecutive_duplicates(word)
+    var expected = dedup_consecutive(duplicated)
+    var question = (
+        String("Remove consecutive duplicate characters from '") + duplicated
+        + String("'. Answer with the deduplicated text only.")
+    )
+    return VerifiableExample(question, expected)
+
+
+fn generate_most_common_char_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    var word = _pick_random_word(word_bank)
+    var most_common = most_common_character(word)
+    var question = (
+        String("What is the most common character in '") + word
+        + String("'? Answer with a single character only.")
+    )
+    return VerifiableExample(question, most_common)
 
 
 fn generate_digit_sum_example(language: String) raises -> VerifiableExample:
