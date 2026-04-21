@@ -1,0 +1,136 @@
+"""PyTorch → Mojo weight loader via raw Float32 manifest.
+
+The hybrid training stack writes weights as safetensors on the
+PyTorch side; `scripts/convert_safetensors_to_raw.py` peels them
+into per-tensor Float32 binary blobs + a TSV manifest. This module
+reads that manifest and copies blobs into the Mojo `MemoryArrayBase`
+and `TextEncoder` storages.
+
+Format:
+- `manifest.tsv` — one line per tensor, `name\\tdtype\\tshape\\tfilename`.
+- `<filename>.f32` — native little-endian Float32, row-major flattening.
+
+Both PyTorch-side writes and Mojo-side reads use Float32. Higher
+precision (fp64) or lower (bf16 / fp8) land as separate manifest dtypes
+when we need them; for now f32 only.
+"""
+
+from std.python import Python
+
+from src.tensor import F32, FloatStorage, _allocate_zeros
+
+
+struct WeightManifestEntry(Copyable, Movable):
+    var tensor_name: String
+    var dtype: String
+    var shape: List[Int]
+    var filename: String
+
+    fn __init__(
+        out self,
+        var tensor_name: String,
+        var dtype: String,
+        var shape: List[Int],
+        var filename: String,
+    ):
+        self.tensor_name = tensor_name^
+        self.dtype = dtype^
+        self.shape = shape^
+        self.filename = filename^
+
+    fn __copyinit__(out self, read copy: Self):
+        self.tensor_name = String(copy.tensor_name)
+        self.dtype = String(copy.dtype)
+        self.shape = copy.shape.copy()
+        self.filename = String(copy.filename)
+
+    fn __moveinit__(out self, deinit take: Self):
+        self.tensor_name = take.tensor_name^
+        self.dtype = take.dtype^
+        self.shape = take.shape^
+        self.filename = take.filename^
+
+    fn element_count(self) -> Int:
+        var total = 1
+        for dimension_index in range(len(self.shape)):
+            total *= self.shape[dimension_index]
+        return total
+
+
+fn _parse_shape(shape_text: String) raises -> List[Int]:
+    var dimensions = List[Int]()
+    var parts = shape_text.split(String(","))
+    for part_index in range(len(parts)):
+        var part = String(parts[part_index])
+        if len(part.as_bytes()) == 0:
+            continue
+        dimensions.append(atol(part))
+    return dimensions^
+
+
+fn _line_is_comment_or_empty(line: String) -> Bool:
+    var bytes = line.as_bytes()
+    if len(bytes) == 0:
+        return True
+    return bytes[0] == UInt8(ord("#"))
+
+
+fn load_manifest(manifest_path: String) raises -> List[WeightManifestEntry]:
+    var entries = List[WeightManifestEntry]()
+    with open(manifest_path, "r") as file_handle:
+        var content = file_handle.read()
+        var lines = content.split(String("\n"))
+        for line_index in range(len(lines)):
+            var line = String(lines[line_index])
+            if _line_is_comment_or_empty(line):
+                continue
+            var parts = line.split(String("\t"))
+            if len(parts) != 4:
+                continue
+            entries.append(WeightManifestEntry(
+                String(parts[0]),
+                String(parts[1]),
+                _parse_shape(String(parts[2])),
+                String(parts[3]),
+            ))
+    return entries^
+
+
+fn load_float32_blob_into_storage(
+    file_path: String,
+    expected_element_count: Int,
+    storage: FloatStorage,
+) raises:
+    var python_builtins = Python.import_module("builtins")
+    var numpy = Python.import_module("numpy")
+
+    var file_handle = python_builtins.open(file_path, "rb")
+    var raw_bytes = file_handle.read()
+    file_handle.close()
+
+    var float_array = numpy.frombuffer(raw_bytes, dtype=numpy.float32)
+    var actual_count = Int(py=float_array.shape[0])
+    if actual_count != expected_element_count:
+        raise Error("load_float32_blob_into_storage: element count mismatch")
+
+    for index in range(expected_element_count):
+        storage[index] = Float32(Float64(py=float_array[index]))
+
+
+fn allocate_and_load_float32_blob(
+    file_path: String,
+    expected_element_count: Int,
+) raises -> FloatStorage:
+    var storage = _allocate_zeros(expected_element_count)
+    load_float32_blob_into_storage(file_path, expected_element_count, storage)
+    return storage
+
+
+fn find_entry_by_name(
+    entries: List[WeightManifestEntry],
+    tensor_name: String,
+) raises -> WeightManifestEntry:
+    for entry_index in range(len(entries)):
+        if entries[entry_index].tensor_name == tensor_name:
+            return entries[entry_index].copy()
+    raise Error("find_entry_by_name: tensor not present in manifest")
