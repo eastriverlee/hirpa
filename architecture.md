@@ -331,6 +331,7 @@ score = MLP(combined)                                           # scalar, linear
 | Gradient clip | 1.0 global, H_i 10.0 | |
 | Sleep cadence | every 1000 steps, 100-turn replay | |
 | `λ_surprise` | 0.0 → 0.1 ramp | Free-Energy auxiliary weight (§4.7) |
+| `initialization_scale` | 0.05 at d=1024; ~0.3 at d=256 | Uniform(-s, s) init for weights. Must shrink with d — empirically s ≈ 0.3·√(256/d). Too large → NaN on first forward (matmul variance blows through SiLU); too small → gradient ~10⁻⁶ and loss stuck at log(vocab). The Mojo test fixtures use d=8 with s=0.3, which is fine at that dim but won't generalize. |
 
 ### 4.7 Free-Energy Objective (surprise minimization)
 
