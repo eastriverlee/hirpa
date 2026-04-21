@@ -36,14 +36,23 @@ numpy = "*"
 pytest = ">=7"
 ruff = "*"
 
+[tool.pixi.feature.train.dependencies]
+pytorch = ">=2.1"
+pytest = ">=7"
+
 [tool.pixi.environments]
 default = { solve-group = "default" }
 dev = { features = ["dev"], solve-group = "default" }
+train = { features = ["train"], solve-group = "default" }
 
 [tool.pixi.pypi-dependencies]
 hirpa = { path = ".", editable = true }
 
 # ── ruff ────────────────────────────────────────────────────────────────────
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
 [tool.ruff]
 line-length = 100
 target-version = "py311"

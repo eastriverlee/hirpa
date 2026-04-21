@@ -716,6 +716,29 @@ Each milestone is **deliverable-driven**. No time estimates — move to the next
 - **Local Mac (MPS)**: M1–M4 entirely, M5 sanity, debugging
 - **Colab (L4/A100)**: M5+ main training, large data processing
 
+### 9.4 Hybrid Training Stack
+
+MAX (as of Modular v25.x / Mojo 0.26.x) is explicitly inference-only —
+no autograd, no optimizer, no training APIs. Building those from
+scratch in Mojo is multi-week effort with no upstream support. The
+pragmatic resolution, permitted by CLAUDE.md's "drop to Python interop
+for immature Mojo features" clause:
+
+- **Training**: PyTorch (`src/torch_hirpa/`) with Adam / SGD / full
+  autograd. Runs on Colab per §9.3.
+- **Inference**: Mojo + MAX (`src/model/`) with hand-tuned kernels.
+  Loads PyTorch-trained weights.
+- **Single source of truth**: `architecture.md`. Both implementations
+  read from the same spec; drift is prevented by a shared config
+  (`src/torch_hirpa/config.py` mirrors Mojo's `MemoryArrayBase`
+  constructor arguments) and by safetensors as the weight exchange
+  format.
+
+This is standard industry practice for MAX-served models — train
+elsewhere, ship checkpoints, serve with MAX — and keeps Mojo's
+forward-pass code as the production path while using the mature
+Python training ecosystem for gradient work.
+
 ---
 
 ## 10. Open Questions (resolved during implementation)

@@ -707,6 +707,16 @@ hirpa/
 ### 9.3 로컬 vs Colab 분담
 
 - **로컬 Mac (MPS)**: M1~M4 전체, M5 sanity, 디버깅
+
+### 9.4 하이브리드 훈련 스택
+
+MAX (Modular v25.x / Mojo 0.26.x 기준)는 명시적으로 추론 전용 — autograd, optimizer, 훈련 API 없음. Mojo로 자력 작성은 수 주 규모에 upstream 지원 전무. CLAUDE.md "미성숙한 Mojo 기능은 Python interop 허용" 조항에 따른 실용적 결정:
+
+- **훈련**: PyTorch (`src/torch_hirpa/`) 에 Adam / SGD / 전체 autograd. Colab에서 실행 (§9.3).
+- **추론**: Mojo + MAX (`src/model/`) 에 수동 튜닝 커널. PyTorch 훈련된 weight 로드.
+- **단일 진실 원천**: `architecture.md`. 두 구현 모두 같은 spec 참조. Drift 방지: 공유 config (`src/torch_hirpa/config.py`가 Mojo `MemoryArrayBase` 인수 미러), 그리고 weight 교환 포맷은 safetensors.
+
+이것이 MAX-서빙 모델의 업계 표준 (다른 곳에서 훈련 → 체크포인트 출시 → MAX로 서빙). Mojo forward pass 코드는 production path 유지하면서 성숙한 Python 훈련 생태계를 gradient 작업에 활용.
 - **Colab (L4/A100)**: M5+ 본학습, 대형 데이터 처리
 
 ---
