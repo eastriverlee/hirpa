@@ -34,10 +34,26 @@ import modal
 
 app = modal.App("hirpa-phase1")
 
+_IGNORE_PATTERNS = [
+    ".pixi/**",
+    ".git/**",
+    "out/**",
+    "data/tokenized/**",
+    "data/real/**",
+    ".venv/**",
+    "__mojocache__/**",
+    "**/__pycache__/**",
+    "*.pyc",
+    ".DS_Store",
+    "notebooks/**",
+]
+
 image = (
     modal.Image.debian_slim(python_version="3.11")
     .pip_install("torch==2.4.1", "numpy")
-    .add_local_dir(".", remote_path="/app", copy=True)
+    .add_local_dir(
+        ".", remote_path="/app", copy=True, ignore=_IGNORE_PATTERNS
+    )
 )
 
 checkpoint_volume = modal.Volume.from_name(

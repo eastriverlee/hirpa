@@ -33,6 +33,20 @@ import modal
 
 app = modal.App("hirpa-corpus")
 
+_IGNORE_PATTERNS = [
+    ".pixi/**",
+    ".git/**",
+    "out/**",
+    "data/tokenized/**",
+    "data/real/**",
+    ".venv/**",
+    "__mojocache__/**",
+    "**/__pycache__/**",
+    "*.pyc",
+    ".DS_Store",
+    "notebooks/**",
+]
+
 image = (
     modal.Image.micromamba(python_version="3.11")
     .micromamba_install(
@@ -40,7 +54,9 @@ image = (
         "numpy",
         channels=["https://conda.modular.com/max", "conda-forge"],
     )
-    .add_local_dir(".", remote_path="/app", copy=True)
+    .add_local_dir(
+        ".", remote_path="/app", copy=True, ignore=_IGNORE_PATTERNS
+    )
 )
 
 corpus_volume = modal.Volume.from_name(
