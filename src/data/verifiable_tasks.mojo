@@ -198,6 +198,73 @@ fn generate_char_count_example(word_bank: List[String]) raises -> VerifiableExam
     return VerifiableExample(question, String(count))
 
 
+fn generate_random_ascii_string(
+    min_length: Int, max_length: Int
+) raises -> String:
+    var length = Int(random_si64(Int64(min_length), Int64(max_length)))
+    var result = String("")
+    for _ in range(length):
+        var letter_offset = Int(random_si64(0, 25))
+        result += chr(ord("a") + letter_offset)
+    return result
+
+
+fn perturb_ascii_string(
+    text: String, perturbation_count: Int
+) raises -> String:
+    var bytes = text.as_bytes()
+    var length = len(bytes)
+    if length == 0 or perturbation_count <= 0:
+        return String(text)
+    var characters = List[Int]()
+    for index in range(length):
+        characters.append(Int(bytes[index]))
+    for _ in range(perturbation_count):
+        var position = Int(random_si64(0, Int64(length - 1)))
+        var new_letter_offset = Int(random_si64(0, 25))
+        characters[position] = ord("a") + new_letter_offset
+    var result = String("")
+    for index in range(len(characters)):
+        result += chr(characters[index])
+    return result
+
+
+fn generate_nonsense_char_count_example() raises -> VerifiableExample:
+    """Count occurrences of a letter in a random gibberish string.
+
+    No dictionary: the string is a uniformly sampled run of lowercase
+    letters, so the model can't rely on memorized word-level patterns."""
+    var word = generate_random_ascii_string(5, 12)
+    var letter = _pick_random_lowercase_letter()
+    var count = count_ascii_character(word, letter)
+    var question = (
+        String("How many '") + letter
+        + String("' in '") + word
+        + String("'? Answer with a number only.")
+    )
+    return VerifiableExample(question, String(count))
+
+
+fn generate_perturbed_char_count_example(
+    word_bank: List[String],
+) raises -> VerifiableExample:
+    """Count occurrences in a real word with 1–2 random letter swaps.
+
+    Forces the model to look at the actual characters rather than
+    matching the familiar word shape (e.g. strawberry → strawperry)."""
+    var original = _pick_random_word(word_bank)
+    var perturbation_count = Int(random_si64(1, 2))
+    var perturbed = perturb_ascii_string(original, perturbation_count)
+    var letter = _pick_random_lowercase_letter()
+    var count = count_ascii_character(perturbed, letter)
+    var question = (
+        String("How many '") + letter
+        + String("' in '") + perturbed
+        + String("'? Answer with a number only.")
+    )
+    return VerifiableExample(question, String(count))
+
+
 fn generate_length_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var length = len(word.as_bytes())
@@ -850,7 +917,9 @@ comptime TaskKindContainsSubstring = 14
 comptime TaskKindAvoidsLetter = 15
 comptime TaskKindStartsWith = 16
 comptime TaskKindEndsWith = 17
-comptime TaskKindCount = 18
+comptime TaskKindNonsenseCharCount = 18
+comptime TaskKindPerturbedCharCount = 19
+comptime TaskKindCount = 20
 
 
 comptime KoreanTaskKindHasBatchim = 0
@@ -1975,7 +2044,11 @@ fn generate_random_example(word_bank: List[String]) raises -> VerifiableExample:
         return generate_avoids_letter_example(word_bank)
     if task_kind == TaskKindStartsWith:
         return generate_starts_with_example(word_bank)
-    return generate_ends_with_example(word_bank)
+    if task_kind == TaskKindEndsWith:
+        return generate_ends_with_example(word_bank)
+    if task_kind == TaskKindNonsenseCharCount:
+        return generate_nonsense_char_count_example()
+    return generate_perturbed_char_count_example(word_bank)
 
 
 fn generate_random_korean_example(word_bank: List[String]) raises -> VerifiableExample:

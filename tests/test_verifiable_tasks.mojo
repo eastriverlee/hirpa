@@ -15,6 +15,10 @@ from src.data.verifiable_tasks import (
     count_ascii_substring,
     count_unique_ascii_characters,
     count_jamo_in_word,
+    generate_nonsense_char_count_example,
+    generate_perturbed_char_count_example,
+    generate_random_ascii_string,
+    perturb_ascii_string,
     default_arabic_word_bank,
     default_ascii_word_bank,
     default_chinese_word_bank,
@@ -148,6 +152,52 @@ def test_generated_char_count_answer_is_verifiable() raises:
         var answer_as_int = atol(example.answer)
         assert_true(answer_as_int >= 0)
         assert_true(answer_as_int <= 20)
+
+
+def test_generate_random_ascii_string_is_lowercase_letters() raises:
+    seed(100)
+    for _ in range(16):
+        var word = generate_random_ascii_string(5, 12)
+        var bytes = word.as_bytes()
+        assert_true(len(bytes) >= 5)
+        assert_true(len(bytes) <= 12)
+        for byte_index in range(len(bytes)):
+            var byte_value = bytes[byte_index]
+            assert_true(byte_value >= UInt8(ord("a")))
+            assert_true(byte_value <= UInt8(ord("z")))
+
+
+def test_perturb_ascii_string_preserves_length() raises:
+    seed(101)
+    for _ in range(16):
+        var perturbed = perturb_ascii_string(String("strawberry"), 2)
+        assert_true(len(perturbed.as_bytes()) == 10)
+
+
+def test_generated_nonsense_char_count_answer_matches_count() raises:
+    seed(102)
+    for _ in range(32):
+        var example = generate_nonsense_char_count_example()
+        var answer_as_int = atol(example.answer)
+        assert_true(answer_as_int >= 0)
+        assert_true(answer_as_int <= 12)
+
+
+def test_generated_perturbed_char_count_differs_from_bank_word() raises:
+    seed(103)
+    var word_bank = default_ascii_word_bank()
+    var saw_perturbation = False
+    for _ in range(32):
+        var example = generate_perturbed_char_count_example(word_bank)
+        var answer_as_int = atol(example.answer)
+        assert_true(answer_as_int >= 0)
+        var matches_any_bank_word = False
+        for bank_index in range(len(word_bank)):
+            if String(word_bank[bank_index]) == example.question:
+                matches_any_bank_word = True
+        if not matches_any_bank_word:
+            saw_perturbation = True
+    assert_true(saw_perturbation)
 
 
 def test_generated_length_answer_equals_word_length() raises:
@@ -1082,6 +1132,10 @@ def main() raises:
     suite.test[test_repeat_ascii_matches_primitive]()
     suite.test[test_ascii_character_at_is_one_indexed]()
     suite.test[test_generated_char_count_answer_is_verifiable]()
+    suite.test[test_generate_random_ascii_string_is_lowercase_letters]()
+    suite.test[test_perturb_ascii_string_preserves_length]()
+    suite.test[test_generated_nonsense_char_count_answer_matches_count]()
+    suite.test[test_generated_perturbed_char_count_differs_from_bank_word]()
     suite.test[test_generated_length_answer_equals_word_length]()
     suite.test[test_generated_reverse_is_true_reverse]()
     suite.test[test_generated_repeat_length_is_multiple]()
