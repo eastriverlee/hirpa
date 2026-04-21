@@ -18,6 +18,7 @@ when we need them; for now f32 only.
 from std.python import Python
 
 from src.tensor import F32, FloatStorage, _allocate_zeros
+from src.model.memory_array import MemoryArrayBase
 
 
 struct WeightManifestEntry(Copyable, Movable):
@@ -134,3 +135,73 @@ fn find_entry_by_name(
         if entries[entry_index].tensor_name == tensor_name:
             return entries[entry_index].copy()
     raise Error("find_entry_by_name: tensor not present in manifest")
+
+
+fn _load_into_storage_by_name(
+    entries: List[WeightManifestEntry],
+    directory_path: String,
+    tensor_name: String,
+    storage: FloatStorage,
+    expected_element_count: Int,
+) raises:
+    var entry = find_entry_by_name(entries, tensor_name)
+    if entry.element_count() != expected_element_count:
+        raise Error("_load_into_storage_by_name: element count mismatch")
+    var file_path = directory_path + String("/") + entry.filename
+    load_float32_blob_into_storage(file_path, expected_element_count, storage)
+
+
+fn apply_trained_weights_to_base(
+    mut base: MemoryArrayBase,
+    directory_path: String,
+) raises:
+    """Load raw Float32 blobs into a freshly-constructed `MemoryArrayBase`.
+
+    Maps PyTorch `BaseHIRPA` tensor names to the corresponding FloatStorage
+    fields inside `MemoryArrayBase`. Names are the ones emitted by
+    `src/torch_hirpa/checkpoint.py` and passed through
+    `scripts/convert_safetensors_to_raw.py`.
+    """
+    var manifest_path = directory_path + String("/manifest.tsv")
+    var entries = load_manifest(manifest_path)
+
+    var d = base.d
+    var N = base.N
+    var two_d = 2 * d
+
+    _load_into_storage_by_name(
+        entries, directory_path, String("model.w_in_per_slot"),
+        base._W_in_storage, N * two_d * two_d,
+    )
+    _load_into_storage_by_name(
+        entries, directory_path, String("model.w_out_per_slot"),
+        base._W_out_storage, N * two_d * d,
+    )
+    _load_into_storage_by_name(
+        entries, directory_path, String("model.w_gate_per_slot"),
+        base._w_gate_storage, N * two_d,
+    )
+    _load_into_storage_by_name(
+        entries, directory_path, String("model.gate_bias_raw"),
+        base._gate_bias_storage, N,
+    )
+    _load_into_storage_by_name(
+        entries, directory_path, String("model.read_bias_raw"),
+        base._read_bias_storage, N,
+    )
+    _load_into_storage_by_name(
+        entries, directory_path, String("model.w_q"),
+        base._W_q_storage, d * d,
+    )
+    _load_into_storage_by_name(
+        entries, directory_path, String("model.w_k"),
+        base._W_k_storage, d * d,
+    )
+    _load_into_storage_by_name(
+        entries, directory_path, String("model.w_v"),
+        base._W_v_storage, d * d,
+    )
+    _load_into_storage_by_name(
+        entries, directory_path, String("model.w_halt"),
+        base._halt_weight_storage, d,
+    )
