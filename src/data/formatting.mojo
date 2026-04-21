@@ -234,6 +234,55 @@ fn days_in_month(year: Int, month: Int) raises -> Int:
     if month == 4 or month == 6 or month == 9 or month == 11:
         return 30
     if month == 2:
-        var is_leap = (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
-        return 29 if is_leap else 28
+        return 29 if is_leap_year(year) else 28
     raise Error("days_in_month: month out of range")
+
+
+fn is_leap_year(year: Int) -> Bool:
+    return (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
+
+
+fn day_of_week_iso(date: IsoDate) -> Int:
+    """Return ISO 8601 day-of-week (Monday=1, Sunday=7) via Zeller's
+    congruence on the proleptic Gregorian calendar."""
+    var month = date.month
+    var year = date.year
+    if month < 3:
+        month += 12
+        year -= 1
+    var year_in_century = year % 100
+    var century = year // 100
+    var zeller_value = (
+        date.day
+        + (13 * (month + 1)) // 5
+        + year_in_century
+        + year_in_century // 4
+        + century // 4
+        + 5 * century
+    ) % 7
+    if zeller_value == 0:
+        return 6
+    if zeller_value == 1:
+        return 7
+    return zeller_value - 1
+
+
+fn julian_day_number(date: IsoDate) -> Int:
+    """Fliegel & Van Flandern formula for the proleptic Gregorian calendar."""
+    var adjustment = (14 - date.month) // 12
+    var shifted_year = date.year + 4800 - adjustment
+    var shifted_month = date.month + 12 * adjustment - 3
+    return (
+        date.day
+        + (153 * shifted_month + 2) // 5
+        + 365 * shifted_year
+        + shifted_year // 4
+        - shifted_year // 100
+        + shifted_year // 400
+        - 32045
+    )
+
+
+fn days_between_dates(left: IsoDate, right: IsoDate) -> Int:
+    var difference = julian_day_number(left) - julian_day_number(right)
+    return difference if difference >= 0 else -difference

@@ -113,9 +113,12 @@ from src.data.prompt_variants import (
 )
 from src.data.formatting import (
     IsoDate,
+    day_of_week_iso,
+    days_between_dates,
     days_in_month,
     format_iso_date,
     format_localized_date,
+    is_leap_year,
     pad_number_with_zeros,
 )
 from src.data.devanagari import (
@@ -2037,6 +2040,156 @@ fn generate_localized_date_example(language: String) raises -> VerifiableExample
     var localized = format_localized_date(date, language)
     var question = _format_date_question(iso_text, language)
     return VerifiableExample(question, localized)
+
+
+fn _format_leap_year_question(year: Int, language: String) raises -> String:
+    var year_text = String(year)
+    if language == String("en"):
+        return String("Is ") + year_text + String(" a leap year? Answer with 'yes' or 'no'.")
+    if language == String("ko"):
+        return year_text + String("년은 윤년인가요? 'yes' 또는 'no'로 답하세요.")
+    if language == String("ja"):
+        return year_text + String(" 年はうるう年ですか? 'yes' か 'no' で答えてください。")
+    if language == String("zh"):
+        return year_text + String(" 年是闰年吗? 用 'yes' 或 'no' 回答。")
+    if language == String("es"):
+        return String("¿Es ") + year_text + String(" un año bisiesto? Responda con 'yes' o 'no'.")
+    if language == String("fr"):
+        return String("Est-ce que ") + year_text + String(" est une année bissextile ? Répondez par 'yes' ou 'no'.")
+    if language == String("de"):
+        return String("Ist ") + year_text + String(" ein Schaltjahr? Antworten Sie mit 'yes' oder 'no'.")
+    if language == String("ru"):
+        return String("Является ли ") + year_text + String(" високосным годом? Ответьте 'yes' или 'no'.")
+    if language == String("ar"):
+        return String("هل ") + year_text + String(" سنة كبيسة؟ أجب بـ 'yes' أو 'no'.")
+    if language == String("hi"):
+        return String("क्या ") + year_text + String(" एक लीप वर्ष है? 'yes' या 'no' में उत्तर दें।")
+    if language == String("sw"):
+        return String("Je, ") + year_text + String(" ni mwaka wa urefu? Jibu 'yes' au 'no'.")
+    raise Error("_format_leap_year_question: unsupported language")
+
+
+fn _format_day_of_week_question(
+    iso_text: String, language: String
+) raises -> String:
+    if language == String("en"):
+        return String("What is the ISO day-of-week (1=Monday..7=Sunday) for ") + iso_text + String("? Answer with a number only.")
+    if language == String("ko"):
+        return iso_text + String("는 무슨 요일인가요? (1=월요일 … 7=일요일) 숫자만 답하세요.")
+    if language == String("ja"):
+        return iso_text + String(" は何曜日ですか? (1=月曜 … 7=日曜) 数字のみで答えてください。")
+    if language == String("zh"):
+        return iso_text + String(" 是星期几? (1=周一 … 7=周日) 只回答数字。")
+    if language == String("es"):
+        return String("¿Qué día de la semana es ") + iso_text + String("? (1=Lunes … 7=Domingo) Responda solo con un número.")
+    if language == String("fr"):
+        return String("Quel jour de la semaine est ") + iso_text + String(" ? (1=Lundi … 7=Dimanche) Répondez par un nombre.")
+    if language == String("de"):
+        return String("Welcher Wochentag ist ") + iso_text + String("? (1=Montag … 7=Sonntag) Antworten Sie nur mit einer Zahl.")
+    if language == String("ru"):
+        return String("Какой день недели ") + iso_text + String("? (1=Пн … 7=Вс) Ответьте только числом.")
+    if language == String("ar"):
+        return String("ما هو يوم الأسبوع لـ ") + iso_text + String("؟ (1=الإثنين … 7=الأحد) أجب برقم فقط.")
+    if language == String("hi"):
+        return iso_text + String(" कौन सा दिन है? (1=सोमवार … 7=रविवार) केवल संख्या में उत्तर दें।")
+    if language == String("sw"):
+        return iso_text + String(" ni siku gani ya juma? (1=Jumatatu … 7=Jumapili) Jibu kwa nambari tu.")
+    raise Error("_format_day_of_week_question: unsupported language")
+
+
+fn _format_days_between_question(
+    iso_a: String, iso_b: String, language: String
+) raises -> String:
+    if language == String("en"):
+        return String("How many days between ") + iso_a + String(" and ") + iso_b + String("? Answer with a number only.")
+    if language == String("ko"):
+        return iso_a + String("와 ") + iso_b + String(" 사이는 며칠인가요? 숫자만 답하세요.")
+    if language == String("ja"):
+        return iso_a + String(" と ") + iso_b + String(" の間は何日ですか? 数字のみで答えてください。")
+    if language == String("zh"):
+        return iso_a + String(" 和 ") + iso_b + String(" 之间相差多少天? 只回答数字。")
+    if language == String("es"):
+        return String("¿Cuántos días hay entre ") + iso_a + String(" y ") + iso_b + String("? Responda solo con un número.")
+    if language == String("fr"):
+        return String("Combien de jours entre ") + iso_a + String(" et ") + iso_b + String(" ? Répondez par un nombre.")
+    if language == String("de"):
+        return String("Wie viele Tage liegen zwischen ") + iso_a + String(" und ") + iso_b + String("? Antworten Sie nur mit einer Zahl.")
+    if language == String("ru"):
+        return String("Сколько дней между ") + iso_a + String(" и ") + iso_b + String("? Ответьте только числом.")
+    if language == String("ar"):
+        return String("كم يومًا بين ") + iso_a + String(" و ") + iso_b + String("؟ أجب برقم فقط.")
+    if language == String("hi"):
+        return iso_a + String(" और ") + iso_b + String(" के बीच कितने दिन हैं? केवल संख्या में उत्तर दें।")
+    if language == String("sw"):
+        return String("Ni siku ngapi kati ya ") + iso_a + String(" na ") + iso_b + String("? Jibu kwa nambari tu.")
+    raise Error("_format_days_between_question: unsupported language")
+
+
+fn _format_days_in_month_question(
+    year: Int, month: Int, language: String
+) raises -> String:
+    var year_text = String(year)
+    var month_text = String(month)
+    if language == String("en"):
+        return String("How many days are in month ") + month_text + String(" of year ") + year_text + String("? Answer with a number only.")
+    if language == String("ko"):
+        return year_text + String("년 ") + month_text + String("월은 며칠까지 있나요? 숫자만 답하세요.")
+    if language == String("ja"):
+        return year_text + String(" 年 ") + month_text + String(" 月は何日までありますか? 数字のみで答えてください。")
+    if language == String("zh"):
+        return year_text + String(" 年 ") + month_text + String(" 月有多少天? 只回答数字。")
+    if language == String("es"):
+        return String("¿Cuántos días tiene el mes ") + month_text + String(" del año ") + year_text + String("? Responda solo con un número.")
+    if language == String("fr"):
+        return String("Combien de jours a le mois ") + month_text + String(" de l'année ") + year_text + String(" ? Répondez par un nombre.")
+    if language == String("de"):
+        return String("Wie viele Tage hat Monat ") + month_text + String(" im Jahr ") + year_text + String("? Antworten Sie nur mit einer Zahl.")
+    if language == String("ru"):
+        return String("Сколько дней в месяце ") + month_text + String(" года ") + year_text + String("? Ответьте только числом.")
+    if language == String("ar"):
+        return String("كم يومًا في شهر ") + month_text + String(" من عام ") + year_text + String("؟ أجب برقم فقط.")
+    if language == String("hi"):
+        return year_text + String(" वर्ष के ") + month_text + String(" महीने में कितने दिन होते हैं? केवल संख्या में उत्तर दें।")
+    if language == String("sw"):
+        return String("Mwezi wa ") + month_text + String(" mwaka wa ") + year_text + String(" una siku ngapi? Jibu kwa nambari tu.")
+    raise Error("_format_days_in_month_question: unsupported language")
+
+
+fn generate_leap_year_example(language: String) raises -> VerifiableExample:
+    var year = Int(random_si64(1800, 2400))
+    var answer = String("yes") if is_leap_year(year) else String("no")
+    var question = _format_leap_year_question(year, language)
+    return VerifiableExample(question, answer)
+
+
+fn generate_day_of_week_example(language: String) raises -> VerifiableExample:
+    var date = _pick_random_date()
+    var iso_text = format_iso_date(date)
+    var weekday = day_of_week_iso(date)
+    var question = _format_day_of_week_question(iso_text, language)
+    return VerifiableExample(question, String(weekday))
+
+
+fn generate_days_between_example(
+    language: String,
+) raises -> VerifiableExample:
+    var left = _pick_random_date()
+    var right = _pick_random_date()
+    var difference = days_between_dates(left, right)
+    var question = _format_days_between_question(
+        format_iso_date(left), format_iso_date(right), language
+    )
+    return VerifiableExample(question, String(difference))
+
+
+fn generate_days_in_month_example(
+    language: String,
+) raises -> VerifiableExample:
+    var year = Int(random_si64(1900, 2100))
+    var month = Int(random_si64(1, 12))
+    var answer = days_in_month(year, month)
+    var question = _format_days_in_month_question(year, month, language)
+    return VerifiableExample(question, String(answer))
 
 
 fn generate_random_multilingual_localized_date_example() raises -> VerifiableExample:

@@ -88,6 +88,10 @@ from src.data.verifiable_tasks import (
     generate_most_common_char_example,
     generate_rot13_example,
     generate_word_to_number_example,
+    generate_day_of_week_example,
+    generate_days_between_example,
+    generate_days_in_month_example,
+    generate_leap_year_example,
     generate_localized_date_example,
     generate_random_arithmetic_example,
     generate_random_multilingual_arithmetic_example,
@@ -611,6 +615,71 @@ def test_generated_most_common_char_answer_is_single_char() raises:
     for _ in range(16):
         var example = generate_most_common_char_example(word_bank)
         assert_true(len(example.answer.as_bytes()) == 1)
+
+
+def test_is_leap_year_matches_gregorian_rules() raises:
+    from src.data.formatting import is_leap_year
+    assert_true(is_leap_year(2000))
+    assert_true(not is_leap_year(1900))
+    assert_true(is_leap_year(2024))
+    assert_true(not is_leap_year(2023))
+    assert_true(is_leap_year(2400))
+
+
+def test_day_of_week_matches_known_dates() raises:
+    from src.data.formatting import IsoDate, day_of_week_iso
+    assert_true(day_of_week_iso(IsoDate(2024, 1, 1)) == 1)  # Monday
+    assert_true(day_of_week_iso(IsoDate(2000, 1, 1)) == 6)  # Saturday
+    assert_true(day_of_week_iso(IsoDate(2026, 4, 21)) == 2)  # Tuesday
+
+
+def test_days_between_dates_counts_exact_days() raises:
+    from src.data.formatting import IsoDate, days_between_dates
+    assert_true(days_between_dates(IsoDate(2024, 1, 2), IsoDate(2024, 1, 1)) == 1)
+    assert_true(days_between_dates(IsoDate(2024, 1, 1), IsoDate(2023, 1, 1)) == 365)
+    assert_true(days_between_dates(IsoDate(2025, 1, 1), IsoDate(2024, 1, 1)) == 366)
+
+
+def test_generated_leap_year_answer_is_yes_or_no() raises:
+    seed(130)
+    var saw_yes = False
+    var saw_no = False
+    for _ in range(32):
+        var example = generate_leap_year_example(String("en"))
+        if example.answer == String("yes"):
+            saw_yes = True
+        elif example.answer == String("no"):
+            saw_no = True
+        else:
+            assert_true(False)
+    assert_true(saw_yes)
+    assert_true(saw_no)
+
+
+def test_generated_day_of_week_answer_in_iso_range() raises:
+    seed(131)
+    for _ in range(32):
+        var example = generate_day_of_week_example(String("ko"))
+        var answer_value = atol(example.answer)
+        assert_true(answer_value >= 1)
+        assert_true(answer_value <= 7)
+
+
+def test_generated_days_between_answer_is_nonnegative() raises:
+    seed(132)
+    for _ in range(16):
+        var example = generate_days_between_example(String("ja"))
+        var answer_value = atol(example.answer)
+        assert_true(answer_value >= 0)
+
+
+def test_generated_days_in_month_answer_in_range() raises:
+    seed(133)
+    for _ in range(32):
+        var example = generate_days_in_month_example(String("fr"))
+        var answer_value = atol(example.answer)
+        assert_true(answer_value >= 28)
+        assert_true(answer_value <= 31)
 
 
 def test_generated_digit_sum_answer_matches_primitive() raises:
@@ -1361,6 +1430,13 @@ def main() raises:
     suite.test[test_generated_bracket_match_answer_is_yes_or_no]()
     suite.test[test_generated_dedup_answer_has_no_consecutive_duplicates]()
     suite.test[test_generated_most_common_char_answer_is_single_char]()
+    suite.test[test_is_leap_year_matches_gregorian_rules]()
+    suite.test[test_day_of_week_matches_known_dates]()
+    suite.test[test_days_between_dates_counts_exact_days]()
+    suite.test[test_generated_leap_year_answer_is_yes_or_no]()
+    suite.test[test_generated_day_of_week_answer_in_iso_range]()
+    suite.test[test_generated_days_between_answer_is_nonnegative]()
+    suite.test[test_generated_days_in_month_answer_in_range]()
     suite.test[test_generated_digit_sum_answer_matches_primitive]()
     suite.test[test_generated_digit_count_answer_within_range]()
     suite.test[test_generated_digit_reverse_is_digit_string]()
