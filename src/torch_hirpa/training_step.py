@@ -58,7 +58,7 @@ def training_step(
     optimizer.zero_grad(set_to_none=True)
 
     v_0 = embedding.encode_mean_pool(input_token_ids)
-    _new_slots, u_0, p_halt = model(v_0, slots)
+    _new_slots, u_0, p_halt, _new_hebbian = model(v_0, slots)
     logits = embedding.decode_logits(u_0)
     loss = F.cross_entropy(logits, target_token_ids)
     loss.backward()

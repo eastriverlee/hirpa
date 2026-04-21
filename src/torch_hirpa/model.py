@@ -1,17 +1,25 @@
-"""PyTorch HIRPA training reference implementation.
+"""PyTorch HIRPA training reference with brain-feature strategies.
 
-Forward pass follows `architecture.md` §2.3–§2.4 exactly. The math is
-identical to the Mojo implementation under `src/model/memory_array.mojo`;
-this version just runs through `torch.nn.Module` so autograd + Adam /
-SGD / any PyTorch optimizer can backprop through it.
+Forward pass follows `architecture.md` §2.3–§2.4 and the four brain
+feature variants from M2a–M2d. The math is identical to the Mojo
+implementation under `src/model/memory_array.mojo` plus
+`src/model/brain/*.mojo`; this version runs through `torch.nn.Module`
+for autograd.
 
-Scope of this module:
-- `BaseHIRPA` — §2.3 slot update + §2.4 attention read + halt head.
-  No brain features (DefaultPath, DefaultGate, DefaultRead, NoOp
-  plasticity).
-- `HIRPA` — alias for `BaseHIRPA` for now. Brain features (PC path,
-  Hebbian read, Hebbian plasticity, NeuromodGate) land in a follow-up
-  commit as opt-in sub-modules per the Mojo trait layout.
+Features (enabled via `HIRPAConfig` flags):
+- **Predictive Path** (M2b): replaces `v_{i-1}` with PC error
+  `v_{i-1} - W_pred_i · v_i` in the slot MLP input.
+- **Neuromodulation Gate** (M2c): per-batch scalar `m^t =
+  sigmoid(f_mod(||error_i||, ||v_0||))` from a 2-layer MLP over slot
+  error norms + input norm, applied multiplicatively to gate and
+  Hebbian write.
+- **Hebbian Read** (M2a): read uses `(W_v + H_i) · v_i` instead of
+  `W_v · v_i`.
+- **Hebbian Plasticity** (M2a): rank-1 outer product write
+  `H_i' = (1-β)·H_i + η·m^t·(u_0 ⊗ v_0)`.
+
+`sleep_step` (M2d) is exposed separately since sleep operates offline
+(between training steps, not inside forward).
 """
 
 from __future__ import annotations
@@ -26,35 +34,16 @@ from src.torch_hirpa.config import HIRPAConfig
 
 
 def cumulative_softplus(raw: torch.Tensor) -> torch.Tensor:
-    """Monotone non-decreasing reparameterization (arch §2.3).
-
-    `raw` is a scalar-per-slot vector. The returned tensor has the same
-    shape, with entry i equal to the cumulative sum of softplus(raw[0..i]).
-    This guarantees the resulting bias is monotone non-decreasing
-    regardless of the raw parameter values.
-    """
+    """Monotone non-decreasing reparameterization (arch §2.3)."""
     return torch.cumsum(F.softplus(raw), dim=-1)
 
 
 class BaseHIRPA(nn.Module):
-    """HIRPA base model without brain-feature strategies.
+    """HIRPA model with optional brain feature strategies.
 
-    The forward pass implements:
-        h_i = silu(W_in_i · (v_prev ⊕ v_i))          (2d hidden)
-        cand_i = W_out_i · h_i                         (d)
-        s_i = w_gate_i · h_i                           (scalar)
-        g = 1 - (1 - sigmoid(s - b_gate)·m)^(T/T_ref)  (arch §2.3)
-        new_slots_i = g·cand_i + (1-g)·slots_i
-        q = W_q · v_0                                  (d)
-        k_i = W_k · new_slots_i                        (d)
-        attn_i = softmax((q·k_i)/√d + b_read_i)
-        u_0 = Σ_i attn_i · (W_v · new_slots_i)        (d)
-        p_halt = sigmoid(w_halt · u_0 + α(1-m))
-
-    Slot dimensions follow the Mojo implementation: per-slot `W_in`,
-    `W_out`, `w_gate` are **independent** parameters — §2.2 fractal
-    primitive at slot granularity. `W_q`, `W_k`, `W_v` are shared across
-    slots (canonical attention).
+    See module docstring for strategy semantics. Parameters allocated
+    lazily per config flags so base-only models don't carry unused
+    feature weights.
     """
 
     def __init__(self, config: HIRPAConfig):
@@ -66,7 +55,6 @@ class BaseHIRPA(nn.Module):
 
         double_dimension = 2 * config.slot_dimension
 
-        # Per-slot parameters (slot_count × <per-slot shape>)
         self.w_in_per_slot = nn.Parameter(
             torch.empty(config.slot_count, double_dimension, double_dimension)
         )
@@ -79,7 +67,6 @@ class BaseHIRPA(nn.Module):
         self.gate_bias_raw = nn.Parameter(torch.zeros(config.slot_count))
         self.read_bias_raw = nn.Parameter(torch.zeros(config.slot_count))
 
-        # Attention parameters (shared across slots)
         self.w_q = nn.Parameter(
             torch.empty(config.slot_dimension, config.slot_dimension)
         )
@@ -90,8 +77,24 @@ class BaseHIRPA(nn.Module):
             torch.empty(config.slot_dimension, config.slot_dimension)
         )
 
-        # Halt head
         self.w_halt = nn.Parameter(torch.empty(config.slot_dimension))
+
+        if config.use_predictive_path:
+            # W_pred_i: d × d per slot — predicts v_{i-1} from v_i
+            self.w_pred_per_slot = nn.Parameter(
+                torch.empty(config.slot_count, config.slot_dimension, config.slot_dimension)
+            )
+
+        if config.use_neuromodulation_gate:
+            # f_mod: 2-layer MLP over [error_norms (N), v_0_norm (1)] → scalar
+            self.f_mod_layer_1 = nn.Linear(config.slot_count + 1, config.slot_count + 1)
+            self.f_mod_layer_2 = nn.Linear(config.slot_count + 1, 1)
+
+        if config.use_hebbian_plasticity:
+            # Per-slot learning rate (reparameterized via softplus for positivity)
+            self.hebbian_eta_raw_per_slot = nn.Parameter(
+                torch.zeros(config.slot_count)
+            )
 
         self.reset_parameters()
 
@@ -110,48 +113,71 @@ class BaseHIRPA(nn.Module):
                 parameter.uniform_(-initialization_scale, initialization_scale)
             nn.init.zeros_(self.gate_bias_raw)
             nn.init.zeros_(self.read_bias_raw)
+            if self.config.use_predictive_path:
+                self.w_pred_per_slot.uniform_(
+                    -initialization_scale, initialization_scale
+                )
+            if self.config.use_neuromodulation_gate:
+                nn.init.uniform_(
+                    self.f_mod_layer_1.weight, -initialization_scale, initialization_scale
+                )
+                nn.init.zeros_(self.f_mod_layer_1.bias)
+                nn.init.uniform_(
+                    self.f_mod_layer_2.weight, -initialization_scale, initialization_scale
+                )
+                nn.init.zeros_(self.f_mod_layer_2.bias)
+            if self.config.use_hebbian_plasticity:
+                nn.init.zeros_(self.hebbian_eta_raw_per_slot)
 
-    def _apply_slot_mlps(
-        self,
-        v_0: torch.Tensor,
-        slots: torch.Tensor,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Run per-slot MLPs over `(v_prev ⊕ v_i)` inputs.
+    def _default_path_inputs(
+        self, v_0: torch.Tensor, slots: torch.Tensor
+    ) -> torch.Tensor:
+        """DefaultPath: concatenate `[v_{i-1}, v_i]` per slot."""
+        previous_slots = torch.cat(
+            [v_0.unsqueeze(1), slots[:, :-1, :]], dim=1
+        )
+        return torch.cat([previous_slots, slots], dim=-1)
 
-        For `DefaultPath` (architecture.md §2.3), `v_prev` for slot 0 is
-        the external input `v_0`; for slot i > 0 it is `slots[:, i-1, :]`.
-        Returns (candidate, hidden, gate_score) per slot.
-        """
-        batch_size = slots.shape[0]
-        slot_count = self.slot_count
-        slot_dimension = self.slot_dimension
-        double_dimension = 2 * slot_dimension
-
-        # Build per-slot inputs: v_prev ⊕ v_i for each slot
+    def _predictive_path_inputs_and_errors(
+        self, v_0: torch.Tensor, slots: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """PC path: replace `v_{i-1}` with `error_{i-1} = v_{i-1} - W_pred_i · v_i`."""
         previous_slots = torch.cat(
             [v_0.unsqueeze(1), slots[:, :-1, :]], dim=1
         )  # [B, N, d]
-        mlp_inputs = torch.cat(
-            [previous_slots, slots], dim=-1
-        )  # [B, N, 2d]
-
-        # Per-slot matmul: hidden[b, i] = W_in[i] @ mlp_inputs[b, i]
-        hidden_pre_activation = torch.einsum(
-            "nhj,bnj->bnh", self.w_in_per_slot, mlp_inputs
-        )
-        hidden = F.silu(hidden_pre_activation)  # [B, N, 2d]
-
-        # cand[b, i] = W_out[i] @ hidden[b, i]
-        candidates = torch.einsum(
-            "ndh,bnh->bnd", self.w_out_per_slot, hidden
+        predicted_previous = torch.einsum(
+            "ndk,bnk->bnd", self.w_pred_per_slot, slots
         )  # [B, N, d]
+        errors = previous_slots - predicted_previous  # [B, N, d]
+        mlp_inputs = torch.cat([errors, slots], dim=-1)  # [B, N, 2d]
+        return mlp_inputs, errors
 
-        # s[b, i] = w_gate[i] · hidden[b, i]
-        gate_scores = torch.einsum(
-            "nh,bnh->bn", self.w_gate_per_slot, hidden
-        )  # [B, N]
-
+    def _apply_slot_mlps(
+        self, mlp_inputs: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        hidden_pre = torch.einsum("nhj,bnj->bnh", self.w_in_per_slot, mlp_inputs)
+        hidden = F.silu(hidden_pre)
+        candidates = torch.einsum("ndh,bnh->bnd", self.w_out_per_slot, hidden)
+        gate_scores = torch.einsum("nh,bnh->bn", self.w_gate_per_slot, hidden)
         return candidates, hidden, gate_scores
+
+    def _neuromod_modulation(
+        self, errors: torch.Tensor | None, v_0: torch.Tensor
+    ) -> torch.Tensor:
+        """f_mod: [||errors per slot||, ||v_0||] → sigmoid scalar `m^t` per batch."""
+        batch_size = v_0.shape[0]
+        if errors is None:
+            # Neuromod needs errors; PC path must be enabled alongside.
+            error_norms = torch.zeros(
+                batch_size, self.slot_count, device=v_0.device, dtype=v_0.dtype
+            )
+        else:
+            error_norms = errors.norm(dim=-1)  # [B, N]
+        v_0_norm = v_0.norm(dim=-1, keepdim=True)  # [B, 1]
+        f_mod_input = torch.cat([error_norms, v_0_norm], dim=-1)  # [B, N+1]
+        hidden = F.silu(self.f_mod_layer_1(f_mod_input))
+        scalar = torch.sigmoid(self.f_mod_layer_2(hidden))  # [B, 1]
+        return scalar.expand(-1, self.slot_count)  # [B, N]
 
     def _compute_gate(
         self,
@@ -159,68 +185,155 @@ class BaseHIRPA(nn.Module):
         modulation: torch.Tensor,
         turn_length: float,
     ) -> torch.Tensor:
-        gate_bias = cumulative_softplus(self.gate_bias_raw)  # [N]
+        gate_bias = cumulative_softplus(self.gate_bias_raw)
         raw_gate = torch.sigmoid(gate_scores - gate_bias) * modulation
         length_factor = turn_length / self.reference_turn_length
-        return 1.0 - torch.pow(1.0 - raw_gate, length_factor)  # [B, N]
+        return 1.0 - torch.pow(1.0 - raw_gate, length_factor)
 
     def _compute_attention(
-        self,
-        v_0: torch.Tensor,
-        new_slots: torch.Tensor,
+        self, v_0: torch.Tensor, new_slots: torch.Tensor
     ) -> torch.Tensor:
-        slot_dimension = self.slot_dimension
-        read_bias = cumulative_softplus(self.read_bias_raw)  # [N]
-        query = v_0 @ self.w_q  # [B, d]
-        keys = new_slots @ self.w_k  # [B, N, d]
+        read_bias = cumulative_softplus(self.read_bias_raw)
+        query = v_0 @ self.w_q
+        keys = new_slots @ self.w_k
         logits = torch.einsum("bd,bnd->bn", query, keys)
-        logits = logits / math.sqrt(slot_dimension) + read_bias
-        return F.softmax(logits, dim=-1)  # [B, N]
+        logits = logits / math.sqrt(self.slot_dimension) + read_bias
+        return F.softmax(logits, dim=-1)
+
+    def _hebbian_read(
+        self, new_slots: torch.Tensor, hebbian: torch.Tensor
+    ) -> torch.Tensor:
+        """Read uses `(W_v + H_i) · v_i` — values are per-slot, not shared."""
+        base_values = new_slots @ self.w_v  # [B, N, d]
+        # hebbian @ slot: [B, N, d, d] × [B, N, d] → [B, N, d]
+        hebbian_values = torch.einsum("bnde,bne->bnd", hebbian, new_slots)
+        return base_values + hebbian_values
+
+    def _hebbian_update(
+        self,
+        hebbian: torch.Tensor,
+        u_0: torch.Tensor,
+        v_0: torch.Tensor,
+        modulation: torch.Tensor,
+    ) -> torch.Tensor:
+        """H_i' = (1-β)·H_i + η_i·m^t · (u_0 ⊗ v_0) per slot."""
+        eta_per_slot = F.softplus(self.hebbian_eta_raw_per_slot)  # [N]
+        # Rank-1 outer product: u_0 ⊗ v_0 → [B, d, d], broadcast over N slots
+        outer_product = torch.einsum("bd,be->bde", u_0, v_0)  # [B, d, d]
+        # Scale per slot by eta_i * modulation[b, i]
+        per_slot_scale = eta_per_slot.view(1, -1, 1, 1) * modulation.view(
+            modulation.shape[0], modulation.shape[1], 1, 1
+        )  # [B, N, 1, 1]
+        scaled_outer = per_slot_scale * outer_product.unsqueeze(1)  # [B, N, d, d]
+        # Decay: constant β from config (could be made learnable)
+        decay = 0.01
+        return (1.0 - decay) * hebbian + scaled_outer
 
     def forward(
         self,
         v_0: torch.Tensor,
         slots: torch.Tensor,
+        hebbian: torch.Tensor | None = None,
         turn_length: float = 1.0,
-        modulation: torch.Tensor | None = None,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        """Run one HIRPA turn.
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        """Run one HIRPA turn with configured brain features.
 
         Args:
             v_0: [B, d] external input.
             slots: [B, N, d] current slot state.
-            turn_length: T_t in the gate formula (scalar).
-            modulation: optional [B, N] or [B, 1] neuromodulation m^t;
-                defaults to ones (DefaultGate).
+            hebbian: [B, N, d, d] Hebbian fast weights (required if Hebbian
+                read or plasticity is enabled; None otherwise).
+            turn_length: T_t in the gate formula.
 
         Returns:
-            new_slots: [B, N, d] updated slot state.
-            u_0: [B, d] read output.
-            p_halt: [B] halt probability.
+            (new_slots, u_0, p_halt, new_hebbian)
+            new_hebbian is the same tensor as input when plasticity is
+            disabled; updated when enabled; None if Hebbian disabled
+            entirely.
         """
-        if modulation is None:
+        # Path
+        if self.config.use_predictive_path:
+            mlp_inputs, errors = self._predictive_path_inputs_and_errors(v_0, slots)
+        else:
+            mlp_inputs = self._default_path_inputs(v_0, slots)
+            errors = None
+
+        candidates, _hidden, gate_scores = self._apply_slot_mlps(mlp_inputs)
+
+        # Modulation
+        if self.config.use_neuromodulation_gate:
+            modulation = self._neuromod_modulation(errors, v_0)
+        else:
             modulation = torch.ones(
                 slots.shape[0], self.slot_count,
                 device=slots.device, dtype=slots.dtype,
             )
 
-        candidates, _hidden, gate_scores = self._apply_slot_mlps(v_0, slots)
         gate = self._compute_gate(gate_scores, modulation, turn_length)
-        gate_expanded = gate.unsqueeze(-1)  # [B, N, 1]
+        gate_expanded = gate.unsqueeze(-1)
         new_slots = gate_expanded * candidates + (1.0 - gate_expanded) * slots
 
-        attention_weights = self._compute_attention(v_0, new_slots)  # [B, N]
-        values = new_slots @ self.w_v  # [B, N, d]
-        u_0 = torch.einsum("bn,bnd->bd", attention_weights, values)  # [B, d]
+        attention_weights = self._compute_attention(v_0, new_slots)
 
-        mean_modulation = modulation.mean(dim=-1)  # [B]
+        if self.config.use_hebbian_read and hebbian is not None:
+            values_per_slot = self._hebbian_read(new_slots, hebbian)
+            u_0 = torch.einsum("bn,bnd->bd", attention_weights, values_per_slot)
+        else:
+            values = new_slots @ self.w_v
+            u_0 = torch.einsum("bn,bnd->bd", attention_weights, values)
+
+        new_hebbian: torch.Tensor | None
+        if self.config.use_hebbian_plasticity and hebbian is not None:
+            new_hebbian = self._hebbian_update(hebbian, u_0, v_0, modulation)
+        else:
+            new_hebbian = hebbian
+
+        mean_modulation = modulation.mean(dim=-1)
         p_halt = torch.sigmoid(
             u_0 @ self.w_halt
             + self.config.halt_alpha * (1.0 - mean_modulation)
-        )  # [B]
+        )
 
-        return new_slots, u_0, p_halt
+        return new_slots, u_0, p_halt, new_hebbian
 
 
-# Alias — brain features will extend this in a later commit.
+def sleep_step(
+    model: BaseHIRPA,
+    slots: torch.Tensor,
+    hebbian: torch.Tensor | None,
+    distill_alpha: float = 0.1,
+    hebbian_decay: float = 0.1,
+    shallow_slot_count: int = 0,
+    shallow_reset_factor: float = 0.0,
+) -> tuple[torch.Tensor, torch.Tensor | None]:
+    """Offline consolidation (M2d). Called between training steps.
+
+    - **distill**: `W_v += distill_alpha · mean_over_batch(H_i)` (fast → slow).
+    - **decay**: `H ← (1 - hebbian_decay) · H`.
+    - **shallow reset**: first `shallow_slot_count` slots scaled by
+      `shallow_reset_factor` (0.0 = full reset, 1.0 = no-op).
+
+    Updates `model.w_v` in place under `torch.no_grad()` (sleep is
+    parameter maintenance, not a gradient step).
+    """
+    if hebbian is None:
+        return slots, hebbian
+
+    with torch.no_grad():
+        # Distill: average Hebbian across batch and slots, shift W_v toward mean
+        mean_hebbian = hebbian.mean(dim=(0, 1))  # [d, d]
+        model.w_v.add_(mean_hebbian, alpha=distill_alpha)
+
+        # Decay Hebbian
+        hebbian = hebbian * (1.0 - hebbian_decay)
+
+        # Shallow-slot reset
+        if shallow_slot_count > 0:
+            slots = slots.clone()
+            slots[:, :shallow_slot_count, :] *= shallow_reset_factor
+
+    return slots, hebbian
+
+
+# Alias preserved for existing imports.
 HIRPA = BaseHIRPA

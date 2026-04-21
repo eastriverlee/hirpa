@@ -11,6 +11,6 @@ for inference. `convert.py` (future) ships the format contract.
 """
 
 from src.torch_hirpa.config import HIRPAConfig
-from src.torch_hirpa.model import HIRPA, BaseHIRPA
+from src.torch_hirpa.model import HIRPA, BaseHIRPA, sleep_step
 
-__all__ = ["BaseHIRPA", "HIRPA", "HIRPAConfig"]
+__all__ = ["BaseHIRPA", "HIRPA", "HIRPAConfig", "sleep_step"]
