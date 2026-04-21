@@ -48,6 +48,71 @@ def cosine_with_warmup_factor(
     return 0.5 * (1.0 + math.cos(math.pi * decay_progress))
 
 
+def autoregressive_training_step(
+    model: BaseHIRPA,
+    embedding: TiedCharacterEmbedding,
+    input_tokens: torch.Tensor,
+    target_tokens: torch.Tensor,
+    optimizer: torch.optim.Optimizer,
+    gradient_clip_global: float = 1.0,
+) -> StepResult:
+    """Unroll HIRPA as an RNN-like sequence model for next-token prediction.
+
+    Feeds `input_tokens` one at a time through `model.forward`, using each
+    slot-state update as a causal state transition. Decodes `u_0` at each
+    step into logits and accumulates cross-entropy against the target
+    token at that position. Backprop runs through the full unroll (BPTT).
+
+    Args:
+        input_tokens: `[B, T]` source tokens (each position conditions the
+            prediction at the same position).
+        target_tokens: `[B, T]` next-token targets (same shape as input).
+        optimizer: optimizer over `model.parameters() + embedding.parameters()`.
+        gradient_clip_global: `clip_grad_norm_` threshold before the step.
+
+    Returns:
+        StepResult with mean loss across positions, mean halt prob at the
+        final step, and pre-clip gradient norm.
+    """
+    optimizer.zero_grad(set_to_none=True)
+
+    batch_size, sequence_length = input_tokens.shape
+    slot_count = model.slot_count
+    slot_dimension = model.slot_dimension
+    slots = torch.zeros(
+        batch_size, slot_count, slot_dimension,
+        device=input_tokens.device, dtype=embedding.table.dtype,
+    )
+
+    total_loss = torch.zeros((), device=input_tokens.device)
+    halt_accumulator = torch.zeros((), device=input_tokens.device)
+    for position in range(sequence_length):
+        v_0 = embedding.table[input_tokens[:, position]]
+        slots, u_0, p_halt, _new_hebbian = model(v_0, slots)
+        logits = embedding.decode_logits(u_0)
+        total_loss = total_loss + F.cross_entropy(
+            logits, target_tokens[:, position]
+        )
+        halt_accumulator = halt_accumulator + p_halt.mean()
+    mean_loss = total_loss / sequence_length
+    mean_halt = halt_accumulator / sequence_length
+
+    mean_loss.backward()
+
+    gradient_norm_pre_clip = nn.utils.clip_grad_norm_(
+        list(model.parameters()) + list(embedding.parameters()),
+        gradient_clip_global,
+    )
+
+    optimizer.step()
+
+    return StepResult(
+        loss_value=mean_loss.item(),
+        halt_mean=mean_halt.item(),
+        gradient_norm_pre_clip=gradient_norm_pre_clip.item(),
+    )
+
+
 def training_step(
     model: BaseHIRPA,
     embedding: TiedCharacterEmbedding,

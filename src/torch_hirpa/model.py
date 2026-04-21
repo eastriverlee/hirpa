@@ -79,6 +79,13 @@ class BaseHIRPA(nn.Module):
 
         self.w_halt = nn.Parameter(torch.empty(config.slot_dimension))
 
+        # RMSNorm scale applied to `cand` before the slot update so the
+        # convex-combination update `(1-g)·v_old + g·cand` keeps slots
+        # bounded across long unrolls. See architecture.md §2.3 note.
+        self.candidate_norm_scale = nn.Parameter(
+            torch.ones(config.slot_count, config.slot_dimension)
+        )
+
         if config.use_predictive_path:
             # W_pred_i: d × d per slot — predicts v_{i-1} from v_i
             self.w_pred_per_slot = nn.Parameter(
@@ -157,9 +164,17 @@ class BaseHIRPA(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         hidden_pre = torch.einsum("nhj,bnj->bnh", self.w_in_per_slot, mlp_inputs)
         hidden = F.silu(hidden_pre)
-        candidates = torch.einsum("ndh,bnh->bnd", self.w_out_per_slot, hidden)
+        candidates_raw = torch.einsum("ndh,bnh->bnd", self.w_out_per_slot, hidden)
+        candidates = self._rmsnorm_candidates(candidates_raw)
         gate_scores = torch.einsum("nh,bnh->bn", self.w_gate_per_slot, hidden)
         return candidates, hidden, gate_scores
+
+    def _rmsnorm_candidates(self, candidates: torch.Tensor) -> torch.Tensor:
+        """Per-slot RMSNorm: bounds `||cand||` so the gated slot update is
+        a contraction. Prevents the activation blow-up that NaNs long
+        BPTT unrolls without touching slot magnitudes directly."""
+        rms = candidates.pow(2).mean(dim=-1, keepdim=True).add(1e-6).sqrt()
+        return candidates / rms * self.candidate_norm_scale
 
     def _neuromod_modulation(
         self, errors: torch.Tensor | None, v_0: torch.Tensor
