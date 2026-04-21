@@ -2,8 +2,8 @@
 
 This is the minimum training primitive — one call advances the model by
 one gradient step on a single (input_tokens, target_token) batch.
-Higher-level training loops (`train_phase0.py`, to come) compose this
-with data loading, scheduling, and checkpointing.
+Higher-level training loops (`train_phase0.py`) compose this with data
+loading, scheduling, and checkpointing.
 
 Training signal: cross-entropy between the tied-embedding logits of the
 model's `u_0` output and the target token id. This is the standard
@@ -14,6 +14,7 @@ next token in sequence).
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import torch
@@ -29,6 +30,22 @@ class StepResult:
     loss_value: float
     halt_mean: float
     gradient_norm_pre_clip: float
+
+
+def cosine_with_warmup_factor(
+    current_step: int, warmup_steps: int, total_steps: int
+) -> float:
+    """Multiplicative factor applied to the peak learning rate.
+
+    - Linear warmup from 0 → 1 over `warmup_steps`.
+    - Cosine decay from 1 → 0 over the remaining `total_steps - warmup_steps`.
+    """
+    if warmup_steps > 0 and current_step < warmup_steps:
+        return float(current_step) / float(max(1, warmup_steps))
+    decay_length = max(1, total_steps - warmup_steps)
+    decay_progress = float(current_step - warmup_steps) / float(decay_length)
+    decay_progress = min(max(decay_progress, 0.0), 1.0)
+    return 0.5 * (1.0 + math.cos(math.pi * decay_progress))
 
 
 def training_step(

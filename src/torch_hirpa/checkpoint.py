@@ -82,3 +82,39 @@ def load_checkpoint(
     with open(config_path) as file_handle:
         config_data = json.load(file_handle)
     return HIRPAConfig(**config_data)
+
+
+def save_training_state(
+    directory_path: str, optimizer: torch.optim.Optimizer, step: int
+) -> None:
+    """Persist optimizer state + completed-step counter for resumable runs."""
+    os.makedirs(directory_path, exist_ok=True)
+    optimizer_path = Path(directory_path) / "optimizer.pt"
+    torch.save(optimizer.state_dict(), optimizer_path)
+    progress_path = Path(directory_path) / "progress.json"
+    with open(progress_path, "w") as file_handle:
+        json.dump({"step": int(step)}, file_handle)
+
+
+def load_training_state(
+    directory_path: str,
+    optimizer: torch.optim.Optimizer,
+    device: torch.device,
+) -> int:
+    """Load optimizer state + return completed-step counter.
+
+    Returns 0 if the checkpoint was created before resume support existed
+    (optimizer.pt missing) — callers should interpret that as "cold start
+    from these weights" and continue from step 0.
+    """
+    optimizer_path = Path(directory_path) / "optimizer.pt"
+    progress_path = Path(directory_path) / "progress.json"
+    if not optimizer_path.exists() or not progress_path.exists():
+        return 0
+    optimizer_state = torch.load(
+        str(optimizer_path), map_location=device, weights_only=True
+    )
+    optimizer.load_state_dict(optimizer_state)
+    with open(progress_path) as file_handle:
+        progress = json.load(file_handle)
+    return int(progress["step"])
