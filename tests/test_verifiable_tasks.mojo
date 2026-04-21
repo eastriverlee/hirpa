@@ -682,6 +682,56 @@ def test_generated_days_in_month_answer_in_range() raises:
         assert_true(answer_value <= 31)
 
 
+def _count_distinct_questions(examples: List[VerifiableExample]) raises -> Int:
+    var distinct = List[String]()
+    for example_index in range(len(examples)):
+        var question = String(examples[example_index].question)
+        var already_known = False
+        for known_index in range(len(distinct)):
+            if distinct[known_index] == question:
+                already_known = True
+                break
+        if not already_known:
+            distinct.append(question)
+    return len(distinct)
+
+
+def test_char_count_phrasing_varies() raises:
+    seed(140)
+    var word_bank = default_ascii_word_bank()
+    var examples = List[VerifiableExample]()
+    for _ in range(48):
+        examples.append(generate_char_count_example(word_bank))
+    assert_true(_count_distinct_questions(examples) >= 3)
+
+
+def test_length_phrasing_varies() raises:
+    seed(141)
+    var word_bank = default_ascii_word_bank()
+    var examples = List[VerifiableExample]()
+    for _ in range(48):
+        examples.append(generate_length_example(word_bank))
+    assert_true(_count_distinct_questions(examples) >= 3)
+
+
+def test_reverse_phrasing_varies() raises:
+    seed(142)
+    var word_bank = default_ascii_word_bank()
+    var examples = List[VerifiableExample]()
+    for _ in range(48):
+        examples.append(generate_reverse_example(word_bank))
+    assert_true(_count_distinct_questions(examples) >= 3)
+
+
+def test_palindrome_phrasing_varies() raises:
+    seed(143)
+    var word_bank = default_ascii_word_bank()
+    var examples = List[VerifiableExample]()
+    for _ in range(48):
+        examples.append(generate_palindrome_check_example(word_bank))
+    assert_true(_count_distinct_questions(examples) >= 3)
+
+
 def test_generated_digit_sum_answer_matches_primitive() raises:
     seed(55)
     for _ in range(16):
@@ -1437,6 +1487,10 @@ def main() raises:
     suite.test[test_generated_day_of_week_answer_in_iso_range]()
     suite.test[test_generated_days_between_answer_is_nonnegative]()
     suite.test[test_generated_days_in_month_answer_in_range]()
+    suite.test[test_char_count_phrasing_varies]()
+    suite.test[test_length_phrasing_varies]()
+    suite.test[test_reverse_phrasing_varies]()
+    suite.test[test_palindrome_phrasing_varies]()
     suite.test[test_generated_digit_sum_answer_matches_primitive]()
     suite.test[test_generated_digit_count_answer_within_range]()
     suite.test[test_generated_digit_reverse_is_digit_string]()

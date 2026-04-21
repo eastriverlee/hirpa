@@ -207,15 +207,29 @@ fn _pick_random_lowercase_letter() raises -> String:
     return String(chr(ord("a") + offset))
 
 
+fn _phrase_char_count_question(word: String, letter: String) raises -> String:
+    var kind = Int(random_si64(0, 2))
+    if kind == 0:
+        return (
+            String("How many '") + letter + String("' in '") + word
+            + String("'? Answer with a number only.")
+        )
+    if kind == 1:
+        return (
+            String("Count the letter '") + letter + String("' in '") + word
+            + String("'. Answer with a number only.")
+        )
+    return (
+        String("How many times does '") + letter + String("' appear in '")
+        + word + String("'?")
+    )
+
+
 fn generate_char_count_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var letter = _pick_random_lowercase_letter()
     var count = count_ascii_character(word, letter)
-    var question = (
-        String("How many '") + letter
-        + String("' in '") + word
-        + String("'? Answer with a number only.")
-    )
+    var question = _phrase_char_count_question(word, letter)
     return VerifiableExample(question, String(count))
 
 
@@ -258,11 +272,7 @@ fn generate_nonsense_char_count_example() raises -> VerifiableExample:
     var word = generate_random_ascii_string(5, 12)
     var letter = _pick_random_lowercase_letter()
     var count = count_ascii_character(word, letter)
-    var question = (
-        String("How many '") + letter
-        + String("' in '") + word
-        + String("'? Answer with a number only.")
-    )
+    var question = _phrase_char_count_question(word, letter)
     return VerifiableExample(question, String(count))
 
 
@@ -278,41 +288,89 @@ fn generate_perturbed_char_count_example(
     var perturbed = perturb_ascii_string(original, perturbation_count)
     var letter = _pick_random_lowercase_letter()
     var count = count_ascii_character(perturbed, letter)
-    var question = (
-        String("How many '") + letter
-        + String("' in '") + perturbed
-        + String("'? Answer with a number only.")
-    )
+    var question = _phrase_char_count_question(perturbed, letter)
     return VerifiableExample(question, String(count))
+
+
+fn _phrase_length_question(word: String) raises -> String:
+    var kind = Int(random_si64(0, 2))
+    if kind == 0:
+        return (
+            String("How many characters are in '") + word
+            + String("'? Answer with a number only.")
+        )
+    if kind == 1:
+        return String("What is the length of '") + word + String("'?")
+    return String("Count the characters in '") + word + String("'.")
 
 
 fn generate_length_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var length = len(word.as_bytes())
-    var question = (
-        String("How many characters are in '") + word
-        + String("'? Answer with a number only.")
-    )
+    var question = _phrase_length_question(word)
     return VerifiableExample(question, String(length))
+
+
+fn _phrase_repeat_question(word: String, times: Int) raises -> String:
+    var kind = Int(random_si64(0, 2))
+    var times_text = String(times)
+    if kind == 0:
+        return (
+            String("Repeat '") + word + String("' ") + times_text
+            + String(" times with no separator.")
+        )
+    if kind == 1:
+        return (
+            String("Write '") + word + String("' repeated ") + times_text
+            + String(" times.")
+        )
+    return (
+        String("Concatenate '") + word + String("' with itself ") + times_text
+        + String(" times.")
+    )
 
 
 fn generate_repeat_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var times = Int(random_si64(2, 4))
     var repeated = repeat_ascii(word, times)
-    var question = (
-        String("Repeat '") + word
-        + String("' ") + String(times)
-        + String(" times with no separator.")
-    )
+    var question = _phrase_repeat_question(word, times)
     return VerifiableExample(question, repeated)
+
+
+fn _phrase_reverse_question(word: String) raises -> String:
+    var kind = Int(random_si64(0, 2))
+    if kind == 0:
+        return String("Reverse '") + word + String("' character by character.")
+    if kind == 1:
+        return String("Write '") + word + String("' backwards.")
+    return String("What is '") + word + String("' reversed?")
 
 
 fn generate_reverse_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var reversed_word = reverse_ascii(word)
-    var question = String("Reverse '") + word + String("' character by character.")
+    var question = _phrase_reverse_question(word)
     return VerifiableExample(question, reversed_word)
+
+
+fn _phrase_position_question(word: String, position: Int) raises -> String:
+    var kind = Int(random_si64(0, 2))
+    var position_text = String(position)
+    if kind == 0:
+        return (
+            String("What is the character at position ") + position_text
+            + String(" (1-indexed) of '") + word + String("'?")
+        )
+    if kind == 1:
+        return (
+            String("Which character is at the ") + position_text
+            + String("th position of '") + word + String("'? (1-indexed)")
+        )
+    return (
+        String("Read the ") + position_text
+        + String("th letter of '") + word + String("'.")
+    )
 
 
 fn generate_position_example(word_bank: List[String]) raises -> VerifiableExample:
@@ -320,10 +378,7 @@ fn generate_position_example(word_bank: List[String]) raises -> VerifiableExampl
     var last_position = len(word.as_bytes())
     var position = Int(random_si64(1, Int64(last_position)))
     var character = ascii_character_at(word, position)
-    var question = (
-        String("What is the character at position ") + String(position)
-        + String(" (1-indexed) of '") + word + String("'?")
-    )
+    var question = _phrase_position_question(word, position)
     return VerifiableExample(question, character)
 
 
@@ -691,16 +746,31 @@ fn generate_jamo_count_example(word_bank: List[String]) raises -> VerifiableExam
     return VerifiableExample(question, String(occurrence_count))
 
 
+fn _phrase_palindrome_question(subject: String) raises -> String:
+    var kind = Int(random_si64(0, 2))
+    if kind == 0:
+        return (
+            String("Is '") + subject
+            + String("' a palindrome? Answer with 'yes' or 'no'.")
+        )
+    if kind == 1:
+        return (
+            String("Does '") + subject
+            + String("' read the same forwards and backwards? 'yes' or 'no'.")
+        )
+    return (
+        String("Check if '") + subject
+        + String("' is a palindrome. Answer 'yes' or 'no'.")
+    )
+
+
 fn generate_palindrome_check_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var test_against = _pick_random_lowercase_letter()
     var coin = Int(random_si64(0, 1))
     var subject = reverse_ascii(word) + test_against + word if coin == 1 else word
     var answer = String("yes") if is_ascii_palindrome(subject) else String("no")
-    var question = (
-        String("Is '") + subject
-        + String("' a palindrome? Answer with 'yes' or 'no'.")
-    )
+    var question = _phrase_palindrome_question(subject)
     return VerifiableExample(question, answer)
 
 
