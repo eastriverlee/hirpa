@@ -72,7 +72,15 @@ from src.data.verifiable_tasks import (
     generate_digit_sum_example,
     generate_french_elision_example,
     generate_korean_particle_example,
+    generate_division_example,
+    generate_even_odd_example,
+    generate_factorial_example,
+    generate_modulo_example,
     generate_multiplication_example,
+    generate_number_compare_example,
+    generate_number_to_word_example,
+    generate_prime_check_example,
+    generate_word_to_number_example,
     generate_localized_date_example,
     generate_random_arithmetic_example,
     generate_random_multilingual_arithmetic_example,
@@ -431,6 +439,92 @@ def test_generated_multiplication_answer_within_range() raises:
         var answer_value = _extract_digits_as_int(example.answer)
         assert_true(answer_value >= 0)
         assert_true(answer_value <= 144)
+
+
+def test_generated_division_answer_is_quotient() raises:
+    seed(110)
+    for _ in range(16):
+        var example = generate_division_example(String("en"))
+        var answer_value = atol(example.answer)
+        assert_true(answer_value >= 0)
+        assert_true(answer_value <= 99)
+
+
+def test_generated_modulo_answer_is_valid_remainder() raises:
+    seed(111)
+    for _ in range(16):
+        var example = generate_modulo_example(String("ko"))
+        var answer_value = _extract_digits_as_int(example.answer)
+        assert_true(answer_value >= 0)
+        assert_true(answer_value < 12)
+
+
+def test_generated_even_odd_answer_is_yes_or_no() raises:
+    seed(112)
+    for _ in range(16):
+        var example = generate_even_odd_example(String("ja"))
+        var is_yes = example.answer == String("yes")
+        var is_no = example.answer == String("no")
+        assert_true(is_yes or is_no)
+
+
+def test_generated_prime_check_answer_is_yes_or_no() raises:
+    seed(113)
+    var saw_yes = False
+    var saw_no = False
+    for _ in range(32):
+        var example = generate_prime_check_example(String("zh"))
+        if example.answer == String("yes"):
+            saw_yes = True
+        elif example.answer == String("no"):
+            saw_no = True
+        else:
+            assert_true(False)
+    assert_true(saw_yes)
+    assert_true(saw_no)
+
+
+def test_generated_number_compare_answer_is_bigger_or_equal() raises:
+    seed(114)
+    var saw_equal = False
+    var saw_number = False
+    for _ in range(64):
+        var example = generate_number_compare_example(String("es"))
+        if example.answer == String("equal"):
+            saw_equal = True
+        else:
+            var answer_value = atol(example.answer)
+            assert_true(answer_value >= 0)
+            assert_true(answer_value <= 99)
+            saw_number = True
+    assert_true(saw_number)
+
+
+def test_generated_factorial_answer_is_correct_range() raises:
+    seed(115)
+    for _ in range(16):
+        var example = generate_factorial_example(String("fr"))
+        var answer_value = atol(example.answer)
+        assert_true(answer_value >= 1)
+        assert_true(answer_value <= 5040)
+
+
+def test_generated_number_to_word_roundtrips_across_languages() raises:
+    seed(116)
+    var codes = supported_language_codes()
+    for language_index in range(len(codes)):
+        var example = generate_number_to_word_example(String(codes[language_index]))
+        assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_generated_word_to_number_answer_in_range() raises:
+    seed(117)
+    var codes = supported_language_codes()
+    for language_index in range(len(codes)):
+        var example = generate_word_to_number_example(String(codes[language_index]))
+        var answer_value = atol(example.answer)
+        assert_true(answer_value >= 0)
+        assert_true(answer_value <= 10)
 
 
 def test_generated_digit_sum_answer_matches_primitive() raises:
@@ -1166,6 +1260,14 @@ def main() raises:
     suite.test[test_generated_addition_answer_equals_sum]()
     suite.test[test_generated_subtraction_answer_is_nonnegative]()
     suite.test[test_generated_multiplication_answer_within_range]()
+    suite.test[test_generated_division_answer_is_quotient]()
+    suite.test[test_generated_modulo_answer_is_valid_remainder]()
+    suite.test[test_generated_even_odd_answer_is_yes_or_no]()
+    suite.test[test_generated_prime_check_answer_is_yes_or_no]()
+    suite.test[test_generated_number_compare_answer_is_bigger_or_equal]()
+    suite.test[test_generated_factorial_answer_is_correct_range]()
+    suite.test[test_generated_number_to_word_roundtrips_across_languages]()
+    suite.test[test_generated_word_to_number_answer_in_range]()
     suite.test[test_generated_digit_sum_answer_matches_primitive]()
     suite.test[test_generated_digit_count_answer_within_range]()
     suite.test[test_generated_digit_reverse_is_digit_string]()

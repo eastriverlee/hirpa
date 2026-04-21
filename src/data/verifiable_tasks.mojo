@@ -77,7 +77,13 @@ from src.data.arabic import (
 )
 from src.data.arithmetic import (
     add,
+    compare,
     count_digits,
+    divide_quotient,
+    divide_remainder,
+    factorial,
+    is_even,
+    is_prime,
     max_digit,
     min_digit,
     multiply,
@@ -85,6 +91,10 @@ from src.data.arithmetic import (
     sorted_digits_ascending_string,
     subtract,
     sum_of_digits,
+)
+from src.data.number_words import (
+    number_to_word,
+    word_to_number,
 )
 from src.data.prompt_variants import (
     addition_variants,
@@ -1315,6 +1325,229 @@ fn _format_digit_sort_question(value: Int, language: String) raises -> String:
     raise Error("_format_digit_sort_question: unsupported language")
 
 
+fn _format_division_question(
+    left: Int, right: Int, language: String
+) raises -> String:
+    var expression = String(left) + String(" ÷ ") + String(right)
+    if language == String("en"):
+        return String("What is ") + expression + String("? Answer with the quotient only (integer division).")
+    if language == String("ko"):
+        return expression + String(" = ? 몫만 숫자로 답하세요.")
+    if language == String("ja"):
+        return expression + String(" は? 商だけを数字で答えてください。")
+    if language == String("zh"):
+        return expression + String(" 的商是多少? 只回答整数部分。")
+    if language == String("es"):
+        return String("¿Cuánto es ") + expression + String("? Responda solo con el cociente entero.")
+    if language == String("fr"):
+        return String("Combien font ") + expression + String(" ? Répondez uniquement avec le quotient entier.")
+    if language == String("de"):
+        return String("Was ist ") + expression + String("? Antworten Sie nur mit dem ganzzahligen Quotienten.")
+    if language == String("ru"):
+        return String("Сколько будет ") + expression + String("? Ответьте только целой частью.")
+    if language == String("ar"):
+        return String("كم يساوي ") + expression + String("؟ أجب بالخارج الصحيح فقط.")
+    if language == String("hi"):
+        return expression + String(" का भागफल क्या है? केवल पूर्णांक में उत्तर दें।")
+    if language == String("sw"):
+        return expression + String(" ni sawa na? Jibu kwa kipimo kizima tu.")
+    raise Error("_format_division_question: unsupported language")
+
+
+fn _format_modulo_question(
+    left: Int, right: Int, language: String
+) raises -> String:
+    var left_text = String(left)
+    var right_text = String(right)
+    if language == String("en"):
+        return String("What is ") + left_text + String(" mod ") + right_text + String("? Answer with the remainder only.")
+    if language == String("ko"):
+        return left_text + String("을 ") + right_text + String("으로 나눈 나머지는? 숫자만 답하세요.")
+    if language == String("ja"):
+        return left_text + String(" を ") + right_text + String(" で割った余りは? 数字のみで答えてください。")
+    if language == String("zh"):
+        return left_text + String(" 除以 ") + right_text + String(" 的余数是多少? 只回答数字。")
+    if language == String("es"):
+        return String("¿Cuál es el resto de ") + left_text + String(" dividido por ") + right_text + String("? Responda solo con el resto.")
+    if language == String("fr"):
+        return String("Quel est le reste de ") + left_text + String(" divisé par ") + right_text + String(" ? Répondez par le reste uniquement.")
+    if language == String("de"):
+        return String("Was ist der Rest von ") + left_text + String(" geteilt durch ") + right_text + String("?")
+    if language == String("ru"):
+        return String("Каков остаток от деления ") + left_text + String(" на ") + right_text + String("?")
+    if language == String("ar"):
+        return String("ما باقي قسمة ") + left_text + String(" على ") + right_text + String("؟")
+    if language == String("hi"):
+        return left_text + String(" को ") + right_text + String(" से भाग देने पर शेषफल क्या है?")
+    if language == String("sw"):
+        return String("Baki ya ") + left_text + String(" kugawanywa na ") + right_text + String(" ni ngapi?")
+    raise Error("_format_modulo_question: unsupported language")
+
+
+fn _format_even_odd_question(value: Int, language: String) raises -> String:
+    var value_text = String(value)
+    if language == String("en"):
+        return String("Is ") + value_text + String(" even? Answer with 'yes' or 'no'.")
+    if language == String("ko"):
+        return value_text + String("은(는) 짝수인가요? 'yes' 또는 'no'로 답하세요.")
+    if language == String("ja"):
+        return value_text + String(" は偶数ですか? 'yes' か 'no' で答えてください。")
+    if language == String("zh"):
+        return value_text + String(" 是偶数吗? 用 'yes' 或 'no' 回答。")
+    if language == String("es"):
+        return String("¿Es ") + value_text + String(" par? Responda con 'yes' o 'no'.")
+    if language == String("fr"):
+        return String("Est-ce que ") + value_text + String(" est pair ? Répondez par 'yes' ou 'no'.")
+    if language == String("de"):
+        return String("Ist ") + value_text + String(" gerade? Antworten Sie mit 'yes' oder 'no'.")
+    if language == String("ru"):
+        return String("Является ли ") + value_text + String(" чётным? Ответьте 'yes' или 'no'.")
+    if language == String("ar"):
+        return String("هل ") + value_text + String(" زوجي؟ أجب بـ 'yes' أو 'no'.")
+    if language == String("hi"):
+        return String("क्या ") + value_text + String(" सम संख्या है? 'yes' या 'no' में उत्तर दें।")
+    if language == String("sw"):
+        return String("Je, ") + value_text + String(" ni sawa? Jibu 'yes' au 'no'.")
+    raise Error("_format_even_odd_question: unsupported language")
+
+
+fn _format_prime_check_question(value: Int, language: String) raises -> String:
+    var value_text = String(value)
+    if language == String("en"):
+        return String("Is ") + value_text + String(" a prime number? Answer with 'yes' or 'no'.")
+    if language == String("ko"):
+        return value_text + String("은(는) 소수인가요? 'yes' 또는 'no'로 답하세요.")
+    if language == String("ja"):
+        return value_text + String(" は素数ですか? 'yes' か 'no' で答えてください。")
+    if language == String("zh"):
+        return value_text + String(" 是质数吗? 用 'yes' 或 'no' 回答。")
+    if language == String("es"):
+        return String("¿Es ") + value_text + String(" un número primo? Responda con 'yes' o 'no'.")
+    if language == String("fr"):
+        return String("Est-ce que ") + value_text + String(" est un nombre premier ? Répondez par 'yes' ou 'no'.")
+    if language == String("de"):
+        return String("Ist ") + value_text + String(" eine Primzahl? Antworten Sie mit 'yes' oder 'no'.")
+    if language == String("ru"):
+        return String("Является ли ") + value_text + String(" простым числом? Ответьте 'yes' или 'no'.")
+    if language == String("ar"):
+        return String("هل ") + value_text + String(" عدد أولي؟ أجب بـ 'yes' أو 'no'.")
+    if language == String("hi"):
+        return String("क्या ") + value_text + String(" एक अभाज्य संख्या है? 'yes' या 'no' में उत्तर दें।")
+    if language == String("sw"):
+        return String("Je, ") + value_text + String(" ni nambari tasa? Jibu 'yes' au 'no'.")
+    raise Error("_format_prime_check_question: unsupported language")
+
+
+fn _format_compare_question(
+    left: Int, right: Int, language: String
+) raises -> String:
+    var left_text = String(left)
+    var right_text = String(right)
+    if language == String("en"):
+        return String("Which is larger, ") + left_text + String(" or ") + right_text + String("? Answer with the larger number, or 'equal' if they are equal.")
+    if language == String("ko"):
+        return left_text + String("과(와) ") + right_text + String(" 중 어느 것이 더 큰가요? 더 큰 수로 답하거나 같으면 'equal'로 답하세요.")
+    if language == String("ja"):
+        return left_text + String(" と ") + right_text + String(" のどちらが大きいですか? 大きい数字、または等しければ 'equal' と答えてください。")
+    if language == String("zh"):
+        return left_text + String(" 和 ") + right_text + String(" 哪个大? 用较大的数字回答,相等则回答 'equal'。")
+    if language == String("es"):
+        return String("¿Cuál es mayor, ") + left_text + String(" o ") + right_text + String("? Responda con el número mayor, o 'equal' si son iguales.")
+    if language == String("fr"):
+        return String("Lequel est plus grand, ") + left_text + String(" ou ") + right_text + String(" ? Répondez par le plus grand, ou 'equal' s'ils sont égaux.")
+    if language == String("de"):
+        return String("Was ist größer, ") + left_text + String(" oder ") + right_text + String("? Antworten Sie mit der größeren Zahl oder 'equal'.")
+    if language == String("ru"):
+        return String("Что больше, ") + left_text + String(" или ") + right_text + String("? Ответьте большим числом или 'equal'.")
+    if language == String("ar"):
+        return String("أيهما أكبر، ") + left_text + String(" أم ") + right_text + String("؟ أجب بالرقم الأكبر أو 'equal'.")
+    if language == String("hi"):
+        return left_text + String(" और ") + right_text + String(" में से कौन बड़ा है? बड़ी संख्या या 'equal' में उत्तर दें।")
+    if language == String("sw"):
+        return String("Ni ipi kubwa, ") + left_text + String(" au ") + right_text + String("? Jibu kwa nambari kubwa zaidi au 'equal' ikiwa sawa.")
+    raise Error("_format_compare_question: unsupported language")
+
+
+fn _format_factorial_question(value: Int, language: String) raises -> String:
+    var value_text = String(value)
+    if language == String("en"):
+        return String("What is ") + value_text + String("! (factorial)? Answer with a number only.")
+    if language == String("ko"):
+        return value_text + String("! (팩토리얼) 은? 숫자만 답하세요.")
+    if language == String("ja"):
+        return value_text + String("! (階乗) は? 数字のみで答えてください。")
+    if language == String("zh"):
+        return value_text + String(" 的阶乘是多少? 只回答数字。")
+    if language == String("es"):
+        return String("¿Cuánto es ") + value_text + String("! (factorial)? Responda solo con un número.")
+    if language == String("fr"):
+        return String("Combien font ") + value_text + String(" ! (factorielle) ? Répondez par un nombre.")
+    if language == String("de"):
+        return String("Was ist ") + value_text + String("! (Fakultät)? Antworten Sie nur mit einer Zahl.")
+    if language == String("ru"):
+        return String("Чему равен ") + value_text + String("! (факториал)? Ответьте только числом.")
+    if language == String("ar"):
+        return String("ما قيمة ") + value_text + String("! (مضروب)؟ أجب برقم فقط.")
+    if language == String("hi"):
+        return value_text + String("! (क्रमगुणित) क्या है? केवल संख्या में उत्तर दें।")
+    if language == String("sw"):
+        return value_text + String("! (faktoria) ni ngapi? Jibu kwa nambari tu.")
+    raise Error("_format_factorial_question: unsupported language")
+
+
+fn _format_number_to_word_question(value: Int, language: String) raises -> String:
+    var value_text = String(value)
+    if language == String("en"):
+        return String("Write the number ") + value_text + String(" as an English word.")
+    if language == String("ko"):
+        return String("숫자 ") + value_text + String("을(를) 한국어로 쓰면? (한자어 기준)")
+    if language == String("ja"):
+        return String("数字 ") + value_text + String(" を漢字一文字で書くと?")
+    if language == String("zh"):
+        return String("数字 ") + value_text + String(" 用汉字怎么写?")
+    if language == String("es"):
+        return String("Escribe el número ") + value_text + String(" en palabras en español.")
+    if language == String("fr"):
+        return String("Écrivez le nombre ") + value_text + String(" en toutes lettres en français.")
+    if language == String("de"):
+        return String("Schreibe die Zahl ") + value_text + String(" als deutsches Wort.")
+    if language == String("ru"):
+        return String("Напишите число ") + value_text + String(" словом по-русски.")
+    if language == String("ar"):
+        return String("اكتب الرقم ") + value_text + String(" بالكلمات العربية.")
+    if language == String("hi"):
+        return String("संख्या ") + value_text + String(" को हिन्दी शब्दों में लिखें।")
+    if language == String("sw"):
+        return String("Andika nambari ") + value_text + String(" kwa neno la Kiswahili.")
+    raise Error("_format_number_to_word_question: unsupported language")
+
+
+fn _format_word_to_number_question(word: String, language: String) raises -> String:
+    if language == String("en"):
+        return String("What number does the word '") + word + String("' represent? Answer with a number only.")
+    if language == String("ko"):
+        return String("'") + word + String("'은(는) 숫자로 얼마인가요? 숫자만 답하세요.")
+    if language == String("ja"):
+        return String("「") + word + String("」は数字でいくつですか? 数字のみで答えてください。")
+    if language == String("zh"):
+        return String("「") + word + String("」用阿拉伯数字表示是多少? 只回答数字。")
+    if language == String("es"):
+        return String("¿Qué número representa la palabra '") + word + String("'? Responda solo con un número.")
+    if language == String("fr"):
+        return String("Quel nombre représente le mot '") + word + String("' ? Répondez par un nombre.")
+    if language == String("de"):
+        return String("Welche Zahl stellt das Wort '") + word + String("' dar? Antworten Sie nur mit einer Zahl.")
+    if language == String("ru"):
+        return String("Какое число обозначает слово '") + word + String("'? Ответьте только числом.")
+    if language == String("ar"):
+        return String("ما الرقم الذي تمثله كلمة '") + word + String("'؟ أجب برقم فقط.")
+    if language == String("hi"):
+        return String("शब्द '") + word + String("' किस संख्या को दर्शाता है? केवल संख्या में उत्तर दें।")
+    if language == String("sw"):
+        return String("Neno '") + word + String("' linawakilisha nambari gani? Jibu kwa nambari tu.")
+    raise Error("_format_word_to_number_question: unsupported language")
+
+
 fn generate_addition_example(language: String) raises -> VerifiableExample:
     var left = Int(random_si64(0, 99))
     var right = Int(random_si64(0, 99))
@@ -1340,6 +1573,78 @@ fn generate_multiplication_example(language: String) raises -> VerifiableExample
     var variant = pick_random_variant(multiplication_variants(language))
     var filled = fill_binary_variant(variant, left, right, result)
     return VerifiableExample(filled[0], filled[1])
+
+
+fn generate_division_example(language: String) raises -> VerifiableExample:
+    var right = Int(random_si64(1, 12))
+    var left = Int(random_si64(0, 99))
+    var quotient = divide_quotient(left, right)
+    var question = _format_division_question(left, right, language)
+    return VerifiableExample(question, String(quotient))
+
+
+fn generate_modulo_example(language: String) raises -> VerifiableExample:
+    var right = Int(random_si64(2, 12))
+    var left = Int(random_si64(0, 99))
+    var remainder = divide_remainder(left, right)
+    var question = _format_modulo_question(left, right, language)
+    return VerifiableExample(question, String(remainder))
+
+
+fn generate_even_odd_example(language: String) raises -> VerifiableExample:
+    var value = Int(random_si64(0, 99))
+    var answer = String("yes") if is_even(value) else String("no")
+    var question = _format_even_odd_question(value, language)
+    return VerifiableExample(question, answer)
+
+
+fn generate_prime_check_example(language: String) raises -> VerifiableExample:
+    var value = Int(random_si64(2, 50))
+    var answer = String("yes") if is_prime(value) else String("no")
+    var question = _format_prime_check_question(value, language)
+    return VerifiableExample(question, answer)
+
+
+fn generate_number_compare_example(
+    language: String,
+) raises -> VerifiableExample:
+    var left = Int(random_si64(0, 99))
+    var right = Int(random_si64(0, 99))
+    var order = compare(left, right)
+    var answer: String
+    if order == 0:
+        answer = String("equal")
+    elif order > 0:
+        answer = String(left)
+    else:
+        answer = String(right)
+    var question = _format_compare_question(left, right, language)
+    return VerifiableExample(question, answer)
+
+
+fn generate_factorial_example(language: String) raises -> VerifiableExample:
+    var value = Int(random_si64(0, 7))
+    var result = factorial(value)
+    var question = _format_factorial_question(value, language)
+    return VerifiableExample(question, String(result))
+
+
+fn generate_number_to_word_example(
+    language: String,
+) raises -> VerifiableExample:
+    var value = Int(random_si64(0, 10))
+    var word = number_to_word(language, value)
+    var question = _format_number_to_word_question(value, language)
+    return VerifiableExample(question, word)
+
+
+fn generate_word_to_number_example(
+    language: String,
+) raises -> VerifiableExample:
+    var value = Int(random_si64(0, 10))
+    var word = number_to_word(language, value)
+    var question = _format_word_to_number_question(word, language)
+    return VerifiableExample(question, String(value))
 
 
 fn generate_digit_sum_example(language: String) raises -> VerifiableExample:

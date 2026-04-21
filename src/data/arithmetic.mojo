@@ -121,3 +121,45 @@ fn subtract(left: Int, right: Int) -> Int:
 
 fn multiply(left: Int, right: Int) -> Int:
     return left * right
+
+
+fn divide_quotient(dividend: Int, divisor: Int) -> Int:
+    return dividend // divisor
+
+
+fn divide_remainder(dividend: Int, divisor: Int) -> Int:
+    return dividend % divisor
+
+
+fn is_even(value: Int) -> Bool:
+    return value % 2 == 0
+
+
+fn is_prime(value: Int) -> Bool:
+    if value < 2:
+        return False
+    if value == 2:
+        return True
+    if value % 2 == 0:
+        return False
+    var candidate = 3
+    while candidate * candidate <= value:
+        if value % candidate == 0:
+            return False
+        candidate += 2
+    return True
+
+
+fn factorial(value: Int) -> Int:
+    var result = 1
+    for factor in range(2, value + 1):
+        result *= factor
+    return result
+
+
+fn compare(left: Int, right: Int) -> Int:
+    if left < right:
+        return -1
+    if left > right:
+        return 1
+    return 0
