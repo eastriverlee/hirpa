@@ -1,0 +1,23 @@
+# Phase 0 manifest — broad multilingual verifiable-task mix for
+# autoencoder / MLE warm-up. Weights are relative (normalized at
+# sampling time). Covers the 11 supported languages via the
+# language-specific random dispatchers plus a heavy arithmetic slice.
+#
+# Columns: weight<TAB>task_name<TAB>language_code (empty for agnostic)
+0.18	ascii_random	
+0.10	korean_random	ko
+0.10	japanese_random	ja
+0.08	european_random	es
+0.08	european_random	fr
+0.05	european_random	de
+0.06	russian_random	ru
+0.05	chinese_count	zh
+0.05	arabic_strip_harakat	ar
+0.05	hindi_letter_count	hi
+0.04	swahili_random	sw
+0.04	arithmetic_random	en
+0.03	arithmetic_random	ko
+0.03	arithmetic_random	ja
+0.03	arithmetic_random	zh
+0.02	arithmetic_random	es
+0.01	arithmetic_random	fr

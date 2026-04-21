@@ -65,6 +65,7 @@ def build_config(
     vocab_size: int,
     batch_size: int,
     learning_rate: float,
+    initialization_scale: float,
 ) -> HIRPAConfig:
     return HIRPAConfig(
         slot_dimension=slot_dimension,
@@ -72,6 +73,7 @@ def build_config(
         batch_size=batch_size,
         vocab_size=vocab_size,
         learning_rate=learning_rate,
+        initialization_scale=initialization_scale,
     )
 
 
@@ -101,6 +103,7 @@ def train_phase0(
     eval_every: int,
     checkpoint_every: int,
     device_preference: str,
+    initialization_scale: float,
 ) -> None:
     device = select_device(device_preference)
     print(f"device: {device}")
@@ -116,6 +119,7 @@ def train_phase0(
             vocab_size=vocab_size,
             batch_size=batch_size,
             learning_rate=learning_rate,
+            initialization_scale=initialization_scale,
         )
 
     model = BaseHIRPA(config).to(device)
@@ -238,6 +242,7 @@ def main() -> None:
     parser.add_argument("--slot-count", type=int, default=8)
     parser.add_argument("--vocab-size", type=int, default=2048)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
+    parser.add_argument("--initialization-scale", type=float, default=0.3)
     parser.add_argument("--warmup-steps", type=int, default=100)
     parser.add_argument("--eval-fraction", type=float, default=0.1)
     parser.add_argument("--eval-every", type=int, default=500)
@@ -262,6 +267,7 @@ def main() -> None:
         eval_every=arguments.eval_every,
         checkpoint_every=arguments.checkpoint_every,
         device_preference=arguments.device,
+        initialization_scale=arguments.initialization_scale,
     )
 
 
