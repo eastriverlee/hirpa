@@ -72,6 +72,8 @@ s_i^t &= w^{\text{gate}}_i \cdot h_i^t \in \mathbb{R}
 
 $$m^t = \sigma\bigl(f_{\text{mod}}(\|\text{errors}\|,\ \text{global\_context})\bigr) \in \mathbb{R}$$
 
+`errors` 항은 §4.7의 Free-Energy 목적함수 ($L_{\text{surprise}} = \|\text{errors}^t\|^2$)에도 직접 들어감 — $\text{Pred}_i$가 CE downstream이 아니라 loss에서 바로 gradient를 받음.
+
 **Gate** (기본 + 턴 길이 비례, $T_{\text{ref}} = 128$):
 
 $$\begin{aligned}
@@ -328,6 +330,28 @@ step 50000+: 안정화
 | BPTT depth (outer) | 16 turns | truncated |
 | Gradient clip | 1.0 global, H_i 10.0 | |
 | Sleep 주기 | 매 1000 step, 100-turn replay | |
+| `λ_surprise` | 0.0 → 0.1 ramp | Free-Energy 보조항 가중치 (§4.7) |
+
+### 4.7 Free-Energy Objective (surprise 최소화)
+
+Supervised CE loss 외에, **react() 에피소드 전체의 prediction error 적분**을 명시적으로 최소화. 외부 reward 채널이 아니라 Free Energy Principle 프레이밍 — "뇌의 보상 체계" 공백을 별도 dopamine 모듈 없이 채움: 기존 PC errors가 **곧 보상 신호**.
+
+$$L_{\text{total}} = \sum_{t=1}^{T} \left( \text{CE}(x^{t+1}, \hat{x}^{t+1}) + \lambda_{\text{surprise}} \cdot \|\text{errors}^t\|^2 \right)$$
+
+- **CE 항** — 자연어의 본질적 엔트로피가 "환경 제공 unpredictability" 역할. `Pred_i = I`로 수렴하는 trivial 해를 막음 (DishBrain의 miss-시-Poisson-noise와 동형).
+- **$\|\text{errors}^t\|^2$ 항** — `Pred_i`에 직접 gradient. 내부 surprise가 neuromod input뿐 아니라 명시적 학습 타겟이 됨.
+- **턴 적분** — "최대한 오래 최소한으로"의 operational form. 여러 react iteration에서 안정 attractor로 수렴 유도.
+
+**Ramp schedule**: Phase 0/1 동안 $\lambda_{\text{surprise}} = 0$ (predictor 안정화 위해 CE 우선), Phase 2 중반까지 ~0.1로 증가.
+
+**기존 아키텍처와의 연결** (볼트온 아님 — 이미 있는 경로들을 FEP 목적으로 통합):
+- `m^t`가 이미 `||errors||`로 스케일 → plasticity rate.
+- Halt head에 `β · (1 - ||errors||/threshold)` 추가해서 low surprise → halt bias 고려.
+- Sleep `α` (fast→slow distillation)를 에피소드 누적 surprise로 modulate 고려.
+
+**위험**: $\lambda$가 너무 크면 predictor 조기 collapse; surprise가 halt를 너무 강하게 당기면 reasoning depth 감소; 입력 무시하고 stable attractor에만 머무르는 catatonic failure mode. 마지막은 §2.8 Belief Stratification이 일부 방어, ablation으로 검증 필요.
+
+자세한 rationale / credit-assignment / DishBrain (Kagan et al. 2022) 관계는 `ideas/free-energy-objective.md` 참조.
 
 ---
 
@@ -741,6 +765,7 @@ MAX (Modular v25.x / Mojo 0.26.x 기준)는 명시적으로 추론 전용 — au
 - `ideas/architecture-memory-array.md` — 메모리 primitive 수식
 - `ideas/architecture-fractal-recursive.md` — 프랙탈 설계
 - `ideas/architecture-brain-inspired.md` — PC/Hebbian/Neuromod/Sleep
+- `ideas/free-energy-objective.md` — surprise 최소화 통합 training objective (보상 체계)
 - `ideas/scale-dimensions-d-and-N.md` — d=1024, N=8 근거
 - `ideas/dialogue-as-primitive.md` — 대화 기본 설계
 - `ideas/pretrain-from-scratch-gan-like.md` — 경로 Y 방향

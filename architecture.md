@@ -72,6 +72,8 @@ s_i^t &= w^{\text{gate}}_i \cdot h_i^t \in \mathbb{R}
 
 $$m^t = \sigma\bigl(f_{\text{mod}}(\|\text{errors}\|,\ \text{global\_context})\bigr) \in \mathbb{R}$$
 
+The `errors` term also feeds the surprise-minimization objective of §4.7 (Free-Energy-style $L_{\text{surprise}} = \|\text{errors}^t\|^2$), so $\text{Pred}_i$ receives gradient signal directly, not only through downstream CE loss.
+
 **Gate** (base $+$ turn-length scaling, $T_{\text{ref}} = 128$):
 
 $$\begin{aligned}
@@ -328,6 +330,28 @@ score = MLP(combined)                                           # scalar, linear
 | BPTT depth (outer) | 16 turns | truncated |
 | Gradient clip | 1.0 global, H_i 10.0 | |
 | Sleep cadence | every 1000 steps, 100-turn replay | |
+| `λ_surprise` | 0.0 → 0.1 ramp | Free-Energy auxiliary weight (§4.7) |
+
+### 4.7 Free-Energy Objective (surprise minimization)
+
+Beyond the supervised CE loss, the training objective explicitly minimizes cumulative prediction error over the `react()` episode — a Free Energy Principle framing rather than an external reward channel. This fills the "brain reward system" gap without bolting on a separate dopamine module: the existing PC errors **are** the reward signal.
+
+$$L_{\text{total}} = \sum_{t=1}^{T} \left( \text{CE}(x^{t+1}, \hat{x}^{t+1}) + \lambda_{\text{surprise}} \cdot \|\text{errors}^t\|^2 \right)$$
+
+- **CE term** — natural language's intrinsic entropy is the "environmental unpredictability" that prevents the trivial `Pred_i = I` collapse (DishBrain's Poisson-noise-on-miss analog).
+- **$\|\text{errors}^t\|^2$ term** — direct gradient to `Pred_i`, making internal surprise an explicit target rather than just a neuromodulator input.
+- **Sum over turns** — "maximally long, minimally surprising" operationalized. Encourages the model to settle into stable attractors across react iterations.
+
+**Ramp schedule**: $\lambda_{\text{surprise}}$ starts at 0 during Phase 0/1 (let CE dominate so predictors initialize sanely), ramps to ~0.1 by mid-Phase 2.
+
+**Downstream couplings** (already in the architecture, now unified under the FEP objective):
+- `m^t` modulation already scales with `||errors||` → plasticity rate.
+- Halt head can include `β · (1 - ||errors||/threshold)` so low surprise biases halt.
+- Sleep `α` (fast→slow distillation rate) can be modulated by the episode's cumulative surprise trace.
+
+**Risks**: trivial-predictor collapse if $\lambda$ too high too early; premature halt if surprise drives halt too strongly; catatonic stability (model ignores input to stay in low-surprise attractor). §2.8 Belief Stratification partially defends the last case; ablation experiments will verify.
+
+See `ideas/free-energy-objective.md` for the fuller rationale, credit-assignment options, and the relationship to DishBrain (Kagan et al. 2022).
 
 ---
 
@@ -761,6 +785,7 @@ This document is a top-level summary. For details, see the idea files:
 - `ideas/architecture-memory-array.md` — memory primitive equations
 - `ideas/architecture-fractal-recursive.md` — fractal design
 - `ideas/architecture-brain-inspired.md` — PC/Hebbian/Neuromod/Sleep
+- `ideas/free-energy-objective.md` — unified surprise-minimization training objective (reward system)
 - `ideas/scale-dimensions-d-and-N.md` — rationale for d=1024, N=8
 - `ideas/dialogue-as-primitive.md` — dialogue-as-primitive design
 - `ideas/pretrain-from-scratch-gan-like.md` — path-Y direction
