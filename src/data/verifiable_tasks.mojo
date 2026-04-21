@@ -86,6 +86,13 @@ from src.data.arithmetic import (
     subtract,
     sum_of_digits,
 )
+from src.data.prompt_variants import (
+    addition_variants,
+    fill_binary_variant,
+    multiplication_variants,
+    pick_random_variant,
+    subtraction_variants,
+)
 from src.data.formatting import (
     IsoDate,
     days_in_month,
@@ -1243,24 +1250,27 @@ fn generate_addition_example(language: String) raises -> VerifiableExample:
     var left = Int(random_si64(0, 99))
     var right = Int(random_si64(0, 99))
     var result = add(left, right)
-    var question = _format_binary_operation_question(left, right, String("+"), language)
-    return VerifiableExample(question, String(result))
+    var variant = pick_random_variant(addition_variants(language))
+    var filled = fill_binary_variant(variant, left, right, result)
+    return VerifiableExample(filled[0], filled[1])
 
 
 fn generate_subtraction_example(language: String) raises -> VerifiableExample:
     var left = Int(random_si64(0, 99))
     var right = Int(random_si64(0, left))  # prevent negative
     var result = subtract(left, right)
-    var question = _format_binary_operation_question(left, right, String("-"), language)
-    return VerifiableExample(question, String(result))
+    var variant = pick_random_variant(subtraction_variants(language))
+    var filled = fill_binary_variant(variant, left, right, result)
+    return VerifiableExample(filled[0], filled[1])
 
 
 fn generate_multiplication_example(language: String) raises -> VerifiableExample:
     var left = Int(random_si64(0, 12))
     var right = Int(random_si64(0, 12))
     var result = multiply(left, right)
-    var question = _format_binary_operation_question(left, right, String("×"), language)
-    return VerifiableExample(question, String(result))
+    var variant = pick_random_variant(multiplication_variants(language))
+    var filled = fill_binary_variant(variant, left, right, result)
+    return VerifiableExample(filled[0], filled[1])
 
 
 fn generate_digit_sum_example(language: String) raises -> VerifiableExample:

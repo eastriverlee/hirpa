@@ -342,12 +342,26 @@ def test_supported_language_codes_has_eleven() raises:
     assert_true(len(codes) == 11)
 
 
+def _extract_digits_as_int(text: String) raises -> Int:
+    var bytes = text.as_bytes()
+    var result = 0
+    var any_digit_seen = False
+    for byte_index in range(len(bytes)):
+        var byte_value = bytes[byte_index]
+        if byte_value >= UInt8(ord("0")) and byte_value <= UInt8(ord("9")):
+            result = result * 10 + Int(byte_value - UInt8(ord("0")))
+            any_digit_seen = True
+        elif any_digit_seen:
+            break
+    return result
+
+
 def test_generated_addition_answer_equals_sum() raises:
     seed(52)
     for _ in range(16):
         var example = generate_addition_example(String("en"))
         assert_true(len(example.answer.as_bytes()) > 0)
-        var answer_value = atol(example.answer)
+        var answer_value = _extract_digits_as_int(example.answer)
         assert_true(answer_value >= 0)
         assert_true(answer_value <= 200)
 
@@ -356,7 +370,7 @@ def test_generated_subtraction_answer_is_nonnegative() raises:
     seed(53)
     for _ in range(16):
         var example = generate_subtraction_example(String("ko"))
-        var answer_value = atol(example.answer)
+        var answer_value = _extract_digits_as_int(example.answer)
         assert_true(answer_value >= 0)
 
 
@@ -364,7 +378,7 @@ def test_generated_multiplication_answer_within_range() raises:
     seed(54)
     for _ in range(16):
         var example = generate_multiplication_example(String("ja"))
-        var answer_value = atol(example.answer)
+        var answer_value = _extract_digits_as_int(example.answer)
         assert_true(answer_value >= 0)
         assert_true(answer_value <= 144)
 
@@ -422,7 +436,7 @@ def test_all_supported_languages_produce_addition_example() raises:
     for language_index in range(len(codes)):
         var example = generate_addition_example(String(codes[language_index]))
         assert_true(len(example.question.as_bytes()) > 0)
-        var answer_value = atol(example.answer)
+        var answer_value = _extract_digits_as_int(example.answer)
         assert_true(answer_value >= 0)
 
 
@@ -432,6 +446,48 @@ def test_random_multilingual_arithmetic_covers_language_variety() raises:
         var example = generate_random_multilingual_arithmetic_example()
         assert_true(len(example.question.as_bytes()) > 0)
         assert_true(len(example.answer.as_bytes()) > 0)
+
+
+def test_addition_prompt_variants_are_actually_varied() raises:
+    """Sample many Korean addition examples and expect several distinct prompts."""
+    seed(62)
+    var distinct_prompts = List[String]()
+    for _ in range(32):
+        var example = generate_addition_example(String("ko"))
+        var already_known = False
+        for known_index in range(len(distinct_prompts)):
+            if distinct_prompts[known_index] == example.question:
+                already_known = True
+                break
+        if not already_known:
+            distinct_prompts.append(String(example.question))
+    # 3 variants × random numeric content → expect ≥ 3 distinct prompts
+    # but the same variant with same numbers could repeat, so just check ≥ 2
+    assert_true(len(distinct_prompts) >= 3)
+
+
+def test_addition_answer_varies_between_bare_and_sentence() raises:
+    """Some variants return '12', others '12입니다.', others '답은 12입니다.' etc."""
+    seed(63)
+    var saw_bare_number = False
+    var saw_sentence = False
+    for _ in range(32):
+        var example = generate_addition_example(String("ko"))
+        var bytes = example.answer.as_bytes()
+        # bare = all digits; sentence = contains non-digit non-ASCII chars
+        var only_digits = True
+        for byte_index in range(len(bytes)):
+            var value = bytes[byte_index]
+            var is_digit = value >= UInt8(ord("0")) and value <= UInt8(ord("9"))
+            if not is_digit:
+                only_digits = False
+                break
+        if only_digits:
+            saw_bare_number = True
+        else:
+            saw_sentence = True
+    assert_true(saw_bare_number)
+    assert_true(saw_sentence)
 
 
 def test_generated_zero_pad_answer_has_expected_width() raises:
@@ -1063,6 +1119,8 @@ def main() raises:
     suite.test[test_generated_digit_max_and_min_single_digit_answer]()
     suite.test[test_all_supported_languages_produce_addition_example]()
     suite.test[test_random_multilingual_arithmetic_covers_language_variety]()
+    suite.test[test_addition_prompt_variants_are_actually_varied]()
+    suite.test[test_addition_answer_varies_between_bare_and_sentence]()
     suite.test[test_generated_zero_pad_answer_has_expected_width]()
     suite.test[test_all_languages_produce_zero_pad_example]()
     suite.test[test_generated_localized_date_answer_is_nonempty]()
