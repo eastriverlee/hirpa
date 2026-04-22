@@ -137,6 +137,114 @@ def sample_from_checkpoint(
     return completed.stdout
 
 
+@app.function(
+    image=image,
+    gpu="a10g",
+    timeout=3600,
+    volumes={"/vol": checkpoint_volume},
+)
+def sweep_one(
+    tag: str,
+    max_steps: int,
+    batch_size: int,
+    chunks_per_window: int,
+    chunk_size: int,
+    learning_rate: float,
+    warmup_steps: int,
+) -> str:
+    """One config within the sweep. Writes checkpoint to
+    `/vol/phase1_fractal_sweep/<tag>` and returns the last couple of
+    eval + train log lines for the caller to parse into a table."""
+    import os
+    import shutil
+    import subprocess
+
+    os.makedirs("/app/data/real", exist_ok=True)
+    corpus_path = "/app/data/real/en.txt"
+    if not os.path.exists(corpus_path):
+        subprocess.run([
+            "python", "/app/scripts/download_real_corpora.py",
+            "--output-dir", "/app/data/real",
+            "--max-docs-per-language", "5000",
+        ], check=True)
+
+    run_directory = f"/vol/phase1_fractal_sweep/{tag}"
+    if os.path.exists(run_directory):
+        shutil.rmtree(run_directory)
+    os.makedirs(run_directory, exist_ok=True)
+
+    command = [
+        "python", "/app/scripts/train_phase1_fractal.py",
+        "--corpus", corpus_path,
+        "--checkpoint-dir", run_directory,
+        "--keep-last-local", "1",
+        "--max-steps", str(max_steps),
+        "--batch-size", str(batch_size),
+        "--chunks-per-window", str(chunks_per_window),
+        "--chunk-size", str(chunk_size),
+        "--slot-dimension", "1024",
+        "--slot-count", "8",
+        "--vocab-size", "34500",
+        "--initialization-scale", "0.05",
+        "--learning-rate", str(learning_rate),
+        "--warmup-steps", str(warmup_steps),
+        "--eval-every", str(max_steps // 4),
+        "--checkpoint-every", str(max_steps),
+        "--device", "cuda",
+        "--separate-outer-inner",
+    ]
+    subprocess_env = {**os.environ, "PYTHONPATH": "/app"}
+    completed = subprocess.run(
+        command, check=False, env=subprocess_env,
+        capture_output=True, text=True,
+    )
+    checkpoint_volume.commit()
+
+    output_lines = completed.stdout.splitlines()
+    step_lines = [line for line in output_lines if line.startswith("step ")]
+    eval_lines = [line for line in output_lines if "[eval @" in line]
+    saw_nan = any("nan" in line for line in step_lines)
+    summary_lines = step_lines[-1:] + eval_lines[-1:]
+    header = f"=== {tag} :: nan={saw_nan} ==="
+    return "\n".join([header, *summary_lines])
+
+
+@app.local_entrypoint()
+def sweep(max_steps: int = 800) -> None:
+    """Run a small grid of configs sequentially, print a table."""
+    configurations = [
+        ("baseline_lr3e5_bs4_cpw8_cs8",   max_steps, 4,  8,  8, 3e-5, 100),
+        ("lr5e5_bs4_cpw8_cs8",            max_steps, 4,  8,  8, 5e-5, 100),
+        ("lr1e4_bs4_cpw8_cs8",            max_steps, 4,  8,  8, 1e-4, 100),
+        ("bs8_lr3e5_cpw8_cs8",            max_steps, 8,  8,  8, 3e-5, 100),
+        ("bs16_lr1e4_cpw8_cs8",           max_steps, 16, 8,  8, 1e-4, 200),
+        ("cpw16_lr3e5_bs4_cs8",           max_steps, 4,  16, 8, 3e-5, 100),
+        ("cpw16_cs4_lr5e5_bs4",           max_steps, 4,  16, 4, 5e-5, 100),
+    ]
+    print(f"Sweep: {len(configurations)} configs × {max_steps} steps each")
+    results: list[str] = []
+    for (
+        tag, steps, batch_size, chunks_per_window, chunk_size,
+        learning_rate, warmup_steps,
+    ) in configurations:
+        print(f"\n>>> {tag}")
+        summary = sweep_one.remote(
+            tag=tag,
+            max_steps=steps,
+            batch_size=batch_size,
+            chunks_per_window=chunks_per_window,
+            chunk_size=chunk_size,
+            learning_rate=learning_rate,
+            warmup_steps=warmup_steps,
+        )
+        print(summary)
+        results.append(summary)
+    print("\n\n=== SWEEP RESULTS ===")
+    for summary in results:
+        print(summary)
+        print()
+
+
 @app.local_entrypoint()
 def sample(
     prompt: str = "Once upon a time",
