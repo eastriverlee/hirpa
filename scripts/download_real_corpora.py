@@ -43,9 +43,14 @@ import urllib.request
 from typing import Iterable, Iterator
 
 
-TINY_STORIES_URL = (
+TINY_STORIES_VALID_URL = (
     "https://huggingface.co/datasets/roneneldan/TinyStories"
     "/resolve/main/TinyStoriesV2-GPT4-valid.txt"
+)
+
+TINY_STORIES_TRAIN_URL = (
+    "https://huggingface.co/datasets/roneneldan/TinyStories"
+    "/resolve/main/TinyStoriesV2-GPT4-train.txt"
 )
 
 
@@ -111,21 +116,38 @@ def write_documents(
 def download_tinystories_english(
     output_path: str,
     max_documents: int,
-    max_bytes: int = 4 * 1024 * 1024,
+    max_bytes: int,
+    use_train_split: bool,
 ) -> int:
-    raw_lines = stream_lines_from_url(TINY_STORIES_URL, max_bytes)
+    source_url = (
+        TINY_STORIES_TRAIN_URL if use_train_split else TINY_STORIES_VALID_URL
+    )
+    raw_lines = stream_lines_from_url(source_url, max_bytes)
     documents = document_boundary_parse(raw_lines, document_separator="<|endoftext|>")
-    return write_documents(documents, output_path, max_documents, TINY_STORIES_URL)
+    return write_documents(documents, output_path, max_documents, source_url)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", default="data/real")
     parser.add_argument("--max-docs-per-language", type=int, default=500)
+    parser.add_argument(
+        "--max-bytes", type=int, default=4 * 1024 * 1024,
+        help="cap on bytes fetched from the CDN per language source",
+    )
+    parser.add_argument(
+        "--use-train-split", action="store_true",
+        help="fetch the ~2GB training split instead of the ~20MB validation split",
+    )
     args = parser.parse_args()
 
     english_path = os.path.join(args.output_dir, "en.txt")
-    written = download_tinystories_english(english_path, args.max_docs_per_language)
+    written = download_tinystories_english(
+        english_path,
+        args.max_docs_per_language,
+        args.max_bytes,
+        args.use_train_split,
+    )
     print(f"[en] wrote {written} docs → {english_path}")
 
 

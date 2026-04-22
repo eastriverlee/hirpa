@@ -48,22 +48,28 @@ def train_phase1_fractal_remote(
     max_docs: int = 5000,
     fresh_start: bool = False,
     separate_outer_inner: bool = False,
+    corpus_in_volume: str = "",
+    run_subdir: str = "phase1_fractal",
 ) -> None:
     import os
     import shutil
     import subprocess
 
-    os.makedirs("/app/data/real", exist_ok=True)
-    corpus_path = "/app/data/real/en.txt"
-    if not os.path.exists(corpus_path):
-        subprocess.run([
-            "python", "/app/scripts/download_real_corpora.py",
-            "--output-dir", "/app/data/real",
-            "--max-docs-per-language", str(max_docs),
-        ], check=True)
+    if corpus_in_volume:
+        corpus_path = os.path.join("/vol", corpus_in_volume.lstrip("/"))
+        assert os.path.exists(corpus_path), f"corpus {corpus_path} missing"
+    else:
+        os.makedirs("/app/data/real", exist_ok=True)
+        corpus_path = "/app/data/real/en.txt"
+        if not os.path.exists(corpus_path):
+            subprocess.run([
+                "python", "/app/scripts/download_real_corpora.py",
+                "--output-dir", "/app/data/real",
+                "--max-docs-per-language", str(max_docs),
+            ], check=True)
 
-    local_checkpoint_dir = "/vol/phase1_fractal/scratch"
-    mirror_dir = "/vol/phase1_fractal"
+    local_checkpoint_dir = f"/vol/{run_subdir}/scratch"
+    mirror_dir = f"/vol/{run_subdir}"
     os.makedirs(local_checkpoint_dir, exist_ok=True)
 
     latest_snapshot = os.path.join(mirror_dir, "latest")
@@ -294,6 +300,8 @@ def main(
     learning_rate: float = 1e-4,
     fresh_start: bool = False,
     separate_outer_inner: bool = False,
+    corpus_in_volume: str = "",
+    run_subdir: str = "phase1_fractal",
 ) -> None:
     kwargs = {
         "max_steps": max_steps,
@@ -303,6 +311,8 @@ def main(
         "learning_rate": learning_rate,
         "fresh_start": fresh_start,
         "separate_outer_inner": separate_outer_inner,
+        "corpus_in_volume": corpus_in_volume,
+        "run_subdir": run_subdir,
     }
     if gpu != "a10g":
         train_phase1_fractal_remote.with_options(gpu=gpu).remote(**kwargs)
