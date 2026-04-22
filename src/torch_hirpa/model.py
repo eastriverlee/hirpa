@@ -79,12 +79,11 @@ class BaseHIRPA(nn.Module):
 
         self.w_halt = nn.Parameter(torch.empty(config.slot_dimension))
 
-        # RMSNorm scale applied to `cand` before the slot update so the
-        # convex-combination update `(1-g)·v_old + g·cand` keeps slots
-        # bounded across long unrolls. See architecture.md §2.3 note.
-        self.candidate_norm_scale = nn.Parameter(
-            torch.ones(config.slot_count, config.slot_dimension)
-        )
+        # Pre-norm RMSNorms at compute boundaries (architecture.md §2.3-§2.4).
+        # Storage preserves raw magnitude; these normalize read-copies only.
+        self.ln_input = nn.Parameter(torch.ones(config.slot_dimension))
+        self.ln_slot = nn.Parameter(torch.ones(config.slot_dimension))
+        self.ln_output = nn.Parameter(torch.ones(config.slot_dimension))
 
         if config.use_predictive_path:
             # W_pred_i: d × d per slot — predicts v_{i-1} from v_i
@@ -164,17 +163,14 @@ class BaseHIRPA(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         hidden_pre = torch.einsum("nhj,bnj->bnh", self.w_in_per_slot, mlp_inputs)
         hidden = F.silu(hidden_pre)
-        candidates_raw = torch.einsum("ndh,bnh->bnd", self.w_out_per_slot, hidden)
-        candidates = self._rmsnorm_candidates(candidates_raw)
+        candidates = torch.einsum("ndh,bnh->bnd", self.w_out_per_slot, hidden)
         gate_scores = torch.einsum("nh,bnh->bn", self.w_gate_per_slot, hidden)
         return candidates, hidden, gate_scores
 
-    def _rmsnorm_candidates(self, candidates: torch.Tensor) -> torch.Tensor:
-        """Per-slot RMSNorm: bounds `||cand||` so the gated slot update is
-        a contraction. Prevents the activation blow-up that NaNs long
-        BPTT unrolls without touching slot magnitudes directly."""
-        rms = candidates.pow(2).mean(dim=-1, keepdim=True).add(1e-6).sqrt()
-        return candidates / rms * self.candidate_norm_scale
+    def _rmsnorm(self, tensor: torch.Tensor, scale: torch.Tensor) -> torch.Tensor:
+        """RMSNorm along the last dim with a learnable per-dim scale."""
+        rms = tensor.pow(2).mean(dim=-1, keepdim=True).add(1e-6).sqrt()
+        return tensor / rms * scale
 
     def _neuromod_modulation(
         self, errors: torch.Tensor | None, v_0: torch.Tensor
@@ -266,16 +262,26 @@ class BaseHIRPA(nn.Module):
             disabled; updated when enabled; None if Hebbian disabled
             entirely.
         """
+        # Pre-norm at compute boundaries (architecture.md §2.3–§2.4).
+        # Storage (slots, v_0) keeps raw magnitude; normed copies go
+        # into every matmul so activation variance stays bounded across
+        # long autoregressive unrolls.
+        v_0_normed = self._rmsnorm(v_0, self.ln_input)
+        slots_normed = self._rmsnorm(slots, self.ln_slot)
+
         # Path
         if self.config.use_predictive_path:
-            mlp_inputs, errors = self._predictive_path_inputs_and_errors(v_0, slots)
+            mlp_inputs, errors = self._predictive_path_inputs_and_errors(
+                v_0_normed, slots_normed
+            )
         else:
-            mlp_inputs = self._default_path_inputs(v_0, slots)
+            mlp_inputs = self._default_path_inputs(v_0_normed, slots_normed)
             errors = None
 
         candidates, _hidden, gate_scores = self._apply_slot_mlps(mlp_inputs)
 
-        # Modulation
+        # Modulation — uses raw v_0 / errors so ||·|| surprise signal
+        # keeps its magnitude semantics (§2.3 Free-Energy objective).
         if self.config.use_neuromodulation_gate:
             modulation = self._neuromod_modulation(errors, v_0)
         else:
@@ -286,17 +292,25 @@ class BaseHIRPA(nn.Module):
 
         gate = self._compute_gate(gate_scores, modulation, turn_length)
         gate_expanded = gate.unsqueeze(-1)
+        # Slot storage update keeps raw magnitude — §2.8 belief strength.
         new_slots = gate_expanded * candidates + (1.0 - gate_expanded) * slots
 
-        attention_weights = self._compute_attention(v_0, new_slots)
+        # Read uses a fresh normed copy of the updated slots so the Q/K/V
+        # projections see bounded inputs.
+        new_slots_normed = self._rmsnorm(new_slots, self.ln_slot)
+        attention_weights = self._compute_attention(v_0_normed, new_slots_normed)
 
         if self.config.use_hebbian_read and hebbian is not None:
-            values_per_slot = self._hebbian_read(new_slots, hebbian)
-            u_0 = torch.einsum("bn,bnd->bd", attention_weights, values_per_slot)
+            values_per_slot = self._hebbian_read(new_slots_normed, hebbian)
+            u_0_raw = torch.einsum("bn,bnd->bd", attention_weights, values_per_slot)
         else:
-            values = new_slots @ self.w_v
-            u_0 = torch.einsum("bn,bnd->bd", attention_weights, values)
+            values = new_slots_normed @ self.w_v
+            u_0_raw = torch.einsum("bn,bnd->bd", attention_weights, values)
 
+        u_0 = self._rmsnorm(u_0_raw, self.ln_output)
+
+        # Hebbian write uses raw v_0 and raw cand per §2.3 (outer product
+        # on magnitude-carrying storage, not normed copies).
         new_hebbian: torch.Tensor | None
         if self.config.use_hebbian_plasticity and hebbian is not None:
             new_hebbian = self._hebbian_update(hebbian, u_0, v_0, modulation)

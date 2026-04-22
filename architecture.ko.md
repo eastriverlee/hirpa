@@ -68,6 +68,15 @@ h_i^t &= \text{silu}(W^{\text{in}}_i \cdot (\text{error}_{i-1}^t \oplus v_i^t)) 
 s_i^t &= w^{\text{gate}}_i \cdot h_i^t \in \mathbb{R}
 \end{aligned}$$
 
+**Pre-norm (사용 시점에만 정규화, 저장은 원본 유지)**:
+
+$$\begin{aligned}
+\tilde v_0^t &= \text{RMSNorm}_{\text{input}}(v_0^t) \\
+\tilde v_i^t &= \text{RMSNorm}_{\text{slot}}(v_i^t)
+\end{aligned}$$
+
+원본 $v_i^t$는 저장 상태에서 그대로 유지 (§2.8 belief-as-magnitude 보존). $\tilde v_i^t$는 모든 matmul 진입점 (MLP 입력, Q/K/V 투영, decoder)에서만 쓰이는 bounded 읽기용 복사본. 현대 transformer/Mamba의 pre-norm 패턴을 HIRPA의 recurrent state 구조에 적용한 것. (자세한 근거는 §2.4 끝 참고.)
+
 **Neuromodulation** (global 스칼라):
 
 $$m^t = \sigma\bigl(f_{\text{mod}}(\|\text{errors}\|,\ \text{global\_context})\bigr) \in \mathbb{R}$$

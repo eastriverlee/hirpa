@@ -49,6 +49,7 @@ from src.torch_hirpa.embedding import TiedCharacterEmbedding
 from src.torch_hirpa.sequence_dataset import SlidingWindowDataset, collate_sequences
 from src.torch_hirpa.training_step import (
     autoregressive_training_step,
+    build_optimizer,
     cosine_with_warmup_factor,
 )
 
@@ -207,9 +208,10 @@ def train_phase1(
         slot_dimension=config.slot_dimension,
         initialization_scale=config.initialization_scale,
     ).to(device)
-    optimizer = torch.optim.Adam(
-        list(model.parameters()) + list(embedding.parameters()),
-        lr=config.learning_rate,
+    optimizer = build_optimizer(
+        model, embedding,
+        learning_rate=config.learning_rate,
+        weight_decay=0.01,
     )
 
     starting_step = 0

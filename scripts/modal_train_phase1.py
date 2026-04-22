@@ -50,7 +50,7 @@ _IGNORE_PATTERNS = [
 
 image = (
     modal.Image.debian_slim(python_version="3.11")
-    .pip_install("torch==2.4.1", "numpy")
+    .pip_install("torch==2.4.1", "numpy", "safetensors", "packaging")
     .add_local_dir(
         ".", remote_path="/app", copy=True, ignore=_IGNORE_PATTERNS
     )
@@ -70,7 +70,7 @@ checkpoint_volume = modal.Volume.from_name(
 def train_phase1_remote(
     max_steps: int = 5000,
     batch_size: int = 16,
-    window_length: int = 32,
+    window_length: int = 16,
     slot_dimension: int = 1024,
     slot_count: int = 8,
     vocab_size: int = 34500,
@@ -80,6 +80,7 @@ def train_phase1_remote(
     eval_every: int = 500,
     checkpoint_every: int = 500,
     max_docs: int = 5000,
+    fresh_start: bool = False,
 ) -> None:
     import os
     import subprocess
@@ -98,6 +99,9 @@ def train_phase1_remote(
     os.makedirs(local_checkpoint_dir, exist_ok=True)
 
     latest_snapshot = os.path.join(mirror_dir, "latest")
+    if fresh_start and os.path.exists(latest_snapshot):
+        import shutil
+        shutil.rmtree(latest_snapshot)
     resume_from = latest_snapshot if os.path.exists(latest_snapshot) else None
 
     command = [
@@ -122,7 +126,8 @@ def train_phase1_remote(
     if resume_from is not None:
         command.extend(["--resume-from", resume_from])
 
-    subprocess.run(command, check=True)
+    subprocess_env = {**os.environ, "PYTHONPATH": "/app"}
+    subprocess.run(command, check=True, env=subprocess_env)
     checkpoint_volume.commit()
 
 
@@ -132,16 +137,23 @@ def main(
     max_steps: int = 5000,
     batch_size: int = 16,
     learning_rate: float = 5e-5,
+    slot_dimension: int = 1024,
+    vocab_size: int = 34500,
+    initialization_scale: float = 0.05,
+    window_length: int = 16,
+    fresh_start: bool = False,
 ) -> None:
+    kwargs = {
+        "max_steps": max_steps,
+        "batch_size": batch_size,
+        "learning_rate": learning_rate,
+        "slot_dimension": slot_dimension,
+        "vocab_size": vocab_size,
+        "initialization_scale": initialization_scale,
+        "window_length": window_length,
+        "fresh_start": fresh_start,
+    }
     if gpu != "a10g":
-        train_phase1_remote.with_options(gpu=gpu).remote(
-            max_steps=max_steps,
-            batch_size=batch_size,
-            learning_rate=learning_rate,
-        )
+        train_phase1_remote.with_options(gpu=gpu).remote(**kwargs)
     else:
-        train_phase1_remote.remote(
-            max_steps=max_steps,
-            batch_size=batch_size,
-            learning_rate=learning_rate,
-        )
+        train_phase1_remote.remote(**kwargs)

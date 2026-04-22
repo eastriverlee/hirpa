@@ -53,17 +53,26 @@ The same primitive is **shared across two levels with tied weights**:
 
 ### 2.3 Update Rule (per slot $i$, per turn $t$)
 
-**Predictive Coding**:
+**Pre-norm at compute boundaries** (activation-stability primitive, use-time only — storage preserves magnitude):
 
 $$\begin{aligned}
-\text{predicted}_{i-1}^t &= \text{Pred}_i(v_i^t) \\
-\text{error}_{i-1}^t &= v_{i-1}^t - \text{predicted}_{i-1}^t
+\tilde v_0^t &= \text{RMSNorm}_{\text{input}}(v_0^t) \\
+\tilde v_i^t &= \text{RMSNorm}_{\text{slot}}(v_i^t)
+\end{aligned}$$
+
+Raw $v_i^t$ is left untouched in storage so slot magnitude continues to carry belief strength (§2.8). $\tilde v_i^t$ is the bounded read-copy used for every matmul entry (MLP input, $Q/K/V$ projections, decoder). This is the standard pre-norm pattern from modern transformers/Mamba adapted to HIRPA's recurrent-state setting.
+
+**Predictive Coding** (on normed slots):
+
+$$\begin{aligned}
+\text{predicted}_{i-1}^t &= \text{Pred}_i(\tilde v_i^t) \\
+\text{error}_{i-1}^t &= \tilde v_{i-1}^t - \text{predicted}_{i-1}^t
 \end{aligned}$$
 
 **Hidden & candidate (per-slot MLP, shared)**:
 
 $$\begin{aligned}
-h_i^t &= \text{silu}(W^{\text{in}}_i \cdot (\text{error}_{i-1}^t \oplus v_i^t)) \in \mathbb{R}^{2d} \\
+h_i^t &= \text{silu}(W^{\text{in}}_i \cdot (\text{error}_{i-1}^t \oplus \tilde v_i^t)) \in \mathbb{R}^{2d} \\
 \text{cand}_i^t &= W^{\text{out}}_i \cdot h_i^t \in \mathbb{R}^{d} \\
 s_i^t &= w^{\text{gate}}_i \cdot h_i^t \in \mathbb{R}
 \end{aligned}$$
@@ -92,13 +101,18 @@ $$v_i^{t+1} = (1 - g_i^t) \cdot v_i^t + g_i^t \cdot \text{cand}_i^t$$
 ### 2.4 Read (attention with fast weights)
 
 $$\begin{aligned}
-q^t &= W_q \cdot v_0^t \\
-k_i^t &= W_k \cdot v_i^t \\
+q^t &= W_q \cdot \tilde v_0^t \\
+k_i^t &= W_k \cdot \tilde v_i^t \\
 \text{attn}_i^t &= \text{softmax}_i\!\left(\frac{q^t \cdot k_i^t}{\sqrt{d}} + b_i^{\text{read}}\right) \\
-u_0^t &= \sum_i \text{attn}_i^t \cdot \bigl((W_v + H_i^t) \cdot v_i^t\bigr)
+u_0^t &= \text{RMSNorm}_{\text{output}}\!\left( \sum_i \text{attn}_i^t \cdot \bigl((W_v + H_i^t) \cdot \tilde v_i^t\bigr) \right)
 \end{aligned}$$
 
-Monotone $b_i^{\text{read}}$ gives the read a structural preference; the fused $W_v + H_i^t$ combines slow and fast weights.
+Monotone $b_i^{\text{read}}$ gives the read a structural preference; the fused $W_v + H_i^t$ combines slow and fast weights. The output RMSNorm bounds decoder input so tied-embedding logits don't grow unboundedly during autoregressive training.
+
+**Rationale for the three RMSNorms.** HIRPA originally omitted normalization. Empirically, autoregressive training (Phase 1+) is unstable without it: matmul variance cascades through long unrolls even with bounded candidates, weight decay, and soft clips. Three RMSNorms at the compute-boundary entry points — input, slot read-copy, output — give every matmul bounded-variance inputs while leaving the storage state ($v_i^t$, $H_i^t$) untouched. This preserves:
+- §2.8 belief-as-magnitude (raw $v_i^t$ still magnitude-varying)
+- Hebbian outer product on raw $v_{i-1}^t \otimes \text{cand}_i^t$
+- Slot hierarchy via monotone biases (structural, unrelated to activation magnitude)
 
 ### 2.5 Hierarchy Induction (three simultaneous mechanisms)
 

@@ -25,6 +25,38 @@ from src.torch_hirpa.embedding import TiedCharacterEmbedding
 from src.torch_hirpa.model import BaseHIRPA
 
 
+def build_optimizer(
+    model: BaseHIRPA,
+    embedding: TiedCharacterEmbedding,
+    learning_rate: float,
+    weight_decay: float = 0.01,
+) -> torch.optim.Optimizer:
+    """AdamW with weight decay applied only to matrix parameters.
+
+    RMSNorm scales (`ln_input`, `ln_slot`, `ln_output`), gate/read
+    biases, and 1D parameters (`w_halt`, `hebbian_eta_raw_per_slot`,
+    `gate_bias_raw`, `read_bias_raw`, f_mod biases) are excluded from
+    decay — standard practice for these kinds of scaling params where
+    shrinking toward zero would erase the normalization scale.
+    """
+    decayed_parameters = []
+    undecayed_parameters = []
+    for name, parameter in list(model.named_parameters()) + [
+        (f"embedding.{n}", p) for n, p in embedding.named_parameters()
+    ]:
+        if parameter.dim() < 2:
+            undecayed_parameters.append(parameter)
+        else:
+            decayed_parameters.append(parameter)
+    return torch.optim.AdamW(
+        [
+            {"params": decayed_parameters, "weight_decay": weight_decay},
+            {"params": undecayed_parameters, "weight_decay": 0.0},
+        ],
+        lr=learning_rate,
+    )
+
+
 @dataclass
 class StepResult:
     loss_value: float
