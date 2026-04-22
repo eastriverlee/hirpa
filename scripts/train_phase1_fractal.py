@@ -160,6 +160,7 @@ def train_phase1_fractal(
     if resume_from_directory is not None:
         with open(os.path.join(resume_from_directory, "config.json")) as file_handle:
             config_data = json.load(file_handle)
+        config_data.pop("_fractal_shared", None)
         config = HIRPAConfig(**config_data)
     else:
         config = HIRPAConfig(

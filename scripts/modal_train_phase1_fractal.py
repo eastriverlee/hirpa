@@ -29,7 +29,7 @@ checkpoint_volume = modal.Volume.from_name(
 @app.function(
     image=image,
     gpu="a10g",
-    timeout=3600,
+    timeout=21600,
     volumes={"/vol": checkpoint_volume},
 )
 def train_phase1_fractal_remote(
