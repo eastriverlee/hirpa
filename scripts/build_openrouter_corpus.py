@@ -97,8 +97,57 @@ def build_verifiable_record(question: str, answer_text: str) -> str:
     return schema_line + "\n" + question_line + "\n" + answer_line
 
 
-def build_prose_record(story_text: str) -> str:
-    return story_text
+CONTINUATION_TEMPLATES = [
+    'Continue: "{prefix}"',
+    'Finish this story: "{prefix}"',
+    'What comes next? "{prefix}"',
+    'Complete the passage: "{prefix}"',
+    'Continue the text: "{prefix}"',
+]
+
+
+def split_prose_into_continuations(
+    story_text: str,
+    random_source: random.Random,
+    split_points_per_story: int = 3,
+    min_prefix_chars: int = 20,
+    min_completion_chars: int = 30,
+) -> list[tuple[str, str]]:
+    """Carve a story into (prefix, completion) pairs.
+
+    Split points land on word boundaries so the prefix looks like a
+    natural partial sentence. Each split produces one Q/A pair.
+    """
+    story_length = len(story_text)
+    if story_length < min_prefix_chars + min_completion_chars:
+        return []
+    word_boundary_positions = [
+        position for position, character in enumerate(story_text)
+        if character == " "
+        and min_prefix_chars <= position <= story_length - min_completion_chars
+    ]
+    if not word_boundary_positions:
+        return []
+    sample_count = min(split_points_per_story, len(word_boundary_positions))
+    chosen_positions = random_source.sample(word_boundary_positions, sample_count)
+    pairs: list[tuple[str, str]] = []
+    for split_position in chosen_positions:
+        prefix = story_text[:split_position].rstrip()
+        completion = story_text[split_position:].lstrip()
+        pairs.append((prefix, completion))
+    return pairs
+
+
+def build_prose_records(story_text: str, random_source: random.Random) -> list[str]:
+    """Return one or more Q/A continuation records for a single story."""
+    pairs = split_prose_into_continuations(story_text, random_source)
+    records: list[str] = []
+    for prefix, completion in pairs:
+        template = random_source.choice(CONTINUATION_TEMPLATES)
+        question_line = "Q: " + template.format(prefix=prefix)
+        answer_line = "A: " + completion
+        records.append(question_line + "\n" + answer_line)
+    return records
 
 
 def load_verifiable_pairs(path: str) -> list[tuple[str, str]]:
@@ -254,7 +303,11 @@ def main() -> None:
         build_verifiable_record(question, answer)
         for question, answer in verifiable_pairs
     ]
-    prose_records = [build_prose_record(story) for story in prose_lines]
+    prose_random = random.Random(arguments.seed)
+    prose_records: list[str] = []
+    for story in prose_lines:
+        prose_records.extend(build_prose_records(story, prose_random))
+    print(f"expanded to {len(prose_records)} prose continuation pairs")
 
     if dictionary_records:
         merged = interleave_three(
