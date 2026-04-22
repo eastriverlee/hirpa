@@ -801,6 +801,7 @@ This document is a top-level summary. For details, see the idea files:
 - `ideas/architecture-fractal-recursive.md` — fractal design
 - `ideas/architecture-brain-inspired.md` — PC/Hebbian/Neuromod/Sleep
 - `ideas/free-energy-objective.md` — unified surprise-minimization training objective (reward system)
+- `ideas/belief-strength-scalar-channel.md` — deferred option to restore belief influence at attention/read after pre-norm RMSNorms muffled magnitude-based belief
 - `ideas/scale-dimensions-d-and-N.md` — rationale for d=1024, N=8
 - `ideas/dialogue-as-primitive.md` — dialogue-as-primitive design
 - `ideas/pretrain-from-scratch-gan-like.md` — path-Y direction
