@@ -109,6 +109,113 @@ def train_phase1_fractal_remote(
 
 @app.function(
     image=image,
+    gpu="a10g",
+    timeout=180,
+    volumes={"/vol": checkpoint_volume},
+)
+def eval_checkpoint_ppl(
+    checkpoint_subdir: str,
+    corpus_in_volume: str,
+    chunks_per_window: int = 8,
+    chunk_size: int = 8,
+    batch_size: int = 4,
+    max_batches: int = 20,
+) -> str:
+    import json
+    import math
+    import os
+
+    import torch
+    from torch.utils.data import DataLoader, Subset
+
+    os.environ["PYTHONPATH"] = "/app"
+    import sys
+    sys.path.insert(0, "/app")
+    from src.torch_hirpa.checkpoint import load_fractal_checkpoint
+    from src.torch_hirpa.config import HIRPAConfig
+    from src.torch_hirpa.embedding import TiedCharacterEmbedding
+    from src.torch_hirpa.fractal import FractalHIRPA
+    from src.torch_hirpa.sequence_dataset import (
+        ChunkedSlidingWindowDataset, collate_chunk_sequences,
+    )
+
+    device = torch.device("cuda")
+    checkpoint_path = os.path.join("/vol", checkpoint_subdir)
+    corpus_path = os.path.join("/vol", corpus_in_volume)
+
+    with open(os.path.join(checkpoint_path, "config.json")) as handle:
+        raw = json.load(handle)
+    shared_flag = bool(raw.pop("_fractal_shared", True))
+    config = HIRPAConfig(**raw)
+
+    fractal_model = FractalHIRPA(config, shared=shared_flag).to(device)
+    embedding = TiedCharacterEmbedding(
+        vocab_size=config.vocab_size,
+        slot_dimension=config.slot_dimension,
+        initialization_scale=config.initialization_scale,
+    ).to(device)
+    load_fractal_checkpoint(checkpoint_path, fractal_model, embedding)
+    fractal_model.eval()
+    embedding.eval()
+
+    dataset = ChunkedSlidingWindowDataset(
+        corpus_path, chunks_per_window=chunks_per_window, chunk_size=chunk_size,
+    )
+    total = len(dataset)
+    eval_count = max(1, int(total * 0.02))
+    eval_subset = Subset(dataset, list(range(total - eval_count, total)))
+    loader = DataLoader(
+        eval_subset, batch_size=batch_size, shuffle=False,
+        collate_fn=collate_chunk_sequences, drop_last=False,
+    )
+
+    loss_accumulator = 0.0
+    batch_counter = 0
+    with torch.no_grad():
+        for batch_index, batch in enumerate(loader):
+            if batch_index >= max_batches:
+                break
+            input_chunks = batch["input_chunks"].to(device)
+            target_chunks = batch["target_chunks"].to(device)
+            bs, cpw, ks = input_chunks.shape
+            outer_slots = torch.zeros(
+                bs, fractal_model.slot_count, fractal_model.slot_dimension,
+                device=device, dtype=embedding.table.dtype,
+            )
+            batch_loss = 0.0
+            for chunk_index in range(cpw):
+                input_chunk = input_chunks[:, chunk_index, :]
+                target_chunk = target_chunks[:, chunk_index, :]
+                outer_slots, chunk_logits, _ = fractal_model.forward_chunk(
+                    input_chunk, target_chunk, outer_slots, embedding
+                )
+                batch_loss += torch.nn.functional.cross_entropy(
+                    chunk_logits.reshape(-1, chunk_logits.shape[-1]),
+                    target_chunk.reshape(-1),
+                ).item()
+            loss_accumulator += batch_loss / cpw
+            batch_counter += 1
+    mean_loss = loss_accumulator / max(1, batch_counter)
+    return (
+        f"checkpoint={checkpoint_subdir} loss={mean_loss:.4f} "
+        f"ppl={math.exp(mean_loss):.3f} batches={batch_counter}"
+    )
+
+
+@app.local_entrypoint()
+def eval_ppl(
+    checkpoint_subdir: str,
+    corpus_in_volume: str = "corpus/phase1_mixed.txt",
+) -> None:
+    result = eval_checkpoint_ppl.remote(
+        checkpoint_subdir=checkpoint_subdir,
+        corpus_in_volume=corpus_in_volume,
+    )
+    print(result)
+
+
+@app.function(
+    image=image,
     cpu=1,
     timeout=120,
     volumes={"/vol": checkpoint_volume},
