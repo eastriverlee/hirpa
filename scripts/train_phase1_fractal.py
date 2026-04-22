@@ -240,6 +240,9 @@ def train_phase1_fractal(
     running_loss_count = 0
     step = starting_step
     training_start = time.monotonic()
+    nan_rollback_count = 0
+    max_rollback_attempts = 5
+    last_good_directory = os.path.join(checkpoint_directory, "last_good")
 
     while step < max_steps:
         for batch in train_loader:
@@ -253,6 +256,23 @@ def train_phase1_fractal(
                 optimizer,
                 gradient_clip_global=config.gradient_clip_global,
             )
+            if math.isnan(result.loss_value):
+                if os.path.exists(last_good_directory) and nan_rollback_count < max_rollback_attempts:
+                    nan_rollback_count += 1
+                    load_fractal_checkpoint(
+                        last_good_directory, fractal_model, embedding
+                    )
+                    load_training_state(last_good_directory, optimizer, device)
+                    for group in optimizer.param_groups:
+                        group["lr"] = group["lr"] * 0.5
+                    print(
+                        f"step {step}: NaN — rollback #{nan_rollback_count}, "
+                        f"LR halved to "
+                        f"{optimizer.param_groups[0]['lr']:.3e}"
+                    )
+                    continue
+                print(f"step {step}: NaN + rollback exhausted, stopping")
+                break
             scheduler.step()
             running_loss_sum += result.loss_value
             running_loss_count += 1
@@ -291,6 +311,10 @@ def train_phase1_fractal(
                     snapshot_directory, fractal_model, embedding, config
                 )
                 save_training_state(snapshot_directory, optimizer, step)
+                save_fractal_checkpoint(
+                    last_good_directory, fractal_model, embedding, config
+                )
+                save_training_state(last_good_directory, optimizer, step)
                 print(f"checkpoint → {snapshot_directory}")
                 if drive_mirror_directory is not None:
                     mirror_to_drive(
