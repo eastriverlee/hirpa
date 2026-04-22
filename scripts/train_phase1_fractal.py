@@ -31,8 +31,9 @@ from torch.utils.data import DataLoader, Subset
 
 from src.torch_hirpa import HIRPAConfig
 from src.torch_hirpa.checkpoint import (
+    load_fractal_checkpoint,
     load_training_state,
-    save_checkpoint,
+    save_fractal_checkpoint,
     save_training_state,
 )
 from src.torch_hirpa.embedding import TiedCharacterEmbedding
@@ -196,6 +197,7 @@ def train_phase1_fractal(
 
     starting_step = 0
     if resume_from_directory is not None:
+        load_fractal_checkpoint(resume_from_directory, fractal_model, embedding)
         starting_step = load_training_state(
             resume_from_directory, optimizer, device
         )
@@ -284,8 +286,8 @@ def train_phase1_fractal(
                 snapshot_directory = os.path.join(
                     checkpoint_directory, f"step_{step}"
                 )
-                save_checkpoint(
-                    snapshot_directory, fractal_model.outer, embedding, config
+                save_fractal_checkpoint(
+                    snapshot_directory, fractal_model, embedding, config
                 )
                 save_training_state(snapshot_directory, optimizer, step)
                 print(f"checkpoint → {snapshot_directory}")
@@ -297,7 +299,7 @@ def train_phase1_fractal(
                 prune_local_snapshots(checkpoint_directory, keep_last_local)
 
     final_directory = os.path.join(checkpoint_directory, "final")
-    save_checkpoint(final_directory, fractal_model.outer, embedding, config)
+    save_fractal_checkpoint(final_directory, fractal_model, embedding, config)
     save_training_state(final_directory, optimizer, step)
     print(f"training complete; final checkpoint → {final_directory}")
 

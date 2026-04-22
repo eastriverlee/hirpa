@@ -101,6 +101,62 @@ def train_phase1_fractal_remote(
     checkpoint_volume.commit()
 
 
+@app.function(
+    image=image,
+    gpu="a10g",
+    timeout=120,
+    volumes={"/vol": checkpoint_volume},
+)
+def sample_from_checkpoint(
+    prompt: str = "Once upon a time",
+    max_chunks: int = 16,
+    chunk_size: int = 8,
+    temperature: float = 0.8,
+    top_k: int = 40,
+    checkpoint_subdir: str = "phase1_fractal/latest",
+) -> str:
+    import os
+    import subprocess
+
+    checkpoint_path = os.path.join("/vol", checkpoint_subdir)
+    command = [
+        "python", "/app/scripts/infer_fractal.py",
+        "--checkpoint", checkpoint_path,
+        "--prompt", prompt,
+        "--max-chunks", str(max_chunks),
+        "--chunk-size", str(chunk_size),
+        "--temperature", str(temperature),
+        "--top-k", str(top_k),
+        "--device", "cuda",
+    ]
+    subprocess_env = {**os.environ, "PYTHONPATH": "/app"}
+    completed = subprocess.run(
+        command, check=True, env=subprocess_env,
+        capture_output=True, text=True,
+    )
+    return completed.stdout
+
+
+@app.local_entrypoint()
+def sample(
+    prompt: str = "Once upon a time",
+    max_chunks: int = 16,
+    chunk_size: int = 8,
+    temperature: float = 0.8,
+    top_k: int = 40,
+    checkpoint_subdir: str = "phase1_fractal/latest",
+) -> None:
+    output = sample_from_checkpoint.remote(
+        prompt=prompt,
+        max_chunks=max_chunks,
+        chunk_size=chunk_size,
+        temperature=temperature,
+        top_k=top_k,
+        checkpoint_subdir=checkpoint_subdir,
+    )
+    print(output)
+
+
 @app.local_entrypoint()
 def main(
     gpu: str = "a10g",

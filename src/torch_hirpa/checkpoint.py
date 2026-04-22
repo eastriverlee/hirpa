@@ -84,6 +84,52 @@ def load_checkpoint(
     return HIRPAConfig(**config_data)
 
 
+def save_fractal_checkpoint(
+    directory_path: str,
+    fractal_model,
+    embedding: TiedCharacterEmbedding,
+    config: HIRPAConfig,
+) -> None:
+    """Save a FractalHIRPA (outer + inner + embedding) with enough metadata
+    to reload in either shared or separate mode."""
+    os.makedirs(directory_path, exist_ok=True)
+    state: dict[str, torch.Tensor] = {}
+    state.update(_prefixed_state_dict(fractal_model.outer, "outer"))
+    if not fractal_model.shared:
+        state.update(_prefixed_state_dict(fractal_model.inner, "inner"))
+    state.update(_prefixed_state_dict(embedding, "embedding"))
+    weights_path = Path(directory_path) / "weights.safetensors"
+    save_file(state, str(weights_path))
+    config_path = Path(directory_path) / "config.json"
+    with open(config_path, "w") as file_handle:
+        json.dump(
+            {
+                **dataclasses.asdict(config),
+                "_fractal_shared": fractal_model.shared,
+            },
+            file_handle,
+            indent=2,
+        )
+
+
+def load_fractal_checkpoint(
+    directory_path: str,
+    fractal_model,
+    embedding: TiedCharacterEmbedding,
+) -> HIRPAConfig:
+    weights_path = Path(directory_path) / "weights.safetensors"
+    state = load_file(str(weights_path))
+    fractal_model.outer.load_state_dict(_load_prefixed_state_dict(state, "outer"))
+    if not fractal_model.shared:
+        fractal_model.inner.load_state_dict(_load_prefixed_state_dict(state, "inner"))
+    embedding.load_state_dict(_load_prefixed_state_dict(state, "embedding"))
+    config_path = Path(directory_path) / "config.json"
+    with open(config_path) as file_handle:
+        raw = json.load(file_handle)
+    raw.pop("_fractal_shared", None)
+    return HIRPAConfig(**raw)
+
+
 def save_training_state(
     directory_path: str, optimizer: torch.optim.Optimizer, step: int
 ) -> None:
