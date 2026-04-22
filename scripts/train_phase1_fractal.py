@@ -243,8 +243,9 @@ def train_phase1_fractal(
     nan_rollback_count = 0
     max_rollback_attempts = 5
     last_good_directory = os.path.join(checkpoint_directory, "last_good")
+    training_failed = False
 
-    while step < max_steps:
+    while step < max_steps and not training_failed:
         for batch in train_loader:
             if step >= max_steps:
                 break
@@ -262,16 +263,20 @@ def train_phase1_fractal(
                     load_fractal_checkpoint(
                         last_good_directory, fractal_model, embedding
                     )
-                    load_training_state(last_good_directory, optimizer, device)
+                    rolled_back_step = load_training_state(
+                        last_good_directory, optimizer, device
+                    )
                     for group in optimizer.param_groups:
-                        group["lr"] = group["lr"] * 0.5
+                        group["lr"] = group["lr"] * 0.25  # aggressive shrink
+                    step = rolled_back_step
                     print(
-                        f"step {step}: NaN — rollback #{nan_rollback_count}, "
-                        f"LR halved to "
+                        f"step {step}: NaN — rollback #{nan_rollback_count} "
+                        f"to step {rolled_back_step}, LR halved to "
                         f"{optimizer.param_groups[0]['lr']:.3e}"
                     )
-                    continue
+                    break  # break data loader, re-shuffle next epoch
                 print(f"step {step}: NaN + rollback exhausted, stopping")
+                training_failed = True
                 break
             scheduler.step()
             running_loss_sum += result.loss_value
