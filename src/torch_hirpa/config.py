@@ -39,7 +39,7 @@ class HIRPAConfig:
 
     # Training knobs
     learning_rate: float = 2e-4
-    gradient_clip_global: float = 1.0
+    gradient_clip_global: float = 0.5
     gradient_clip_hebbian: float = 10.0
     bptt_depth: int = 16
 

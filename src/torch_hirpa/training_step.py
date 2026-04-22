@@ -21,6 +21,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from src.torch_hirpa.chunk_decoder import ChunkDecoder
 from src.torch_hirpa.embedding import TiedCharacterEmbedding
 from src.torch_hirpa.model import BaseHIRPA
 
@@ -133,6 +134,74 @@ def autoregressive_training_step(
 
     gradient_norm_pre_clip = nn.utils.clip_grad_norm_(
         list(model.parameters()) + list(embedding.parameters()),
+        gradient_clip_global,
+    )
+
+    optimizer.step()
+
+    return StepResult(
+        loss_value=mean_loss.item(),
+        halt_mean=mean_halt.item(),
+        gradient_norm_pre_clip=gradient_norm_pre_clip.item(),
+    )
+
+
+def autoregressive_chunk_training_step(
+    model: BaseHIRPA,
+    embedding: TiedCharacterEmbedding,
+    chunk_decoder: ChunkDecoder,
+    input_chunks: torch.Tensor,
+    target_chunks: torch.Tensor,
+    optimizer: torch.optim.Optimizer,
+    gradient_clip_global: float = 0.5,
+) -> StepResult:
+    """Train with K-char chunk output per forward.
+
+    Input and target are both `[B, T, K]`. At each chunk index `t`,
+    the K-char input chunk is mean-pooled into `v_0`, the HIRPA
+    forward produces `u_0`, and the `ChunkDecoder` predicts the next
+    chunk's K characters in parallel. Loss is the mean cross-entropy
+    over all T × K target positions.
+
+    This collapses T forwards to cover T × K characters, so effective
+    BPTT depth scales with `T` (chunk count) rather than character
+    count — the activation-cascade instability that limited the
+    per-character Phase 1 loop should be proportionally reduced.
+    """
+    optimizer.zero_grad(set_to_none=True)
+
+    batch_size, chunks_per_window, chunk_size = input_chunks.shape
+    slots = torch.zeros(
+        batch_size, model.slot_count, model.slot_dimension,
+        device=input_chunks.device, dtype=embedding.table.dtype,
+    )
+
+    total_loss = torch.zeros((), device=input_chunks.device)
+    halt_accumulator = torch.zeros((), device=input_chunks.device)
+    for chunk_index in range(chunks_per_window):
+        input_chunk = input_chunks[:, chunk_index, :]
+        target_chunk = target_chunks[:, chunk_index, :]
+
+        chunk_embeddings = embedding.table[input_chunk]
+        v_0 = chunk_embeddings.mean(dim=1)
+
+        slots, u_0, p_halt, _new_hebbian = model(v_0, slots)
+        chunk_logits = chunk_decoder(u_0, embedding.table)
+        total_loss = total_loss + F.cross_entropy(
+            chunk_logits.reshape(-1, chunk_logits.shape[-1]),
+            target_chunk.reshape(-1),
+        )
+        halt_accumulator = halt_accumulator + p_halt.mean()
+
+    mean_loss = total_loss / chunks_per_window
+    mean_halt = halt_accumulator / chunks_per_window
+
+    mean_loss.backward()
+
+    gradient_norm_pre_clip = nn.utils.clip_grad_norm_(
+        list(model.parameters())
+        + list(embedding.parameters())
+        + list(chunk_decoder.parameters()),
         gradient_clip_global,
     )
 

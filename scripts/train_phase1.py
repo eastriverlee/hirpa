@@ -211,7 +211,7 @@ def train_phase1(
     optimizer = build_optimizer(
         model, embedding,
         learning_rate=config.learning_rate,
-        weight_decay=0.01,
+        weight_decay=0.1,
     )
 
     starting_step = 0

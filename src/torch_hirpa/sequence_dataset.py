@@ -76,3 +76,56 @@ def collate_sequences(batch: list[dict[str, torch.Tensor]]) -> dict[str, torch.T
     input_stack = torch.stack([item["input_tokens"] for item in batch], dim=0)
     target_stack = torch.stack([item["target_tokens"] for item in batch], dim=0)
     return {"input_tokens": input_stack, "target_tokens": target_stack}
+
+
+class ChunkedSlidingWindowDataset(Dataset):
+    """Windows of `chunks_per_window + 1` consecutive K-char chunks.
+
+    Each sample yields T input chunks and T target chunks where the
+    target at chunk index i equals the input at chunk index i+1. The
+    outer HIRPA runs T forwards per window (one per chunk), predicting
+    the next chunk in parallel at each step — see `ChunkDecoder`.
+    """
+
+    def __init__(
+        self,
+        corpus_path: str,
+        chunks_per_window: int,
+        chunk_size: int,
+        stride: int | None = None,
+    ):
+        if chunks_per_window < 1 or chunk_size < 1:
+            raise ValueError("chunks_per_window and chunk_size must be >= 1")
+        self.token_stream = concatenate_corpus(corpus_path)
+        self.chunks_per_window = chunks_per_window
+        self.chunk_size = chunk_size
+        self.window_char_length = (chunks_per_window + 1) * chunk_size
+        self.stride = stride if stride is not None else chunk_size
+        usable_length = len(self.token_stream) - self.window_char_length
+        if usable_length < 0:
+            self.window_start_positions: list[int] = []
+        else:
+            self.window_start_positions = list(
+                range(0, usable_length + 1, self.stride)
+            )
+
+    def __len__(self) -> int:
+        return len(self.window_start_positions)
+
+    def __getitem__(self, index: int) -> dict[str, torch.Tensor]:
+        start = self.window_start_positions[index]
+        window = self.token_stream[start : start + self.window_char_length]
+        tensor = torch.tensor(window, dtype=torch.long)
+        chunked = tensor.view(self.chunks_per_window + 1, self.chunk_size)
+        return {
+            "input_chunks": chunked[:-1],
+            "target_chunks": chunked[1:],
+        }
+
+
+def collate_chunk_sequences(
+    batch: list[dict[str, torch.Tensor]],
+) -> dict[str, torch.Tensor]:
+    input_stack = torch.stack([item["input_chunks"] for item in batch], dim=0)
+    target_stack = torch.stack([item["target_chunks"] for item in batch], dim=0)
+    return {"input_chunks": input_stack, "target_chunks": target_stack}
