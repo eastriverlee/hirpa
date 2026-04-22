@@ -241,9 +241,10 @@ def train_phase1_fractal(
     step = starting_step
     training_start = time.monotonic()
     nan_rollback_count = 0
-    max_rollback_attempts = 5
     last_good_directory = os.path.join(checkpoint_directory, "last_good")
     training_failed = False
+    recent_loss_window: list[float] = []
+    loss_spike_multiplier = 3.0
 
     while step < max_steps and not training_failed:
         for batch in train_loader:
@@ -257,30 +258,37 @@ def train_phase1_fractal(
                 optimizer,
                 gradient_clip_global=config.gradient_clip_global,
             )
-            if math.isnan(result.loss_value):
-                if os.path.exists(last_good_directory) and nan_rollback_count < max_rollback_attempts:
-                    nan_rollback_count += 1
-                    load_fractal_checkpoint(
-                        last_good_directory, fractal_model, embedding
-                    )
-                    rolled_back_step = load_training_state(
-                        last_good_directory, optimizer, device
-                    )
-                    for group in optimizer.param_groups:
-                        group["lr"] = group["lr"] * 0.25  # aggressive shrink
-                    step = rolled_back_step
-                    print(
-                        f"step {step}: NaN — rollback #{nan_rollback_count} "
-                        f"to step {rolled_back_step}, LR halved to "
-                        f"{optimizer.param_groups[0]['lr']:.3e}"
-                    )
-                    break  # break data loader, re-shuffle next epoch
-                print(f"step {step}: NaN + rollback exhausted, stopping")
-                training_failed = True
-                break
+            loss_spiked = (
+                len(recent_loss_window) >= 20
+                and result.loss_value
+                > loss_spike_multiplier
+                * (sum(recent_loss_window) / len(recent_loss_window))
+            )
+            if math.isnan(result.loss_value) or loss_spiked:
+                if not os.path.exists(last_good_directory):
+                    print(f"step {step}: NaN before any checkpoint, stopping")
+                    training_failed = True
+                    break
+                load_fractal_checkpoint(
+                    last_good_directory, fractal_model, embedding
+                )
+                rolled_back_step = load_training_state(
+                    last_good_directory, optimizer, device
+                )
+                step = rolled_back_step
+                nan_rollback_count += 1
+                print(
+                    f"step {step}: NaN at {step + 1}, restored from "
+                    f"last_good (total rollbacks: {nan_rollback_count}); "
+                    f"skipping current batch, continuing"
+                )
+                continue
             scheduler.step()
             running_loss_sum += result.loss_value
             running_loss_count += 1
+            recent_loss_window.append(result.loss_value)
+            if len(recent_loss_window) > 50:
+                recent_loss_window.pop(0)
             step += 1
 
             if step % 25 == 0:

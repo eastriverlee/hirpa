@@ -44,7 +44,7 @@ def train_phase1_fractal_remote(
     learning_rate: float = 1e-4,
     warmup_steps: int = 200,
     eval_every: int = 250,
-    checkpoint_every: int = 500,
+    checkpoint_every: int = 250,
     max_docs: int = 5000,
     fresh_start: bool = False,
     separate_outer_inner: bool = False,
@@ -99,6 +99,25 @@ def train_phase1_fractal_remote(
     subprocess_env = {**os.environ, "PYTHONPATH": "/app"}
     subprocess.run(command, check=True, env=subprocess_env)
     checkpoint_volume.commit()
+
+
+@app.function(
+    image=image,
+    cpu=1,
+    timeout=120,
+    volumes={"/vol": checkpoint_volume},
+)
+def promote_last_good_to_latest(subdir: str = "phase1_fractal") -> str:
+    import os, shutil
+    scratch_last_good = f"/vol/{subdir}/scratch/last_good"
+    latest = f"/vol/{subdir}/latest"
+    if not os.path.exists(scratch_last_good):
+        return f"no last_good at {scratch_last_good}"
+    if os.path.exists(latest):
+        shutil.rmtree(latest)
+    shutil.copytree(scratch_last_good, latest)
+    checkpoint_volume.commit()
+    return f"promoted {scratch_last_good} → {latest}"
 
 
 @app.function(
