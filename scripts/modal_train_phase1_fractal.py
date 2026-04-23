@@ -325,6 +325,52 @@ def diagnose_embedding_remote(
     return completed.stdout + "\n--stderr--\n" + completed.stderr
 
 
+@app.function(
+    image=image,
+    gpu="a10g",
+    timeout=3600,
+    volumes={"/vol": checkpoint_volume},
+)
+def d_sanity_remote(
+    checkpoint_subdir: str,
+    corpus_in_volume: str,
+    sample_count: int = 500,
+    steps: int = 1000,
+) -> str:
+    import os, subprocess
+    checkpoint_path = os.path.join("/vol", checkpoint_subdir)
+    corpus_path = os.path.join("/vol", corpus_in_volume)
+    command = [
+        "python", "/app/scripts/d_sanity.py",
+        "--checkpoint", checkpoint_path,
+        "--corpus", corpus_path,
+        "--sample-count", str(sample_count),
+        "--steps", str(steps),
+        "--device", "cuda",
+    ]
+    env = {**os.environ, "PYTHONPATH": "/app"}
+    completed = subprocess.run(
+        command, env=env, capture_output=True, text=True, check=False,
+    )
+    return completed.stdout + "\n--stderr--\n" + completed.stderr
+
+
+@app.local_entrypoint()
+def d_sanity(
+    checkpoint_subdir: str = "phase1_fractal_fix3/scratch/final",
+    corpus_in_volume: str = "corpus/phase1_v2.txt",
+    sample_count: int = 500,
+    steps: int = 1000,
+) -> None:
+    output = d_sanity_remote.remote(
+        checkpoint_subdir=checkpoint_subdir,
+        corpus_in_volume=corpus_in_volume,
+        sample_count=sample_count,
+        steps=steps,
+    )
+    print(output)
+
+
 @app.local_entrypoint()
 def diagnose_embedding(
     checkpoint_subdir: str,
