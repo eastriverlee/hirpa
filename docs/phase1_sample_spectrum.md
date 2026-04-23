@@ -1,11 +1,14 @@
-# Phase 1 Sample Spectrum (PPL 4.29)
+# Phase 1 Sample Spectrum (PPL 3.91)
 
 Snapshots of what the best Phase 1 Fractal HIRPA checkpoint produces.
-Current best: `phase1_fractal_fix/scratch/final` — 10000 steps
-completed with zero NaN rollbacks, eval PPL 4.29. Earlier checkpoints
-(`phase1_fractal_openrouter/last_good` at 7750 PPL 5.37 and
-`phase1_fractal_v2/last_good` at 1750 PPL 5.99) are retained for
-regression checks.
+Current best: `phase1_fractal_fix2/scratch/final` — 10000 steps
+warm-started (weights only) from `phase1_fractal_fix/final` with a
+fresh cosine LR schedule. Eval PPL 3.91, zero NaN rollbacks.
+
+Earlier checkpoints retained for regression checks:
+- `phase1_fractal_fix/final` — 10000 steps fresh-start, PPL 4.29
+- `phase1_fractal_openrouter/last_good` — 7750 steps, PPL 5.37
+- `phase1_fractal_v2/last_good` — 1750 steps, PPL 5.99
 
 All use architecture defaults:
 `d=1024, N=8, K=8, chunks_per_window=8, separate outer/inner cores`.
@@ -189,17 +192,74 @@ fluency (that threshold is roughly PPL 2.5–3).
 
 ---
 
+## Checkpoint D — warm-start 2nd run (PPL 3.91, +10000 steps)
+
+Same corpus as C (`phase1_v2.txt`). Loaded C's weights, threw away
+C's optimizer and scheduler, ran a fresh 10K-step cosine schedule at
+the same peak LR. Total effective training ~20K steps.
+
+### Prose continuation (temperature 0.7, top-k 30)
+
+> **Prompt**: `Once upon a time there was a little girl named`
+>
+> **Output**: ` named Sally. Shed is dathe dog ar a funnd play lay
+> withith his r flew tite thathe floor. She saShe put rabout ts the
+> fad. "Go, Tim was s not. TThey watree with`
+
+Observations: **real English names** (Sally, Tim) replace the
+invented ones from C; dialogue punctuation appears (`"Go, Tim was s
+not.`); subject-verb chains; still chunk-boundary smearing.
+
+### Short prompt (temperature 0.6, top-k 20)
+
+> **Prompt**: `The little boy saw a big`
+>
+> **Output**: ` brave. The man d her mowas a grand said and nod
+> learn took. The loved t slide wmy back and careack to hite girl
+> nds and all the is mom ahe said, "Otch obe her g`
+
+Observations: "brave", "man", "grand", "said", "loved", "back",
+"girl", "mom" all correct. Quotation marks attempted (`"Otch obe…`).
+
+### Q/A continuation (temperature 0.5, top-k 20)
+
+> **Prompt**: `Q: Continue the text: "Lily wanted to play"\nA:`
+>
+> **Output**: `ay with s bug. They were happy aand laug back to the
+> balrk. Theyunder a d said, The big og was hand his id, "Whais toy
+> cI want t`
+
+Observations: notable continuation chain — `play[A:]ay with s bug`
+picks up the "play" thread, "They were happy", "laug(hed)",
+"balrk"≈park, dialogue attempt `said, "What is toy I want t`.
+Multi-clause sentences emerging.
+
+### Verdict on D
+
+Qualitative step up from C. First checkpoint where samples contain
+**real proper nouns** (Sally, Tim) and **dialogue punctuation** used
+meaningfully rather than randomly. The chunk-boundary smearing
+(visible as joined letters across word boundaries) is the one
+remaining structural artefact. PPL movement 4.29 → 3.91 is small
+numerically (9% CE reduction) but aligns with a visible fluency
+jump — consistent with the tier table: 4.0 is "babble", 3.5–4 is
+"word recognition clear, sentence emergence", 3.0 is where
+grammatical sentences cohere.
+
+---
+
 ## Comparison summary
 
-| Capability | v1 (7750, PPL 5.37) | v2 (1750, PPL 5.99) | fix (10000, PPL 4.29) |
-|---|---|---|---|
-| Character-level coherence | partial | weaker | **better** |
-| Frequent English words | said/the/was/big/cat/park/friends | the/to/was/said | + play/eat/told/toy/ball/bird |
-| Proper-noun pattern | capitalized names surface | weaker | **invents new names (Fvery, Lentey)** |
-| Q/A format recognition | poor — reverts to prose | slightly better | **stays in `A:` mode** |
-| Schema following (`A: {...}`) | no | no | no |
-| Named-entity completion | no | no | no |
-| Multilingual | not tested meaningfully | not tested meaningfully | not tested meaningfully |
+| Capability | v1 (PPL 5.37) | v2 (PPL 5.99) | fix (PPL 4.29) | fix2 (PPL 3.91) |
+|---|---|---|---|---|
+| Character-level coherence | partial | weaker | better | **clearest yet** |
+| Frequent English words | said/the/was | the/to/was | + play/eat/toy | + mom/girl/boy/bug/flew |
+| Proper-noun pattern | capitalized surface | weaker | invented (Fvery) | **real (Sally, Tim)** |
+| Q/A format recognition | reverts to prose | slightly better | stays in `A:` mode | stays + semantic continuation |
+| Dialogue punctuation | no | no | no | **attempts `"..." said`** |
+| Schema following (`A: {...}`) | no | no | no | no |
+| Multi-clause sentences | no | no | no | **emerging** |
+| Multilingual | not tested | not tested | not tested | not tested |
 
 Both checkpoints sit in what scaling-law literature calls the
 **babble → proto-language transition**. Per-character entropy is
