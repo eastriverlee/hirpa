@@ -203,9 +203,31 @@ def train_phase1_fractal(
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
 
     starting_step = 0
+    # If this run has already written step_N snapshots into scratch/, it
+    # means we got preempted mid-training and Modal is restarting us
+    # with the same args — including any --warm-start-weights-only flag
+    # that was appropriate for the *initial* launch. Override that: a
+    # preemption restart must resume the current run's progress, not
+    # start over from the warm-start source weights.
+    existing_scratch_snapshots = (
+        os.path.exists(checkpoint_directory)
+        and any(
+            name.startswith("step_")
+            for name in os.listdir(checkpoint_directory)
+        )
+    )
+    effective_warm_start = (
+        warm_start_weights_only and not existing_scratch_snapshots
+    )
+    if warm_start_weights_only and existing_scratch_snapshots:
+        print(
+            "preemption-safe resume: scratch/ already contains snapshots "
+            "from this run, overriding --warm-start-weights-only and "
+            "resuming from latest."
+        )
     if resume_from_directory is not None:
         load_fractal_checkpoint(resume_from_directory, fractal_model, embedding)
-        if warm_start_weights_only:
+        if effective_warm_start:
             print(
                 f"warm-start from {resume_from_directory} (weights only; "
                 "fresh optimizer and scheduler)"
