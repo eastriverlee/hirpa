@@ -355,6 +355,56 @@ def d_sanity_remote(
     return completed.stdout + "\n--stderr--\n" + completed.stderr
 
 
+@app.function(
+    image=image,
+    gpu="t4",
+    timeout=21600,
+    volumes={"/vol": checkpoint_volume},
+)
+def d_accuracy_probe_remote(
+    checkpoint_subdir: str,
+    corpus_in_volume: str,
+    run_subdir: str = "phase2_probe",
+    max_steps: int = 10000,
+    check_every: int = 1000,
+    learning_rate: float = 3e-5,
+) -> None:
+    import os, subprocess
+    checkpoint_path = os.path.join("/vol", checkpoint_subdir)
+    corpus_path = os.path.join("/vol", corpus_in_volume)
+    output_dir = os.path.join("/vol", run_subdir)
+    command = [
+        "python", "/app/scripts/d_accuracy_over_training.py",
+        "--resume-from", checkpoint_path,
+        "--corpus", corpus_path,
+        "--checkpoint-dir", output_dir,
+        "--max-steps", str(max_steps),
+        "--check-every", str(check_every),
+        "--learning-rate", str(learning_rate),
+        "--device", "cuda",
+    ]
+    env = {**os.environ, "PYTHONPATH": "/app"}
+    subprocess.run(command, check=True, env=env)
+    checkpoint_volume.commit()
+
+
+@app.local_entrypoint()
+def d_probe(
+    checkpoint_subdir: str = "phase1_fractal_fix3/scratch/final",
+    corpus_in_volume: str = "corpus/phase1_v2.txt",
+    run_subdir: str = "phase2_probe",
+    max_steps: int = 10000,
+    check_every: int = 1000,
+) -> None:
+    d_accuracy_probe_remote.remote(
+        checkpoint_subdir=checkpoint_subdir,
+        corpus_in_volume=corpus_in_volume,
+        run_subdir=run_subdir,
+        max_steps=max_steps,
+        check_every=check_every,
+    )
+
+
 @app.local_entrypoint()
 def d_sanity(
     checkpoint_subdir: str = "phase1_fractal_fix3/scratch/final",
