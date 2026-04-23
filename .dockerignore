@@ -1,0 +1,13 @@
+.pixi/
+.git/
+.venv/
+out/
+data/real/
+data/tokenized/
+data/mixed/
+__mojocache__/
+**/__pycache__/
+*.pyc
+.DS_Store
+notebooks/
+.vscode/
