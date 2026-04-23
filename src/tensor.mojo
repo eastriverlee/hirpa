@@ -6,7 +6,7 @@ HIRPA-specific — it is a generic `LayoutTensor`-based toolkit.
 """
 
 from std.algorithm.functional import IndexList
-from std.math import exp, log
+from std.math import exp, log, sqrt
 from std.memory import alloc
 from std.random import random_float64
 
@@ -123,6 +123,57 @@ fn _silu_inplace(tensor: Float2D, rows: Int, cols: Int):
         for col in range(cols):
             var x = tensor[row, col][0]
             tensor[row, col] = x / (Float32(1.0) + exp(-x))
+
+
+fn _rmsnorm_rows(
+    output: Float2D,
+    source: Float2D,
+    scale: Float1D,
+    batch: Int,
+    width: Int,
+):
+    """Per-row RMSNorm with learnable per-dim scale.
+
+    Matches `src/torch_hirpa/model.py::_rmsnorm`:
+      rms = sqrt(mean(x²) + 1e-6)
+      output[b, k] = source[b, k] / rms * scale[k]
+    """
+    for b in range(batch):
+        var sum_of_squares: Float32 = 0.0
+        for k in range(width):
+            var x = source[b, k][0]
+            sum_of_squares = sum_of_squares + x * x
+        var rms = sqrt(sum_of_squares / Float32(width) + Float32(1e-6))
+        var inverse_rms = Float32(1.0) / rms
+        for k in range(width):
+            output[b, k] = source[b, k][0] * inverse_rms * scale[k][0]
+
+
+fn _rmsnorm_slot_rows(
+    output: Float3D,
+    source: Float3D,
+    scale: Float1D,
+    batch: Int,
+    slot_count: Int,
+    width: Int,
+):
+    """Per-slot RMSNorm across a [batch, slot_count, width] tensor.
+
+    Applied to slot state before Q/K/V projections in the fractal
+    HIRPA forward so each slot's readout carries bounded magnitude
+    regardless of how large its storage vector has grown."""
+    for b in range(batch):
+        for slot_index in range(slot_count):
+            var sum_of_squares: Float32 = 0.0
+            for k in range(width):
+                var x = source[b, slot_index, k][0]
+                sum_of_squares = sum_of_squares + x * x
+            var rms = sqrt(sum_of_squares / Float32(width) + Float32(1e-6))
+            var inverse_rms = Float32(1.0) / rms
+            for k in range(width):
+                output[b, slot_index, k] = (
+                    source[b, slot_index, k][0] * inverse_rms * scale[k][0]
+                )
 
 
 fn _softmax_rows(output: Float2D, source: Float2D, batch: Int, length: Int):
