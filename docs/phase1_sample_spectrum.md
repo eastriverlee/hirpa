@@ -1,11 +1,13 @@
-# Phase 1 Sample Spectrum (PPL ~5.4)
+# Phase 1 Sample Spectrum (PPL 4.29)
 
 Snapshots of what the best Phase 1 Fractal HIRPA checkpoint produces.
-Captured on 2026-04-23 from `phase1_fractal_openrouter/last_good`
-(step 7750, eval PPL 5.37 on the v1 openrouter mixed corpus —
-prose + dictionary + verifiable tasks at weight ratio 3:2:3) and
-`phase1_fractal_v2/last_good` (step 1750, PPL 5.99 on the v2
-continuation-Q/A corpus). Both use architecture defaults:
+Current best: `phase1_fractal_fix/scratch/final` — 10000 steps
+completed with zero NaN rollbacks, eval PPL 4.29. Earlier checkpoints
+(`phase1_fractal_openrouter/last_good` at 7750 PPL 5.37 and
+`phase1_fractal_v2/last_good` at 1750 PPL 5.99) are retained for
+regression checks.
+
+All use architecture defaults:
 `d=1024, N=8, K=8, chunks_per_window=8, separate outer/inner cores`.
 
 All samples use the OpenRouter-style `sample_from_checkpoint` Modal
@@ -120,17 +122,84 @@ format-learning advantage yet.
 
 ---
 
+---
+
+## Checkpoint C — pow-clamp fix (PPL 4.29, 10000 steps)
+
+Training corpus: `corpus/phase1_v2.txt` (same as Checkpoint B).
+Architecture change vs A/B: `torch.clamp(1-raw_gate, min=1e-6)`
+before the pow in `_compute_gate` — this is what made a clean 10K
+run possible. See `diagnose_nan*` scripts for the diagnostic trail
+that localized the bug.
+
+### Prose continuation (temperature 0.7, top-k 30)
+
+> **Prompt**: `Once upon a time there was a little girl named`
+>
+> **Output**: ` named Fvery to was a bill to thermin. Tand put id,
+> Lentey playe because to eat  told tohe cat wher toy. The cather
+> ball toyed t bird rahad put he were The bird`
+
+Observations: named-entity attempt (`Fvery`, `Lentey` — invented
+proper nouns matching TinyStories style), more recognizable words
+than earlier checkpoints (`play`, `eat`, `told`, `said`, `cat`,
+`ball`, `toy`, `bird`), subject-verb fragments (`The bird`,
+`The cather`), prompt word bleeding (`named` repeated).
+
+### Q/A continuation (temperature 0.6, top-k 30)
+
+> **Prompt**: `Q: Continue the text: "The dog ran to"\nA:`
+>
+> **Output**: `: her mocat to the hore. The birmom was ld be boabig
+> wasy and rag sat anble. The with a The very and saiher mom ade a
+> fr She kne`
+
+Observations: model stays in `A:` mode (no echoing the Q), which is
+v2-format learning. Still produces babble at the word level.
+
+### Schema-conditioned dictionary (temperature 0.3, top-k 10)
+
+> **Prompt**:
+> ```
+> <schema>{"type":"object","properties":{"answer":{"type":"string"}}}</schema>
+> Q: Name the word: small furry pet that meows
+> A:
+> ```
+>
+> **Output**: `he tersi there w more thhe word: be the and a sm`
+
+Observations: schema ignored, no JSON in output. Structured-output
+capability still not learned at this scale — aligned with our design
+doc's note that schema-following needs either larger model or
+explicit masked-loss training.
+
+### Verdict on C vs A vs B
+
+- Vocabulary richness has grown visibly — TinyStories' common nouns
+  and verbs surface in a character sequence that is closer to
+  English-shaped.
+- Sentence structure is still rudimentary.
+- Schema compliance remains absent.
+- Proper-noun invention pattern is new (v1 did not do this).
+
+Quantitatively, 5.37 → 5.99 → 4.29 is a 20% cross-entropy reduction
+over the `fix` run vs the prior best. The practical gain is
+meaningful per-token but has not crossed into sentence-level
+fluency (that threshold is roughly PPL 2.5–3).
+
+---
+
 ## Comparison summary
 
-| Capability | v1 (7750 steps) | v2 (1750 steps) |
-|---|---|---|
-| Character-level coherence | partial | weaker |
-| Frequent English words | yes (said/the/was/big/cat/park/friends) | partial (the/to/was/said) |
-| Proper-noun pattern | yes (capitalized names surface) | weaker |
-| Q/A format recognition | poor — reverts to prose | slightly better |
-| Schema following (`A: {...}`) | no | no |
-| Named-entity completion | no | no |
-| Multilingual | not tested meaningfully | not tested meaningfully |
+| Capability | v1 (7750, PPL 5.37) | v2 (1750, PPL 5.99) | fix (10000, PPL 4.29) |
+|---|---|---|---|
+| Character-level coherence | partial | weaker | **better** |
+| Frequent English words | said/the/was/big/cat/park/friends | the/to/was/said | + play/eat/told/toy/ball/bird |
+| Proper-noun pattern | capitalized names surface | weaker | **invents new names (Fvery, Lentey)** |
+| Q/A format recognition | poor — reverts to prose | slightly better | **stays in `A:` mode** |
+| Schema following (`A: {...}`) | no | no | no |
+| Named-entity completion | no | no | no |
+| Multilingual | not tested meaningfully | not tested meaningfully | not tested meaningfully |
 
 Both checkpoints sit in what scaling-law literature calls the
 **babble → proto-language transition**. Per-character entropy is
@@ -164,10 +233,16 @@ emerged.
 
 ## Next-step hooks (when we return)
 
-- Add QK-normalization inside the attention read so Q·K/√d stays
-  bounded when attention weights become peaky; this is the single
-  most common Transformer-era fix that we have not yet tried.
-- Re-run with `bf16` autocast vs `fp32` difference ablation;
-  Modal A10G defaults may affect which tensor ops explode.
-- Much longer training (50k–100k steps) is off the table until
-  the NaN ceiling is addressed.
+- NaN ceiling **broken** (pow-clamp fix); long training is now viable.
+- Tried and did not help: QK soft-cap (marginal), Gemma-2-style
+  attention logit cap (marginal). Those were attacks on the wrong
+  symptom; the real culprit was `pow(0, ~0) → ∞ grad` on saturated
+  gates.
+- Plateau at PPL 4.29 despite stable training — LR schedule
+  exhausted + data mix already seen repeatedly. Next gains will
+  likely come from (a) a second run from this checkpoint with a
+  fresh cosine schedule (warm-start on own corpus, new LR budget),
+  (b) bumping model size to d=1536, or (c) adding more data.
+- Schema compliance: masked-loss training (schema tokens excluded
+  from CE, forcing model to only predict `A: {json}` portion) — per
+  `docs/phase2_design.md` §7, Phase 2 territory.
