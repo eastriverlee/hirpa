@@ -1,142 +1,146 @@
-# RunPod Serverless Setup via Flash
+# RunPod Serverless Setup — Raw Docker (US region)
 
-Flash (Runpod's Python SDK) is the elegant path — Modal-like
-decorator pattern, no Docker on the dev machine, no Dockerfile
-maintenance. This replaces the older Docker-build workflow.
+We used Flash first. Flash is elegant but **forces EU-RO-1**, which
+has chronic 3090/A5000 inventory pressure. 32 min queue waits were
+the norm. Pivoted to raw Docker + a US datacenter where the same
+GPUs are plentiful.
 
-Flash serverless is currently restricted to **EU-RO-1** datacenter,
-so any Network Volume we create must be in EU-RO-1 as well.
+The pre-built image is already on Docker Hub:
+`eastriverlee/hirpa-runpod:latest`.
 
 ## 1. Account prerequisites
 
-1. RunPod account at https://runpod.io.
-2. Settings → Billing → **Spending cap = $20/month**.
-3. Top up $15–20.
-
-## 2. Authenticate Flash
+Same as before. API key in Keychain:
 
 ```bash
-pixi run -e train flash login
+security add-generic-password -a "$USER" -s "runpod-api-key" -w
+# paste token at prompt
+
+echo 'export RUNPOD_API_KEY=$(security find-generic-password \
+    -a "$USER" -s "runpod-api-key" -w 2>/dev/null)' >> ~/.zshrc
 ```
 
-Opens your browser; signs in and drops the API key at
-`~/.runpod/...`. You can alternatively keep the key in macOS Keychain
-and export it per-session:
+Spending cap $20/mo in RunPod Billing settings.
 
-```bash
-export RUNPOD_API_KEY=$(security find-generic-password \
-    -a "$USER" -s "runpod-api-key" -w)
-```
+## 2. Network Volume (pick a US region)
 
-## 3. Network Volume (EU-RO-1)
-
-Storage → Network Volumes → **+ New**.
+Storage → **+ New Network Volume**:
 - Name: `hirpa-checkpoints`
 - Size: **50 GB**
-- **Datacenter: EU-RO-1** (must match where Flash deploys)
-- Grab the **volume ID** after creation.
+- **Datacenter: US-OR-1** (or US-CA-1 / US-TX-1 — whichever has
+  RTX 3090 listed under "Available GPUs")
+- Note the **Volume ID**. Save in `~/.zshrc`:
+  ```bash
+  export RUNPOD_VOLUME_ID=<volume_id>
+  ```
 
-Set it in the shell so `scripts/flash/worker.py` picks it up:
+## 3. Create the Serverless endpoint
+
+Serverless → **Deploy** → **Custom endpoint** (not Flash).
+
+| Field | Value |
+|---|---|
+| Endpoint name | `hirpa` |
+| **Docker image** | `eastriverlee/hirpa-runpod:latest` |
+| Container start command | (leave blank — image's `CMD` runs `handler.py`) |
+| Worker count (max) | 1 |
+| Idle timeout | 60 s |
+| Execution timeout | 21600 s (6 h — covers 10K-step training) |
+| FlashBoot | On |
+| **GPU type selection** | Check: RTX 3090, A5000, L4, RTX 5090 |
+| Container disk | 20 GB |
+| **Network Volume** | Attach `hirpa-checkpoints` |
+| Region filter | pick US region matching the volume |
+
+Deploy. Note the **Endpoint ID**.
+
+## 4. Save endpoint ID
 
 ```bash
-export RUNPOD_VOLUME_ID=vol_xxxxxxxxxxxxx
+echo 'export RUNPOD_ENDPOINT_ID=<endpoint_id>' >> ~/.zshrc
 ```
 
-Or add it to a project-root `.env` (Flash reads that automatically).
+## 5. Seed the volume with corpus
 
-## 4. Deploy the endpoints
+The Docker image contains our `scripts/runpod/handler.py` which
+supports actions train / eval / sample / warm_start / d_sanity.
+**It does not yet have a seed action** — but we can trigger corpus
+generation via a first training launch with `fresh_start=True`
+(the training script calls `download_real_corpora.py` itself on
+first run when corpus is missing).
 
-```bash
-# One-off: package + upload + register endpoints in the console
-pixi run -e train flash build --exclude torch,torchvision,torchaudio
-pixi run -e train flash deploy
-```
+Alternative: launch a temporary RunPod Pod (not Serverless) with the
+same volume attached, `docker exec` or SSH in, run
+`scripts/build_openrouter_corpus.py` from inside. Stop the Pod
+immediately after.
 
-`flash deploy` registers one endpoint per `@Endpoint(...)` in
-`scripts/flash/worker.py`:
-- `hirpa-train` — GPU training loop
-- `hirpa-eval` — compute PPL on a checkpoint
-- `hirpa-sample` — generate text from a checkpoint
-- `hirpa-warm-start` — CPU-only; copy one snapshot to another
-- `hirpa-d-sanity` — Phase 2 discriminator sanity check
-
-All GPU endpoints default to RTX 3090 ($0.68/hr flex) via
-`GpuType.NVIDIA_GEFORCE_RTX_3090`. Change in `worker.py` when we
-want to bump to 5090/A6000 for Phase 2.
-
-`--exclude torch,torchvision,torchaudio` keeps the deploy package
-under Flash's 500 MB limit since the RunPod base images already
-include them.
-
-## 5. Seed the volume with the corpus
-
-The quickest path: add a one-shot endpoint that downloads the corpus
-on the worker via `scripts/download_real_corpora.py` +
-`scripts/build_openrouter_corpus.py`. Or use a temporary RunPod Pod
-(not Flash) attached to the same volume and `rsync` from the Mac.
-
-Either way, the result is `/runpod-volume/corpus/phase1_v2.txt`
-accessible from every endpoint.
-
-## 6. First smoke test
+## 6. First smoke — eval dummy
 
 ```bash
-pixi run -e train python scripts/flash/client.py eval \
+python scripts/runpod/run.py eval \
     --checkpoint-subdir phase1_fractal_fix3/scratch/final \
     --corpus-in-volume corpus/phase1_v2.txt
 ```
 
-Expected: JSON result with `"ppl": ~3.69` (matches what Modal
-showed before migration).
+`scripts/runpod/run.py` POSTs to the endpoint's `/runsync` with a
+payload matching `handler.py`'s action dispatch.
 
-## 7. Subsequent workflows
-
-Train, sample, d-sanity — all the same pattern:
+## 7. Training
 
 ```bash
-# Training, fresh start
-python scripts/flash/client.py train \
+python scripts/runpod/run.py train --detach \
     --corpus-in-volume corpus/phase1_v2.txt \
     --run-subdir phase2_smoke \
     --max-steps 10000 --learning-rate 3e-5 \
     --separate-outer-inner --fresh-start
 
-# Sample
-python scripts/flash/client.py sample \
-    --checkpoint-subdir phase1_fractal_fix3/scratch/final \
-    --prompt "Once upon a time" --temperature 0.7 --top-k 30
-
-# D-only sanity
-python scripts/flash/client.py d_sanity \
-    --checkpoint-subdir phase1_fractal_fix3/scratch/final \
-    --corpus-in-volume corpus/phase1_v2.txt
+# Returns a job id. Poll:
+python scripts/runpod/run.py status <job_id>
 ```
 
-## 8. When you want to stop
+## 8. Budget
+
+US-region flex pricing (approximate):
+- RTX 3090: $0.30-0.44/hr (community, preemption risk) or
+            $0.50-0.68/hr (secure)
+- A5000 / L4: similar
+- RTX 5090: $1.10-1.58/hr
+- A6000 (48 GB): $0.88-1.22/hr
+- A100 80 GB: $1.80-2.74/hr
+
+10K-step training ≈ 1.5 h: ~$1.00 with 3090 community, ~$1.65
+secure. Volume: $2.50/mo.
+
+## 9. Rebuilding the image when we change code
+
+The image has our code baked in (not pulled at runtime). Whenever
+you change anything under `src/` or `scripts/`, rebuild:
 
 ```bash
-flash undeploy
+export DOCKER_USER=eastriverlee
+bash scripts/runpod/build_and_push.sh
 ```
 
-Removes the endpoints from the RunPod console. The Network Volume
-stays (and keeps costing ~$2.50/month per 50 GB) — delete that
-separately in Storage if you want zero charges.
+The existing endpoint picks up the new `:latest` on the next cold
+start (or force reload via dashboard).
 
-## 9. Budget
+## 10. Teardown
 
-| Item | Cost |
-|---|---|
-| RTX 3090 Flex | $0.68/hr |
-| RTX 5090 Flex | $1.58/hr |
-| A6000 Flex | $1.22/hr |
-| Network volume | $0.05/GB/mo × 50 GB = **$2.50/mo** |
-| Idle workers | $0 (endpoints scale to zero) |
+To stop billing entirely:
+- Endpoint: delete from Serverless dashboard.
+- Volume: delete from Storage (loses checkpoints).
+- Image on Docker Hub: keep (free).
 
-Spending cap keeps accidents bounded.
+To pause without losing state: set endpoint Max Workers to 0 (no
+new jobs get served); volume keeps charging $2.50/mo.
 
-## 10. Fallback: custom Docker image
+## 11. Why we dropped Flash
 
-If Flash ever falls short (private deps, lower cold start), the
-`Dockerfile` + `scripts/runpod/build_and_push.sh` in this repo still
-work. Point a manually-created serverless endpoint at the built
-image (`eastriverlee/hirpa-runpod:latest`).
+Flash = nice decorator-based Python SDK but:
+- Hard-codes EU-RO-1 datacenter
+- 30-45 min queue waits observed for 3090 in EU-RO-1
+- Auto-scan of all project .py files chokes on non-Flash scripts
+
+We kept Flash wiring (`flash_app/` directory, `.flash/` build
+artifacts) in the repo for reference but undeployed the endpoints
+and switched to this setup.

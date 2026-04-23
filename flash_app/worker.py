@@ -19,6 +19,7 @@ import os
 
 from runpod_flash import (
     Endpoint,
+    GpuGroup,
     GpuType,
     NetworkVolume,
     PodTemplate,
@@ -33,6 +34,8 @@ REPO_ROOT = "/tmp/hirpa"
 
 VOLUME_ID = os.environ.get("RUNPOD_VOLUME_ID", "")
 VOLUME = NetworkVolume(id=VOLUME_ID) if VOLUME_ID else None
+
+_DEPLOY_ENV: dict = {}
 
 
 def _ensure_repo() -> str:
@@ -59,7 +62,13 @@ def _ensure_repo() -> str:
 
 
 def _run_subprocess(command: list[str]) -> dict:
+    """Subprocess with the Python that hosts the Flash worker (so the
+    child sees the same deps Flash installed via `dependencies=`)."""
     import subprocess
+    import sys
+
+    if command and command[0] == "python":
+        command = [sys.executable, *command[1:]]
 
     env = {**os.environ, "PYTHONPATH": REPO_ROOT}
     completed = subprocess.run(
@@ -73,13 +82,23 @@ def _run_subprocess(command: list[str]) -> dict:
     }
 
 
+# GPU inventory in EU-RO-1 is volatile; allow any of the 24 GB Ampere
+# cards (3090 / A5000 / L4) and also accept the 32 GB 5090 so the
+# worker starts whenever RunPod has something. Order in the list =
+# cheaper-first preference where Flash honours it.
 _COMMON_GPU = dict(
-    gpu=GpuType.NVIDIA_GEFORCE_RTX_3090,
+    gpu=[
+        GpuType.NVIDIA_GEFORCE_RTX_3090,
+        GpuType.NVIDIA_RTX_A5000,
+        GpuType.NVIDIA_L4,
+        GpuType.NVIDIA_GEFORCE_RTX_5090,
+    ],
     workers=(0, 1),
     idle_timeout=60,
     dependencies=["safetensors", "numpy", "packaging"],
     template=PodTemplate(containerDiskInGb=20),
     volume=VOLUME,
+    env=_DEPLOY_ENV,
     execution_timeout_ms=21_600_000,
 )
 
@@ -176,7 +195,8 @@ def sample(arguments: dict) -> dict:
     return _run_subprocess(command)
 
 
-@Endpoint(name="hirpa-warm-start", cpu="cpu3c-2-4", volume=VOLUME)
+@Endpoint(name="hirpa-warm-start", cpu="cpu3c-2-4", volume=VOLUME,
+          env=_DEPLOY_ENV)
 def warm_start(arguments: dict) -> dict:
     import os
     import shutil
@@ -193,8 +213,21 @@ def warm_start(arguments: dict) -> dict:
     return {"message": f"copied {source} → {destination}"}
 
 
+@Endpoint(name="hirpa-diag", cpu="cpu3c-1-2", env=_DEPLOY_ENV)
+def diag(arguments: dict) -> dict:
+    """One-shot debug: report selected env vars + repo URL the worker sees."""
+    import os
+    token = os.environ.get("GITLAB_HIRPA_TOKEN", "")
+    return {
+        "has_token": bool(token),
+        "token_prefix": (token[:8] + "...") if token else "",
+        "repo_url_masked": REPO_URL.replace(token, "***") if token else REPO_URL,
+        "runpod_volume_id": os.environ.get("RUNPOD_VOLUME_ID", ""),
+    }
+
+
 @Endpoint(name="hirpa-seed-corpus", cpu="cpu3c-4-8", volume=VOLUME,
-          execution_timeout_ms=3_600_000)
+          env=_DEPLOY_ENV, execution_timeout_ms=3_600_000)
 def seed_corpus(arguments: dict) -> dict:
     """One-off endpoint that downloads + mixes the corpus straight into
     the Network Volume. Run once to populate /runpod-volume/corpus/.
@@ -202,6 +235,7 @@ def seed_corpus(arguments: dict) -> dict:
     import os
     import subprocess
 
+    import sys
     repo_root = _ensure_repo()
     volume_root = "/runpod-volume"
     output_path = os.path.join(
@@ -215,7 +249,7 @@ def seed_corpus(arguments: dict) -> dict:
     os.makedirs(tinystories_dir, exist_ok=True)
 
     subprocess.run([
-        "python", f"{repo_root}/scripts/download_real_corpora.py",
+        sys.executable, f"{repo_root}/scripts/download_real_corpora.py",
         "--output-dir", tinystories_dir,
         "--max-docs-per-language",
         str(arguments.get("max_docs", 50000)),
@@ -224,12 +258,12 @@ def seed_corpus(arguments: dict) -> dict:
     ], check=True)
 
     subprocess.run([
-        "python", f"{repo_root}/scripts/download_dictionary.py",
+        sys.executable, f"{repo_root}/scripts/download_dictionary.py",
         "--output", f"{tinystories_dir}/webster_1913.json",
     ], check=True)
 
     subprocess.run([
-        "python", f"{repo_root}/scripts/build_dictionary_corpus.py",
+        sys.executable, f"{repo_root}/scripts/build_dictionary_corpus.py",
         "--dictionary", f"{tinystories_dir}/webster_1913.json",
         "--output", f"{tinystories_dir}/dictionary.txt",
     ], check=True)
@@ -241,7 +275,7 @@ def seed_corpus(arguments: dict) -> dict:
         file_handle.write("# placeholder — verifiable tasks require Mojo\n")
 
     subprocess.run([
-        "python", f"{repo_root}/scripts/build_openrouter_corpus.py",
+        sys.executable, f"{repo_root}/scripts/build_openrouter_corpus.py",
         "--prose", f"{tinystories_dir}/en.txt",
         "--verifiable", verifiable_path,
         "--dictionary", f"{tinystories_dir}/dictionary.txt",
