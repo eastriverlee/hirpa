@@ -28,7 +28,7 @@ checkpoint_volume = modal.Volume.from_name(
 
 @app.function(
     image=image,
-    gpu="a10g",
+    gpu="t4",
     timeout=21600,
     volumes={"/vol": checkpoint_volume},
 )
@@ -119,7 +119,7 @@ def train_phase1_fractal_remote(
 
 @app.function(
     image=image,
-    gpu="a10g",
+    gpu="t4",
     timeout=1800,
     volumes={"/vol": checkpoint_volume},
 )
@@ -173,7 +173,7 @@ def diagnose(
 
 @app.function(
     image=image,
-    gpu="a10g",
+    gpu="t4",
     timeout=1800,
     volumes={"/vol": checkpoint_volume},
 )
@@ -225,7 +225,7 @@ def diagnose_fine(
 
 @app.function(
     image=image,
-    gpu="a10g",
+    gpu="t4",
     timeout=1800,
     volumes={"/vol": checkpoint_volume},
 )
@@ -263,7 +263,7 @@ def diagnose_nan_anomaly_remote(
 
 @app.function(
     image=image,
-    gpu="a10g",
+    gpu="t4",
     timeout=1800,
     volumes={"/vol": checkpoint_volume},
 )
@@ -299,7 +299,7 @@ def diagnose_nan_forward_remote(
 
 @app.function(
     image=image,
-    gpu="a10g",
+    gpu="t4",
     timeout=1800,
     volumes={"/vol": checkpoint_volume},
 )
@@ -327,7 +327,7 @@ def diagnose_embedding_remote(
 
 @app.function(
     image=image,
-    gpu="a10g",
+    gpu="t4",
     timeout=3600,
     volumes={"/vol": checkpoint_volume},
 )
@@ -415,7 +415,7 @@ def diagnose_anomaly(
 
 @app.function(
     image=image,
-    gpu="a10g",
+    gpu="t4",
     timeout=180,
     volumes={"/vol": checkpoint_volume},
 )
@@ -575,7 +575,7 @@ def promote_last_good_to_latest(subdir: str = "phase1_fractal") -> str:
 
 @app.function(
     image=image,
-    gpu="a10g",
+    gpu="t4",
     timeout=120,
     volumes={"/vol": checkpoint_volume},
 )
@@ -611,7 +611,7 @@ def sample_from_checkpoint(
 
 @app.function(
     image=image,
-    gpu="a10g",
+    gpu="t4",
     timeout=3600,
     volumes={"/vol": checkpoint_volume},
 )
@@ -739,7 +739,7 @@ def sample(
 
 @app.local_entrypoint()
 def main(
-    gpu: str = "a10g",
+    gpu: str = "t4",
     max_steps: int = 1500,
     batch_size: int = 8,
     chunks_per_window: int = 16,
@@ -763,7 +763,7 @@ def main(
         "run_subdir": run_subdir,
         "warm_start_weights_only": warm_start_weights_only,
     }
-    if gpu != "a10g":
+    if gpu != "t4":
         train_phase1_fractal_remote.with_options(gpu=gpu).remote(**kwargs)
     else:
         train_phase1_fractal_remote.remote(**kwargs)
