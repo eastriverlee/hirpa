@@ -220,6 +220,40 @@ def eval_ppl(
     timeout=120,
     volumes={"/vol": checkpoint_volume},
 )
+def copy_checkpoint(source_path: str, destination_path: str) -> str:
+    """Copy one Volume directory to another — for warm-starting a new
+    run from an earlier run's best checkpoint."""
+    import os, shutil
+    source = os.path.join("/vol", source_path.lstrip("/"))
+    destination = os.path.join("/vol", destination_path.lstrip("/"))
+    if not os.path.exists(source):
+        return f"no checkpoint at {source}"
+    if os.path.exists(destination):
+        shutil.rmtree(destination)
+    os.makedirs(os.path.dirname(destination) or "/", exist_ok=True)
+    shutil.copytree(source, destination)
+    checkpoint_volume.commit()
+    return f"copied {source} → {destination}"
+
+
+@app.local_entrypoint()
+def warm_start(
+    source_subdir: str,
+    destination_subdir: str,
+) -> None:
+    result = copy_checkpoint.remote(
+        source_path=source_subdir,
+        destination_path=destination_subdir,
+    )
+    print(result)
+
+
+@app.function(
+    image=image,
+    cpu=1,
+    timeout=300,
+    volumes={"/vol": checkpoint_volume},
+)
 def promote_last_good_to_latest(subdir: str = "phase1_fractal") -> str:
     import os, shutil
     scratch_last_good = f"/vol/{subdir}/scratch/last_good"
