@@ -23,38 +23,36 @@ price on our GPU tier.
    persists even when endpoints are stopped).
 4. Note the **Volume ID**. You will attach it to each endpoint.
 
-## 3. Docker Hub (image hosting)
+## 3. No Docker build needed (recommended path)
 
-1. Create account at https://hub.docker.com (free).
-2. Create a public repo, e.g. `yourname/hirpa-runpod`.
-3. Locally: `docker login`.
+The **simpler** approach: use RunPod's pre-built PyTorch image +
+override the container start command to fetch our code at runtime.
+No local Docker install, no Docker Hub, no cross-arch build — just
+git-clone-on-startup.
 
-## 4. Build and push the image
+When you create an endpoint in step 5, set:
+- **Docker Image**:
+  `runpod/pytorch:2.4.0-py3.11-cuda12.1.1-devel-ubuntu22.04`
+- **Container Start Command**:
+  ```
+  bash -c "curl -sfL https://gitlab.com/eastriver/hirpa/-/raw/main/scripts/runpod/container_init.sh | bash"
+  ```
 
-**Important: RunPod runs x86_64. Mac Apple Silicon is arm64.** A plain
-`docker build` on a Mac produces an arm64 image that RunPod cannot
-run. Use the provided cross-build script:
+That init script clones this repo, pip-installs the small deps the
+base image is missing (`runpod`, `safetensors`), and exec's the
+handler. Cold-start overhead: ~20 s extra (git clone + pip install),
+one-time per worker. Warm workers reuse the clone.
 
-```bash
-export DOCKER_USER=yourname
-bash scripts/runpod/build_and_push.sh
-```
+### Why this is elegant vs a custom image
+- Zero local Docker dependency
+- Always pulls the current `main` commit → no "image is stale"
+- No Docker Hub account / ARM-vs-x86 headache
+- 5-line init script vs a Dockerfile + build/push pipeline
 
-Under the hood this calls `docker buildx --platform linux/amd64
---push` — emulated x86 build, direct push (no intermediate `docker
-push`). Make sure Docker Desktop is **running** before you invoke
-this.
-
-First build ~15 min (PyTorch 2.4 + CUDA base is ~4 GB, cross-build
-is slower than native). Subsequent builds with only script changes
-are fast thanks to Docker's layer cache.
-
-Sanity check the multi-arch status:
-```bash
-docker buildx imagetools inspect $DOCKER_USER/hirpa-runpod:latest \
-    | grep Platform
-# should show:   Platform:   linux/amd64
-```
+### If you ever need a custom image (optional)
+`Dockerfile` + `scripts/runpod/build_and_push.sh` are kept in the
+repo for the case where (a) the init-script cold-start hurts or
+(b) you want private deps baked in. Ignore them unless needed.
 
 ## 5. Create endpoints (one per GPU tier)
 
@@ -62,7 +60,8 @@ RunPod dashboard → Serverless → **New Endpoint**.
 
 Settings for **small** endpoint (Phase 1 continuation, smoke tests):
 - Name: `hirpa-small`
-- Docker image: `yourname/hirpa-runpod:latest`
+- Docker image: `runpod/pytorch:2.4.0-py3.11-cuda12.1.1-devel-ubuntu22.04`
+- Container Start Command: see §3 (the curl | bash one-liner)
 - GPU: RTX 3090 ($0.68/hr flex)
 - Container disk: 20 GB
 - **Attach network volume** at `/runpod-volume`
