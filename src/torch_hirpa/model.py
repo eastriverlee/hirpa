@@ -209,6 +209,14 @@ class BaseHIRPA(nn.Module):
         keys = new_slots @ self.w_k
         logits = torch.einsum("bd,bnd->bn", query, keys)
         logits = logits / math.sqrt(self.slot_dimension) + read_bias
+        # Attention soft-cap (Gemma 2 style). Bounds logit magnitude to
+        # ±soft_cap so softmax can't saturate with inf·inf-like inputs
+        # even under adversarial slot magnitudes. Values below the cap
+        # pass through nearly unchanged (tanh(x/C)·C ≈ x when |x| ≪ C),
+        # so §2.8 belief-magnitude signaling is preserved up to C.
+        cap = self.config.attention_soft_cap
+        if cap > 0.0:
+            logits = cap * torch.tanh(logits / cap)
         return F.softmax(logits, dim=-1)
 
     def _hebbian_read(
