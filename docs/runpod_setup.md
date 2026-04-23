@@ -31,15 +31,30 @@ price on our GPU tier.
 
 ## 4. Build and push the image
 
+**Important: RunPod runs x86_64. Mac Apple Silicon is arm64.** A plain
+`docker build` on a Mac produces an arm64 image that RunPod cannot
+run. Use the provided cross-build script:
+
 ```bash
 export DOCKER_USER=yourname
-docker build -t $DOCKER_USER/hirpa-runpod:latest .
-docker push $DOCKER_USER/hirpa-runpod:latest
+bash scripts/runpod/build_and_push.sh
 ```
 
-First build ~15 min (PyTorch 2.4 + CUDA image is ~4 GB). Subsequent
-builds with only script changes are fast thanks to Docker's layer
-cache.
+Under the hood this calls `docker buildx --platform linux/amd64
+--push` — emulated x86 build, direct push (no intermediate `docker
+push`). Make sure Docker Desktop is **running** before you invoke
+this.
+
+First build ~15 min (PyTorch 2.4 + CUDA base is ~4 GB, cross-build
+is slower than native). Subsequent builds with only script changes
+are fast thanks to Docker's layer cache.
+
+Sanity check the multi-arch status:
+```bash
+docker buildx imagetools inspect $DOCKER_USER/hirpa-runpod:latest \
+    | grep Platform
+# should show:   Platform:   linux/amd64
+```
 
 ## 5. Create endpoints (one per GPU tier)
 
