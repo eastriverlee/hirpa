@@ -199,7 +199,15 @@ class BaseHIRPA(nn.Module):
         gate_bias = cumulative_softplus(self.gate_bias_raw)
         raw_gate = torch.sigmoid(gate_scores - gate_bias) * modulation
         length_factor = turn_length / self.reference_turn_length
-        return 1.0 - torch.pow(1.0 - raw_gate, length_factor)
+        # Clamp the base of the pow away from 0: when `raw_gate` saturates
+        # to 1.0 (float precision after sigmoid of a large logit), the
+        # forward is finite but d(x^a)/dx = a·x^(a-1) diverges at x→0
+        # with a<1. That infinite gradient was the root cause of the
+        # Phase 1 NaN ceiling — it poisoned clip_grad_norm's total_norm,
+        # which then multiplied every other grad by NaN, after which
+        # AdamW's optimizer.step committed NaN to every parameter.
+        one_minus_raw_gate = torch.clamp(1.0 - raw_gate, min=1e-6)
+        return 1.0 - torch.pow(one_minus_raw_gate, length_factor)
 
     def _compute_attention(
         self, v_0: torch.Tensor, new_slots: torch.Tensor

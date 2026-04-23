@@ -120,6 +120,256 @@ def train_phase1_fractal_remote(
 @app.function(
     image=image,
     gpu="a10g",
+    timeout=1800,
+    volumes={"/vol": checkpoint_volume},
+)
+def diagnose_nan_remote(
+    checkpoint_subdir: str,
+    corpus_in_volume: str,
+    chunks_per_window: int = 8,
+    chunk_size: int = 8,
+    batch_size: int = 4,
+    max_batches: int = 500,
+    learning_rate: float = 3e-5,
+) -> str:
+    import io
+    import os
+    import subprocess
+    import sys
+
+    checkpoint_path = os.path.join("/vol", checkpoint_subdir)
+    corpus_path = os.path.join("/vol", corpus_in_volume)
+    command = [
+        "python", "/app/scripts/diagnose_nan.py",
+        "--checkpoint", checkpoint_path,
+        "--corpus", corpus_path,
+        "--chunks-per-window", str(chunks_per_window),
+        "--chunk-size", str(chunk_size),
+        "--batch-size", str(batch_size),
+        "--max-batches", str(max_batches),
+        "--learning-rate", str(learning_rate),
+        "--device", "cuda",
+    ]
+    env = {**os.environ, "PYTHONPATH": "/app"}
+    completed = subprocess.run(
+        command, env=env, capture_output=True, text=True, check=False,
+    )
+    return completed.stdout + "\n--stderr--\n" + completed.stderr
+
+
+@app.local_entrypoint()
+def diagnose(
+    checkpoint_subdir: str,
+    corpus_in_volume: str = "corpus/phase1_v2.txt",
+    max_batches: int = 500,
+) -> None:
+    output = diagnose_nan_remote.remote(
+        checkpoint_subdir=checkpoint_subdir,
+        corpus_in_volume=corpus_in_volume,
+        max_batches=max_batches,
+    )
+    print(output)
+
+
+@app.function(
+    image=image,
+    gpu="a10g",
+    timeout=1800,
+    volumes={"/vol": checkpoint_volume},
+)
+def diagnose_nan_fine_remote(
+    checkpoint_subdir: str,
+    corpus_in_volume: str,
+    chunks_per_window: int = 8,
+    chunk_size: int = 8,
+    batch_size: int = 4,
+    max_batches: int = 200,
+    learning_rate: float = 3e-5,
+) -> str:
+    import os
+    import subprocess
+
+    checkpoint_path = os.path.join("/vol", checkpoint_subdir)
+    corpus_path = os.path.join("/vol", corpus_in_volume)
+    command = [
+        "python", "/app/scripts/diagnose_nan_fine.py",
+        "--checkpoint", checkpoint_path,
+        "--corpus", corpus_path,
+        "--chunks-per-window", str(chunks_per_window),
+        "--chunk-size", str(chunk_size),
+        "--batch-size", str(batch_size),
+        "--max-batches", str(max_batches),
+        "--learning-rate", str(learning_rate),
+        "--device", "cuda",
+    ]
+    env = {**os.environ, "PYTHONPATH": "/app"}
+    completed = subprocess.run(
+        command, env=env, capture_output=True, text=True, check=False,
+    )
+    return completed.stdout + "\n--stderr--\n" + completed.stderr
+
+
+@app.local_entrypoint()
+def diagnose_fine(
+    checkpoint_subdir: str,
+    corpus_in_volume: str = "corpus/phase1_v2.txt",
+    max_batches: int = 200,
+) -> None:
+    output = diagnose_nan_fine_remote.remote(
+        checkpoint_subdir=checkpoint_subdir,
+        corpus_in_volume=corpus_in_volume,
+        max_batches=max_batches,
+    )
+    print(output)
+
+
+@app.function(
+    image=image,
+    gpu="a10g",
+    timeout=1800,
+    volumes={"/vol": checkpoint_volume},
+)
+def diagnose_nan_anomaly_remote(
+    checkpoint_subdir: str,
+    corpus_in_volume: str,
+    chunks_per_window: int = 8,
+    chunk_size: int = 8,
+    batch_size: int = 4,
+    max_batches: int = 95,
+    learning_rate: float = 3e-5,
+) -> str:
+    import os
+    import subprocess
+
+    checkpoint_path = os.path.join("/vol", checkpoint_subdir)
+    corpus_path = os.path.join("/vol", corpus_in_volume)
+    command = [
+        "python", "/app/scripts/diagnose_nan_anomaly.py",
+        "--checkpoint", checkpoint_path,
+        "--corpus", corpus_path,
+        "--chunks-per-window", str(chunks_per_window),
+        "--chunk-size", str(chunk_size),
+        "--batch-size", str(batch_size),
+        "--max-batches", str(max_batches),
+        "--learning-rate", str(learning_rate),
+        "--device", "cuda",
+    ]
+    env = {**os.environ, "PYTHONPATH": "/app"}
+    completed = subprocess.run(
+        command, env=env, capture_output=True, text=True, check=False,
+    )
+    return completed.stdout + "\n--stderr--\n" + completed.stderr
+
+
+@app.function(
+    image=image,
+    gpu="a10g",
+    timeout=1800,
+    volumes={"/vol": checkpoint_volume},
+)
+def diagnose_nan_forward_remote(
+    checkpoint_subdir: str,
+    corpus_in_volume: str,
+    chunks_per_window: int = 8,
+    chunk_size: int = 8,
+    batch_size: int = 4,
+    max_batches: int = 200,
+    learning_rate: float = 3e-5,
+) -> str:
+    import os, subprocess
+    checkpoint_path = os.path.join("/vol", checkpoint_subdir)
+    corpus_path = os.path.join("/vol", corpus_in_volume)
+    command = [
+        "python", "/app/scripts/diagnose_nan_forward.py",
+        "--checkpoint", checkpoint_path,
+        "--corpus", corpus_path,
+        "--chunks-per-window", str(chunks_per_window),
+        "--chunk-size", str(chunk_size),
+        "--batch-size", str(batch_size),
+        "--max-batches", str(max_batches),
+        "--learning-rate", str(learning_rate),
+        "--device", "cuda",
+    ]
+    env = {**os.environ, "PYTHONPATH": "/app"}
+    completed = subprocess.run(
+        command, env=env, capture_output=True, text=True, check=False,
+    )
+    return completed.stdout + "\n--stderr--\n" + completed.stderr
+
+
+@app.function(
+    image=image,
+    gpu="a10g",
+    timeout=1800,
+    volumes={"/vol": checkpoint_volume},
+)
+def diagnose_embedding_remote(
+    checkpoint_subdir: str,
+    corpus_in_volume: str,
+    max_batches: int = 200,
+) -> str:
+    import os, subprocess
+    checkpoint_path = os.path.join("/vol", checkpoint_subdir)
+    corpus_path = os.path.join("/vol", corpus_in_volume)
+    command = [
+        "python", "/app/scripts/diagnose_embedding_corruption.py",
+        "--checkpoint", checkpoint_path,
+        "--corpus", corpus_path,
+        "--max-batches", str(max_batches),
+        "--device", "cuda",
+    ]
+    env = {**os.environ, "PYTHONPATH": "/app"}
+    completed = subprocess.run(
+        command, env=env, capture_output=True, text=True, check=False,
+    )
+    return completed.stdout + "\n--stderr--\n" + completed.stderr
+
+
+@app.local_entrypoint()
+def diagnose_embedding(
+    checkpoint_subdir: str,
+    corpus_in_volume: str = "corpus/phase1_v2.txt",
+    max_batches: int = 200,
+) -> None:
+    output = diagnose_embedding_remote.remote(
+        checkpoint_subdir=checkpoint_subdir,
+        corpus_in_volume=corpus_in_volume,
+        max_batches=max_batches,
+    )
+    print(output)
+
+
+@app.local_entrypoint()
+def diagnose_forward(
+    checkpoint_subdir: str,
+    corpus_in_volume: str = "corpus/phase1_v2.txt",
+    max_batches: int = 200,
+) -> None:
+    output = diagnose_nan_forward_remote.remote(
+        checkpoint_subdir=checkpoint_subdir,
+        corpus_in_volume=corpus_in_volume,
+        max_batches=max_batches,
+    )
+    print(output)
+
+
+@app.local_entrypoint()
+def diagnose_anomaly(
+    checkpoint_subdir: str,
+    corpus_in_volume: str = "corpus/phase1_v2.txt",
+    max_batches: int = 95,
+) -> None:
+    output = diagnose_nan_anomaly_remote.remote(
+        checkpoint_subdir=checkpoint_subdir,
+        corpus_in_volume=corpus_in_volume,
+        max_batches=max_batches,
+    )
+    print(output)
+
+
+@app.function(
+    image=image,
+    gpu="a10g",
     timeout=180,
     volumes={"/vol": checkpoint_volume},
 )
