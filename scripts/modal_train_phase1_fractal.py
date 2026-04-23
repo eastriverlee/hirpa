@@ -71,11 +71,18 @@ def train_phase1_fractal_remote(
 
     local_checkpoint_dir = f"/vol/{run_subdir}/scratch"
     mirror_dir = f"/vol/{run_subdir}"
+    latest_snapshot = os.path.join(mirror_dir, "latest")
+
+    if fresh_start:
+        # Wipe scratch/ too — a stale last_good from a previous run would
+        # otherwise hijack the rollback handler and rewind the step counter
+        # into that old state, breaking the new run entirely.
+        if os.path.exists(local_checkpoint_dir):
+            shutil.rmtree(local_checkpoint_dir)
+        if os.path.exists(latest_snapshot):
+            shutil.rmtree(latest_snapshot)
     os.makedirs(local_checkpoint_dir, exist_ok=True)
 
-    latest_snapshot = os.path.join(mirror_dir, "latest")
-    if fresh_start and os.path.exists(latest_snapshot):
-        shutil.rmtree(latest_snapshot)
     resume_from = latest_snapshot if os.path.exists(latest_snapshot) else None
 
     command = [

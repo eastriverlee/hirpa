@@ -282,6 +282,18 @@ def train_phase1_fractal(
                     )
                     training_failed = True
                     break
+                # Peek the last_good step number first — if it is ahead of
+                # or equal to the current step, it is a stale directory from
+                # a previous run and must not be used.
+                with open(os.path.join(last_good_directory, "progress.json")) as peek_handle:
+                    peek_step = int(json.load(peek_handle)["step"])
+                if peek_step >= step:
+                    print(
+                        f"step {step}: NaN but stale last_good at step "
+                        f"{peek_step} ≥ current step, stopping"
+                    )
+                    training_failed = True
+                    break
                 load_fractal_checkpoint(
                     last_good_directory, fractal_model, embedding
                 )
