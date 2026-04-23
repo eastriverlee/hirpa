@@ -153,6 +153,7 @@ def train_phase1_fractal(
     drive_mirror_directory: str | None,
     keep_last_local: int,
     share_outer_inner: bool,
+    warm_start_weights_only: bool,
 ) -> None:
     device = select_device(device_preference)
     print(f"device: {device}  shared_core: {share_outer_inner}")
@@ -196,20 +197,24 @@ def train_phase1_fractal(
         lr=config.learning_rate,
     )
 
-    starting_step = 0
-    if resume_from_directory is not None:
-        load_fractal_checkpoint(resume_from_directory, fractal_model, embedding)
-        starting_step = load_training_state(
-            resume_from_directory, optimizer, device
-        )
-        print(f"resumed from {resume_from_directory} at step {starting_step}")
-
     def lr_lambda(step: int) -> float:
         return cosine_with_warmup_factor(step, warmup_steps, max_steps)
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
-    for _ in range(starting_step):
-        scheduler.step()
+
+    starting_step = 0
+    if resume_from_directory is not None:
+        load_fractal_checkpoint(resume_from_directory, fractal_model, embedding)
+        if warm_start_weights_only:
+            print(
+                f"warm-start from {resume_from_directory} (weights only; "
+                "fresh optimizer and scheduler)"
+            )
+        else:
+            starting_step = load_training_state(
+                resume_from_directory, optimizer, device, scheduler=scheduler
+            )
+            print(f"resumed from {resume_from_directory} at step {starting_step}")
 
     dataset = ChunkedSlidingWindowDataset(
         corpus_path,
@@ -241,6 +246,7 @@ def train_phase1_fractal(
     step = starting_step
     training_start = time.monotonic()
     nan_rollback_count = 0
+    max_rollback_attempts = 20
     last_good_directory = os.path.join(checkpoint_directory, "last_good")
     training_failed = False
     recent_loss_window: list[float] = []
@@ -269,18 +275,28 @@ def train_phase1_fractal(
                     print(f"step {step}: NaN before any checkpoint, stopping")
                     training_failed = True
                     break
+                if nan_rollback_count >= max_rollback_attempts:
+                    print(
+                        f"step {step}: NaN — {max_rollback_attempts} "
+                        f"rollbacks exceeded, stopping"
+                    )
+                    training_failed = True
+                    break
                 load_fractal_checkpoint(
                     last_good_directory, fractal_model, embedding
                 )
                 rolled_back_step = load_training_state(
-                    last_good_directory, optimizer, device
+                    last_good_directory, optimizer, device, scheduler=scheduler
                 )
+                # Halve the cosine envelope by dropping current LR in place.
+                for group in optimizer.param_groups:
+                    group["lr"] = max(group["lr"] * 0.5, 1e-7)
                 step = rolled_back_step
                 nan_rollback_count += 1
                 print(
-                    f"step {step}: NaN at {step + 1}, restored from "
-                    f"last_good (total rollbacks: {nan_rollback_count}); "
-                    f"skipping current batch, continuing"
+                    f"step {step}: NaN at {step + 1}, restored last_good, "
+                    f"LR → {optimizer.param_groups[0]['lr']:.2e} "
+                    f"(rollback {nan_rollback_count}/{max_rollback_attempts})"
                 )
                 continue
             scheduler.step()
@@ -323,11 +339,11 @@ def train_phase1_fractal(
                 save_fractal_checkpoint(
                     snapshot_directory, fractal_model, embedding, config
                 )
-                save_training_state(snapshot_directory, optimizer, step)
+                save_training_state(snapshot_directory, optimizer, step, scheduler=scheduler)
                 save_fractal_checkpoint(
                     last_good_directory, fractal_model, embedding, config
                 )
-                save_training_state(last_good_directory, optimizer, step)
+                save_training_state(last_good_directory, optimizer, step, scheduler=scheduler)
                 print(f"checkpoint → {snapshot_directory}")
                 if drive_mirror_directory is not None:
                     mirror_to_drive(
@@ -338,7 +354,7 @@ def train_phase1_fractal(
 
     final_directory = os.path.join(checkpoint_directory, "final")
     save_fractal_checkpoint(final_directory, fractal_model, embedding, config)
-    save_training_state(final_directory, optimizer, step)
+    save_training_state(final_directory, optimizer, step, scheduler=scheduler)
     print(f"training complete; final checkpoint → {final_directory}")
 
 
@@ -370,6 +386,10 @@ def main() -> None:
         "--separate-outer-inner", action="store_true",
         help="Use independent outer/inner HIRPA weights (default: shared)",
     )
+    parser.add_argument(
+        "--warm-start-weights-only", action="store_true",
+        help="Load weights from --resume-from but start optimizer/scheduler/step fresh",
+    )
     arguments = parser.parse_args()
 
     train_phase1_fractal(
@@ -394,6 +414,7 @@ def main() -> None:
         drive_mirror_directory=arguments.drive_mirror_dir,
         keep_last_local=arguments.keep_last_local,
         share_outer_inner=not arguments.separate_outer_inner,
+        warm_start_weights_only=arguments.warm_start_weights_only,
     )
 
 

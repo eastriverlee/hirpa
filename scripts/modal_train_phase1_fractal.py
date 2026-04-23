@@ -50,6 +50,7 @@ def train_phase1_fractal_remote(
     separate_outer_inner: bool = False,
     corpus_in_volume: str = "",
     run_subdir: str = "phase1_fractal",
+    warm_start_weights_only: bool = False,
 ) -> None:
     import os
     import shutil
@@ -101,6 +102,8 @@ def train_phase1_fractal_remote(
         command.extend(["--resume-from", resume_from])
     if separate_outer_inner:
         command.append("--separate-outer-inner")
+    if warm_start_weights_only:
+        command.append("--warm-start-weights-only")
 
     subprocess_env = {**os.environ, "PYTHONPATH": "/app"}
     subprocess.run(command, check=True, env=subprocess_env)
@@ -443,6 +446,7 @@ def main(
     separate_outer_inner: bool = False,
     corpus_in_volume: str = "",
     run_subdir: str = "phase1_fractal",
+    warm_start_weights_only: bool = False,
 ) -> None:
     kwargs = {
         "max_steps": max_steps,
@@ -454,6 +458,7 @@ def main(
         "separate_outer_inner": separate_outer_inner,
         "corpus_in_volume": corpus_in_volume,
         "run_subdir": run_subdir,
+        "warm_start_weights_only": warm_start_weights_only,
     }
     if gpu != "a10g":
         train_phase1_fractal_remote.with_options(gpu=gpu).remote(**kwargs)

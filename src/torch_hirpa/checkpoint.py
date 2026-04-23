@@ -131,14 +131,19 @@ def load_fractal_checkpoint(
 
 
 def save_training_state(
-    directory_path: str, optimizer: torch.optim.Optimizer, step: int
+    directory_path: str,
+    optimizer: torch.optim.Optimizer,
+    step: int,
+    scheduler: torch.optim.lr_scheduler.LRScheduler | None = None,
 ) -> None:
-    """Persist optimizer state + completed-step counter for resumable runs."""
+    """Persist optimizer + scheduler state + step counter for resume."""
     os.makedirs(directory_path, exist_ok=True)
-    optimizer_path = Path(directory_path) / "optimizer.pt"
-    torch.save(optimizer.state_dict(), optimizer_path)
-    progress_path = Path(directory_path) / "progress.json"
-    with open(progress_path, "w") as file_handle:
+    torch.save(optimizer.state_dict(), Path(directory_path) / "optimizer.pt")
+    if scheduler is not None:
+        torch.save(
+            scheduler.state_dict(), Path(directory_path) / "scheduler.pt"
+        )
+    with open(Path(directory_path) / "progress.json", "w") as file_handle:
         json.dump({"step": int(step)}, file_handle)
 
 
@@ -146,13 +151,10 @@ def load_training_state(
     directory_path: str,
     optimizer: torch.optim.Optimizer,
     device: torch.device,
+    scheduler: torch.optim.lr_scheduler.LRScheduler | None = None,
 ) -> int:
-    """Load optimizer state + return completed-step counter.
-
-    Returns 0 if the checkpoint was created before resume support existed
-    (optimizer.pt missing) — callers should interpret that as "cold start
-    from these weights" and continue from step 0.
-    """
+    """Load optimizer (+ optional scheduler) state. Returns step counter,
+    or 0 if the checkpoint predates resume support."""
     optimizer_path = Path(directory_path) / "optimizer.pt"
     progress_path = Path(directory_path) / "progress.json"
     if not optimizer_path.exists() or not progress_path.exists():
@@ -161,6 +163,12 @@ def load_training_state(
         str(optimizer_path), map_location=device, weights_only=True
     )
     optimizer.load_state_dict(optimizer_state)
+    scheduler_path = Path(directory_path) / "scheduler.pt"
+    if scheduler is not None and scheduler_path.exists():
+        scheduler_state = torch.load(
+            str(scheduler_path), map_location=device, weights_only=True
+        )
+        scheduler.load_state_dict(scheduler_state)
     with open(progress_path) as file_handle:
         progress = json.load(file_handle)
     return int(progress["step"])
