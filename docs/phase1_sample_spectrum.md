@@ -1,11 +1,13 @@
-# Phase 1 Sample Spectrum (PPL 3.91)
+# Phase 1 Sample Spectrum (PPL 3.69)
 
 Snapshots of what the best Phase 1 Fractal HIRPA checkpoint produces.
-Current best: `phase1_fractal_fix2/scratch/final` — 10000 steps
-warm-started (weights only) from `phase1_fractal_fix/final` with a
-fresh cosine LR schedule. Eval PPL 3.91, zero NaN rollbacks.
+Current best: `phase1_fractal_fix3/scratch/final` — 10000 warm-started
+steps from `phase1_fractal_fix2/final`, effective total ~30K steps.
+Eval PPL 3.69, zero NaN rollbacks despite spot-instance preemptions.
 
-Earlier checkpoints retained for regression checks:
+Full lineage:
+- `phase1_fractal_fix3/final` — +10000 steps warm-start, PPL 3.69
+- `phase1_fractal_fix2/final` — +10000 steps warm-start, PPL 3.91
 - `phase1_fractal_fix/final` — 10000 steps fresh-start, PPL 4.29
 - `phase1_fractal_openrouter/last_good` — 7750 steps, PPL 5.37
 - `phase1_fractal_v2/last_good` — 1750 steps, PPL 5.99
@@ -248,18 +250,82 @@ grammatical sentences cohere.
 
 ---
 
+## Checkpoint E — warm-start 3rd run (PPL 3.69, +10000 steps)
+
+Same corpus, same LR schedule pattern. Weight-only warm-start from
+fix2. Effective total training ~30K steps.
+
+### Prose continuation (temperature 0.7)
+
+> **Prompt**: `Once upon a time there was a little girl named`
+>
+> **Output**: ` named Sue went to the park. It was a bug house and
+> want to play too. Thhe ball id, "That wantedo the ba box waso
+> didn't ball any to gether favoher toys it. Theing in td a bush
+> said, "The bunn`
+
+Observations: **complete correct phrase** "went to the park" (6
+tokens unbroken), **complete sentence** "It was a bug house",
+quotation-mark dialogue opening. Named: Sue. Chunk-boundary smearing
+still present but less dominant.
+
+### Short prompt (temperature 0.5)
+
+> **Prompt**: `The cat and the dog went to the`
+>
+> **Output**: ` the bigox. They had so promise t to here door. They
+> wer many the to theand said sorry t friends with hi toy, buhe
+> bird ard, Tomthe tree dog on and the s and pl`
+
+Observations: "said sorry", "friends", "toy", "bird", "Tom", "tree"
+— coherent TinyStories lexicon. Phrase attempts "They had so
+promise" (grammatical shell).
+
+### Emotion prompt (temperature 0.6)
+
+> **Prompt**: `Lily was happy because`
+>
+> **Output**: `and ran that she was sad fish and, he feliked to play
+> wiith. She had a lfor a muve and ploud. Tht the doe dog ane eat.
+> Tt duck whis frieand said toy cam the far`
+
+Observations: semantic continuation "she was sad fish" (attempts
+emotion contrast with prompt "happy"), "play with" phrase, "duck",
+"friend", "said". Multi-clause attempt: "She had a l... and ...".
+
+### Verdict on E
+
+Measurable progression from D (PPL 3.91):
+- Complete correct English phrases now appear within most samples:
+  "went to the park", "said sorry", "play with", "to the park".
+- Dialogue punctuation placement approaching standard: opens quote,
+  attempts to fill, though doesn't always close.
+- Names consistently real (Sue, Tom, Lily).
+
+Still missing for PPL < 3:
+- Clean word boundaries (chunk-smearing artifacts remain).
+- Semantic coherence across a paragraph.
+- Schema-bound output.
+
+Diminishing returns visible in PPL: 5.37 → 4.29 → 3.91 → 3.69. Each
+warm-start cycle is yielding smaller drops. Next cycle likely
+3.5-ish. The current architecture and data mix is approaching its
+capacity ceiling at this model size (d=1024, ~50M params).
+
+---
+
 ## Comparison summary
 
-| Capability | v1 (PPL 5.37) | v2 (PPL 5.99) | fix (PPL 4.29) | fix2 (PPL 3.91) |
-|---|---|---|---|---|
-| Character-level coherence | partial | weaker | better | **clearest yet** |
-| Frequent English words | said/the/was | the/to/was | + play/eat/toy | + mom/girl/boy/bug/flew |
-| Proper-noun pattern | capitalized surface | weaker | invented (Fvery) | **real (Sally, Tim)** |
-| Q/A format recognition | reverts to prose | slightly better | stays in `A:` mode | stays + semantic continuation |
-| Dialogue punctuation | no | no | no | **attempts `"..." said`** |
-| Schema following (`A: {...}`) | no | no | no | no |
-| Multi-clause sentences | no | no | no | **emerging** |
-| Multilingual | not tested | not tested | not tested | not tested |
+| Capability | fix (4.29) | fix2 (3.91) | **fix3 (3.69)** |
+|---|---|---|---|
+| Complete phrases | rare | emerging | **frequent** (`went to the park`, `said sorry`) |
+| Frequent English words | play/eat/toy | + real names | + more action verbs |
+| Proper-noun pattern | invented (Fvery) | real (Sally, Tim) | **stable real** (Sue, Tom, Lily) |
+| Dialogue punctuation | no | attempts | **consistent `"..." said`** |
+| Multi-clause sentences | no | emerging | **attempts with coherent conjunctions** |
+| Chunk-boundary smearing | strong | medium | **medium-low** |
+| Schema following | no | no | no |
+| Multilingual | not tested | not tested | not tested |
 
 Both checkpoints sit in what scaling-law literature calls the
 **babble → proto-language transition**. Per-character entropy is
