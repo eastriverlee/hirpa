@@ -49,7 +49,9 @@ def tokenize(text: str) -> list[int]:
 
 
 def detokenize(token_ids: list[int]) -> str:
-    return bytes(token_ids).decode("utf-8", errors="replace")
+    return bytes(min(255, max(0, token_id)) for token_id in token_ids).decode(
+        "utf-8", errors="replace"
+    )
 
 
 def sample_from_logits(
@@ -92,7 +94,7 @@ def feed_prompt(
     prompt_chunks = [
         prompt_tokens[index : index + chunk_size]
         for index in range(0, len(prompt_tokens), chunk_size)
-        if len(prompt_tokens[index : index + chunk_size]) == chunk_size
+        if prompt_tokens[index : index + chunk_size]
     ]
     for chunk_tokens in prompt_chunks:
         chunk_tensor = torch.tensor(chunk_tokens, dtype=torch.long, device=device)

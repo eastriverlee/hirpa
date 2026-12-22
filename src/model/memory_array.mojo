@@ -470,7 +470,10 @@ fn _compute_gate(
         for slot_index in range(N):
             var raw = _sigmoid(signal[b, slot_index][0] - gate_bias_cumulative[slot_index][0])
             var gated_raw = raw * m_b
-            gate[b, slot_index] = Float32(1.0) - pow(Float32(1.0) - gated_raw, exponent)
+            var one_minus_gated = Float32(1.0) - gated_raw
+            if one_minus_gated < Float32(1e-6):
+                one_minus_gated = Float32(1e-6)
+            gate[b, slot_index] = Float32(1.0) - pow(one_minus_gated, exponent)
 
 
 fn _apply_gated_update(

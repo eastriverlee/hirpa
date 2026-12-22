@@ -79,7 +79,16 @@ def main() -> None:
     )
     total = len(dataset)
     eval_count = max(1, int(total * arguments.eval_fraction))
-    eval_subset = Subset(dataset, list(range(total - eval_count, total)))
+    overlap_gap = max(0, arguments.chunks_per_window)
+    eval_start = min(total - 1, (total - eval_count) + overlap_gap)
+    non_overlapping_indices = list(range(eval_start, total))
+    max_windows = max(1, arguments.max_batches * arguments.batch_size)
+    if len(non_overlapping_indices) > max_windows:
+        step = max(1, len(non_overlapping_indices) // max_windows)
+        eval_indices = non_overlapping_indices[::step][:max_windows]
+    else:
+        eval_indices = non_overlapping_indices
+    eval_subset = Subset(dataset, eval_indices)
     loader = DataLoader(
         eval_subset, batch_size=arguments.batch_size, shuffle=False,
         collate_fn=collate_chunk_sequences, drop_last=False,

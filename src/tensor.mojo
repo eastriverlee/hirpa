@@ -88,6 +88,8 @@ fn _allocate_filled(count: Int, value: Float32) -> FloatStorage:
 
 
 fn _softplus(x: Float32) -> Float32:
+    if x > Float32(20.0):
+        return x
     return log(Float32(1.0) + exp(x))
 
 

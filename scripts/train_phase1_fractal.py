@@ -64,9 +64,11 @@ def split_dataset(
     total_count = len(dataset)
     eval_count = max(1, int(total_count * eval_fraction))
     train_count = total_count - eval_count
+    overlap_gap = max(0, dataset.chunks_per_window)
+    eval_start = min(total_count - 1, train_count + overlap_gap)
     return (
         Subset(dataset, list(range(0, train_count))),
-        Subset(dataset, list(range(train_count, total_count))),
+        Subset(dataset, list(range(eval_start, total_count))),
     )
 
 
@@ -158,10 +160,13 @@ def train_phase1_fractal(
     device = select_device(device_preference)
     print(f"device: {device}  shared_core: {share_outer_inner}")
 
+    effective_share_outer_inner = share_outer_inner
     if resume_from_directory is not None:
         with open(os.path.join(resume_from_directory, "config.json")) as file_handle:
             config_data = json.load(file_handle)
-        config_data.pop("_fractal_shared", None)
+        saved_shared = config_data.pop("_fractal_shared", None)
+        if saved_shared is not None:
+            effective_share_outer_inner = bool(saved_shared)
         config = HIRPAConfig(**config_data)
     else:
         config = HIRPAConfig(
@@ -173,7 +178,22 @@ def train_phase1_fractal(
             initialization_scale=initialization_scale,
         )
 
-    fractal_model = FractalHIRPA(config, shared=share_outer_inner).to(device)
+    latest_scratch_snapshot: str | None = None
+    if os.path.exists(checkpoint_directory):
+        snapshot_names = [
+            name for name in os.listdir(checkpoint_directory) if name.startswith("step_")
+        ]
+        if snapshot_names:
+            latest_name = max(snapshot_names, key=lambda name: int(name.split("_")[1]))
+            latest_scratch_snapshot = os.path.join(checkpoint_directory, latest_name)
+    effective_warm_start = (
+        warm_start_weights_only and latest_scratch_snapshot is None
+    )
+    if effective_warm_start:
+        config.batch_size = batch_size
+        config.learning_rate = learning_rate
+
+    fractal_model = FractalHIRPA(config, shared=effective_share_outer_inner).to(device)
     embedding = TiedCharacterEmbedding(
         vocab_size=config.vocab_size,
         slot_dimension=config.slot_dimension,
@@ -197,35 +217,24 @@ def train_phase1_fractal(
         lr=config.learning_rate,
     )
 
+    lr_multiplier = 1.0
+
     def lr_lambda(step: int) -> float:
-        return cosine_with_warmup_factor(step, warmup_steps, max_steps)
+        return lr_multiplier * cosine_with_warmup_factor(step + 1, warmup_steps, max_steps)
 
     scheduler = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_lambda)
 
     starting_step = 0
-    # If this run has already written step_N snapshots into scratch/, it
-    # means we got preempted mid-training and Modal is restarting us
-    # with the same args — including any --warm-start-weights-only flag
-    # that was appropriate for the *initial* launch. Override that: a
-    # preemption restart must resume the current run's progress, not
-    # start over from the warm-start source weights.
-    existing_scratch_snapshots = (
-        os.path.exists(checkpoint_directory)
-        and any(
-            name.startswith("step_")
-            for name in os.listdir(checkpoint_directory)
-        )
-    )
-    effective_warm_start = (
-        warm_start_weights_only and not existing_scratch_snapshots
-    )
-    if warm_start_weights_only and existing_scratch_snapshots:
+    if warm_start_weights_only and latest_scratch_snapshot is not None:
         print(
             "preemption-safe resume: scratch/ already contains snapshots "
-            "from this run, overriding --warm-start-weights-only and "
-            "resuming from latest."
+            f"from this run, resuming from {latest_scratch_snapshot}."
         )
-    if resume_from_directory is not None:
+        load_fractal_checkpoint(latest_scratch_snapshot, fractal_model, embedding)
+        starting_step = load_training_state(
+            latest_scratch_snapshot, optimizer, device, scheduler=scheduler
+        )
+    elif resume_from_directory is not None:
         load_fractal_checkpoint(resume_from_directory, fractal_model, embedding)
         if effective_warm_start:
             print(
@@ -322,9 +331,15 @@ def train_phase1_fractal(
                 rolled_back_step = load_training_state(
                     last_good_directory, optimizer, device, scheduler=scheduler
                 )
-                # Halve the cosine envelope by dropping current LR in place.
+                # Persist the halved LR envelope so scheduler.step() does not
+                # overwrite it on the next step.
+                min_multiplier = 1e-7 / max(config.learning_rate, 1e-12)
+                lr_multiplier = max(lr_multiplier * 0.5, min_multiplier)
                 for group in optimizer.param_groups:
                     group["lr"] = max(group["lr"] * 0.5, 1e-7)
+                recent_loss_window.clear()
+                running_loss_sum = 0.0
+                running_loss_count = 0
                 step = rolled_back_step
                 nan_rollback_count += 1
                 print(
@@ -403,7 +418,7 @@ def main() -> None:
     parser.add_argument("--chunk-size", type=int, default=8)
     parser.add_argument("--slot-dimension", type=int, default=1024)
     parser.add_argument("--slot-count", type=int, default=8)
-    parser.add_argument("--vocab-size", type=int, default=34500)
+    parser.add_argument("--vocab-size", type=int, default=256)
     parser.add_argument("--learning-rate", type=float, default=1e-4)
     parser.add_argument("--initialization-scale", type=float, default=0.05)
     parser.add_argument("--warmup-steps", type=int, default=200)

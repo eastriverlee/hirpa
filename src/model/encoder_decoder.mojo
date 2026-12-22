@@ -24,7 +24,10 @@ fn mean_pool_encode(
     token_count: Int,
     d: Int,
 ):
-    # v_0_out[0, k] = (1 / T) · Σ_t char_embeddings[t, k]
+    if token_count <= 0:
+        for k in range(d):
+            v_0_out[0, k] = Float32(0.0)
+        return
     var normalizer = Float32(token_count)
     for k in range(d):
         var total: Float32 = 0.0

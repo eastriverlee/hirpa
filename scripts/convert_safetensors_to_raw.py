@@ -37,6 +37,13 @@ def tensor_filename(tensor_name: str) -> str:
     return tensor_name.replace(".", "__") + ".f32"
 
 
+TRANSPOSE_LAST_TWO_SUFFIXES = (
+    ".w_in_per_slot",
+    ".w_out_per_slot",
+    ".w_pred_per_slot",
+)
+
+
 def write_tensor_to_raw_float32(tensor: torch.Tensor, output_path: str) -> None:
     flattened = tensor.detach().cpu().contiguous().to(torch.float32).flatten()
     binary_payload = flattened.numpy().tobytes()
@@ -56,6 +63,8 @@ def convert(checkpoint_directory: str, output_directory: str) -> None:
     manifest_rows: list[tuple[str, str, list[int], str]] = []
 
     for tensor_name, tensor in tensors.items():
+        if tensor.ndim >= 2 and tensor_name.endswith(TRANSPOSE_LAST_TWO_SUFFIXES):
+            tensor = tensor.transpose(-1, -2)
         shape = list(tensor.shape)
         filename = tensor_filename(tensor_name)
         raw_output_path = os.path.join(output_directory, filename)

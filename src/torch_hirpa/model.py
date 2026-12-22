@@ -365,8 +365,9 @@ def sleep_step(
         return slots, hebbian
 
     with torch.no_grad():
-        # Distill: average Hebbian across batch and slots, shift W_v toward mean
-        mean_hebbian = hebbian.mean(dim=(0, 1))  # [d, d]
+        # Distill: average Hebbian across batch and slots, transpose [out, in]
+        # to match w_v's [in, out] layout (`new_slots @ self.w_v`).
+        mean_hebbian = hebbian.mean(dim=(0, 1)).transpose(-1, -2)  # [d, d]
         model.w_v.add_(mean_hebbian, alpha=distill_alpha)
 
         # Decay Hebbian
