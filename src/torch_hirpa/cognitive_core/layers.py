@@ -1,0 +1,468 @@
+"""Core neural building blocks for Path A (HIRPA v2) and Path B (3:1 Hybrid)."""
+
+from __future__ import annotations
+
+import math
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+from src.torch_hirpa.cognitive_core.config import CognitiveCoreConfig
+
+
+class RMSNorm(nn.Module):
+    def __init__(self, dimension: int, epsilon: float = 1e-6):
+        super().__init__()
+        self.epsilon = epsilon
+        self.weight = nn.Parameter(torch.ones(dimension))
+
+    def forward(self, tensor: torch.Tensor) -> torch.Tensor:
+        rms = tensor.pow(2).mean(dim=-1, keepdim=True).add(self.epsilon).sqrt()
+        return tensor / rms * self.weight
+
+
+class DenseSwiGLU(nn.Module):
+    """Router-free 4-pole SwiGLU feed-forward block (Cale Laws 4 & 6)."""
+
+    def __init__(self, model_dimension: int, ffn_dimension: int):
+        super().__init__()
+        self.gate_proj = nn.Linear(model_dimension, ffn_dimension, bias=False)
+        self.up_proj = nn.Linear(model_dimension, ffn_dimension, bias=False)
+        self.down_proj = nn.Linear(ffn_dimension, model_dimension, bias=False)
+
+    def forward(self, hidden: torch.Tensor) -> torch.Tensor:
+        return self.down_proj(F.silu(self.gate_proj(hidden)) * self.up_proj(hidden))
+
+
+class PassLoRA(nn.Module):
+    """Tiny per-pass adapter differentiating repeated weight-shared passes."""
+
+    def __init__(self, dimension: int, repeat_passes: int, rank: int):
+        super().__init__()
+        self.repeat_passes = repeat_passes
+        self.rank = rank
+        if repeat_passes > 1 and rank > 0:
+            self.down_weights = nn.Parameter(
+                torch.randn(repeat_passes, dimension, rank) * 0.02
+            )
+            self.up_weights = nn.Parameter(
+                torch.zeros(repeat_passes, rank, dimension)
+            )
+        else:
+            self.register_parameter("down_weights", None)
+            self.register_parameter("up_weights", None)
+
+    def forward(self, hidden: torch.Tensor, pass_index: int) -> torch.Tensor:
+        if self.down_weights is None or self.up_weights is None:
+            return torch.zeros_like(hidden)
+        projected = hidden @ self.down_weights[pass_index]
+        return projected @ self.up_weights[pass_index]
+
+
+def apply_rotary_embeddings(
+    tensor: torch.Tensor, rope_theta: float
+) -> torch.Tensor:
+    """Apply RoPE along sequence dim on tensor shaped [B, H, T, d_h]."""
+    _, _, sequence_length, head_dimension = tensor.shape
+    half = head_dimension // 2
+    if half == 0:
+        return tensor
+    positions = torch.arange(
+        sequence_length, device=tensor.device, dtype=torch.float32
+    )
+    frequencies = 1.0 / (
+        rope_theta
+        ** (torch.arange(0, half, device=tensor.device, dtype=torch.float32) / half)
+    )
+    angles = torch.outer(positions, frequencies)
+    cos_values = angles.cos().to(tensor.dtype).view(1, 1, sequence_length, half)
+    sin_values = angles.sin().to(tensor.dtype).view(1, 1, sequence_length, half)
+    even = tensor[..., :half]
+    odd = tensor[..., half : 2 * half]
+    rotated_even = even * cos_values - odd * sin_values
+    rotated_odd = even * sin_values + odd * cos_values
+    if 2 * half == head_dimension:
+        return torch.cat([rotated_even, rotated_odd], dim=-1)
+    return torch.cat([rotated_even, rotated_odd, tensor[..., 2 * half :]], dim=-1)
+
+
+class GatedDeltaNetLayer(nn.Module):
+    """Exact Gated DeltaNet recurrent matrix-memory layer.
+
+    Replaces HIRPA's un-erased additive Hebbian outer product with the
+    delta-rule overwrite:
+        S_t = alpha_t * S_{t-1} * (I - beta_t * k_t k_t^T) + beta_t * k_t v_t^T
+        o_t = RMSNorm(S_t^T q_t) * sigmoid(z_up(z_down(x_t)))
+    Low-rank output gate (`r_z`) follows Cale Law 3 (`DN_z_r192`).
+    """
+
+    def __init__(self, config: CognitiveCoreConfig):
+        super().__init__()
+        self.model_dimension = config.model_dimension
+        self.head_count = config.query_head_count
+        self.head_dimension = config.head_dimension
+        self.inner_dimension = self.head_count * self.head_dimension
+        self.conv_kernel = config.deltanet_conv_kernel
+
+        self.qkv_proj = nn.Linear(
+            self.model_dimension, 3 * self.inner_dimension, bias=False
+        )
+        self.conv = nn.Conv1d(
+            3 * self.inner_dimension,
+            3 * self.inner_dimension,
+            kernel_size=self.conv_kernel,
+            groups=3 * self.inner_dimension,
+            bias=True,
+        )
+        self.a_proj = nn.Linear(self.model_dimension, self.head_count, bias=True)
+        self.b_proj = nn.Linear(self.model_dimension, self.head_count, bias=True)
+        # Initialize slow-ish retention and moderate initial write rate.
+        self.a_log = nn.Parameter(torch.full((self.head_count,), math.log(0.5)))
+        self.z_down = nn.Linear(
+            self.model_dimension, config.deltanet_gate_rank, bias=False
+        )
+        self.z_up = nn.Linear(
+            config.deltanet_gate_rank, self.inner_dimension, bias=False
+        )
+        self.head_norm = RMSNorm(self.head_dimension, epsilon=config.rms_norm_epsilon)
+        self.out_proj = nn.Linear(
+            self.inner_dimension, self.model_dimension, bias=False
+        )
+
+    def _forward_sequential(
+        self,
+        query: torch.Tensor,
+        key: torch.Tensor,
+        value: torch.Tensor,
+        alpha: torch.Tensor,
+        beta: torch.Tensor,
+        initial_state: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        batch_size, sequence_length, _, _ = query.shape
+        if initial_state is None:
+            state = torch.zeros(
+                batch_size,
+                self.head_count,
+                self.head_dimension,
+                self.head_dimension,
+                device=query.device,
+                dtype=query.dtype,
+            )
+        else:
+            state = initial_state
+
+        outputs: list[torch.Tensor] = []
+        for step in range(sequence_length):
+            q_t = query[:, step].unsqueeze(-1)
+            k_t = key[:, step].unsqueeze(-1)
+            v_t = value[:, step]
+            alpha_t = alpha[:, step].unsqueeze(-1).unsqueeze(-1)
+            beta_t = beta[:, step].unsqueeze(-1).unsqueeze(-1)
+
+            predicted_v = (state.transpose(-1, -2) @ k_t).squeeze(-1)
+            error_v = v_t - predicted_v
+            delta_outer = k_t @ error_v.unsqueeze(-2)
+            state = alpha_t * (state + beta_t * delta_outer)
+            read_t = (state.transpose(-1, -2) @ q_t).squeeze(-1)
+            outputs.append(read_t)
+        return torch.stack(outputs, dim=1), state
+
+    def _forward_chunkwise(
+        self,
+        query: torch.Tensor,
+        key: torch.Tensor,
+        value: torch.Tensor,
+        alpha: torch.Tensor,
+        beta: torch.Tensor,
+        initial_state: torch.Tensor | None,
+        chunk_size: int = 32,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        """Exact WY chunkwise parallel form of the gated delta-rule recurrence."""
+        batch_size, sequence_length, head_count, head_dim = query.shape
+        compute_dtype = torch.float32
+        remainder = sequence_length % chunk_size
+        pad_length = (chunk_size - remainder) % chunk_size
+        if pad_length > 0:
+            q_pad = F.pad(query, (0, 0, 0, 0, 0, pad_length)).to(compute_dtype)
+            k_pad = F.pad(key, (0, 0, 0, 0, 0, pad_length)).to(compute_dtype)
+            v_pad = F.pad(value, (0, 0, 0, 0, 0, pad_length)).to(compute_dtype)
+            alpha_pad = F.pad(alpha, (0, 0, 0, pad_length), value=1.0).to(compute_dtype)
+            beta_pad = F.pad(beta, (0, 0, 0, pad_length), value=0.0).to(compute_dtype)
+        else:
+            q_pad = query.to(compute_dtype)
+            k_pad = key.to(compute_dtype)
+            v_pad = value.to(compute_dtype)
+            alpha_pad = alpha.to(compute_dtype)
+            beta_pad = beta.to(compute_dtype)
+
+        padded_length = sequence_length + pad_length
+        chunk_count = padded_length // chunk_size
+        # [B, C_num, H, C, D]
+        q_c = q_pad.view(batch_size, chunk_count, chunk_size, head_count, head_dim).permute(0, 1, 3, 2, 4)
+        k_c = k_pad.view(batch_size, chunk_count, chunk_size, head_count, head_dim).permute(0, 1, 3, 2, 4)
+        v_c = v_pad.view(batch_size, chunk_count, chunk_size, head_count, head_dim).permute(0, 1, 3, 2, 4)
+        a_c = alpha_pad.view(batch_size, chunk_count, chunk_size, head_count).permute(0, 1, 3, 2)
+        b_c = beta_pad.view(batch_size, chunk_count, chunk_size, head_count).permute(0, 1, 3, 2)
+
+        log_alpha = torch.log(a_c.clamp_min(1e-6))
+        cum_log_alpha = torch.cumsum(log_alpha, dim=-1)  # G_i
+        prev_cum_log_alpha = cum_log_alpha - log_alpha   # G_{i-1}
+
+        strict_lower = torch.tril(
+            torch.ones(chunk_size, chunk_size, device=query.device, dtype=torch.bool),
+            diagonal=-1,
+        )
+        causal_mask = torch.tril(
+            torch.ones(chunk_size, chunk_size, device=query.device, dtype=torch.bool),
+            diagonal=0,
+        )
+
+        # G_{i-1} - G_{j-1} <= 0 for j < i
+        diff_prev = (prev_cum_log_alpha.unsqueeze(-1) - prev_cum_log_alpha.unsqueeze(-2)).clamp(max=0.0)
+        decay_prev = torch.where(strict_lower, torch.exp(diff_prev), torch.zeros_like(diff_prev))
+        kk = k_c @ k_c.transpose(-1, -2)
+        unit_lower = torch.eye(chunk_size, device=query.device, dtype=compute_dtype) + (
+            kk * decay_prev * b_c.unsqueeze(-2)
+        )
+
+        exp_prev = torch.exp(prev_cum_log_alpha)
+        exp_curr = torch.exp(cum_log_alpha)
+        rhs_v = v_c
+        rhs_k = k_c * exp_prev.unsqueeze(-1)
+        solved = torch.linalg.solve_triangular(
+            unit_lower,
+            torch.cat([rhs_v, rhs_k], dim=-1),
+            upper=False,
+            unitriangular=True,
+        )
+        u_mat, w_mat = solved.split(head_dim, dim=-1)
+
+        # G_i - G_{j-1} <= 0 for j <= i
+        diff_out = (cum_log_alpha.unsqueeze(-1) - prev_cum_log_alpha.unsqueeze(-2)).clamp(max=0.0)
+        decay_out = torch.where(causal_mask, torch.exp(diff_out), torch.zeros_like(diff_out))
+        qk_causal = (q_c @ k_c.transpose(-1, -2)) * decay_out * b_c.unsqueeze(-2)
+
+        # End-of-chunk decay weights: exp(G_{C-1} - G_{j-1}) * beta_j
+        end_log_alpha = cum_log_alpha[..., -1:]
+        end_decay = torch.exp((end_log_alpha - prev_cum_log_alpha).clamp(max=0.0)) * b_c
+        k_end = k_c * end_decay.unsqueeze(-1)
+        chunk_decay = torch.exp(end_log_alpha).unsqueeze(-1)  # [B, C_num, H, 1, 1]
+
+        if initial_state is None:
+            state = torch.zeros(
+                batch_size, head_count, head_dim, head_dim,
+                device=query.device, dtype=compute_dtype,
+            )
+        else:
+            state = initial_state.to(compute_dtype)
+
+        chunk_outputs: list[torch.Tensor] = []
+        for chunk_index in range(chunk_count):
+            u_chunk = u_mat[:, chunk_index] - w_mat[:, chunk_index] @ state
+            inter = (q_c[:, chunk_index] * exp_curr[:, chunk_index].unsqueeze(-1)) @ state
+            intra = qk_causal[:, chunk_index] @ u_chunk
+            chunk_outputs.append(inter + intra)
+            state = chunk_decay[:, chunk_index] * state + k_end[:, chunk_index].transpose(-1, -2) @ u_chunk
+
+        merged = torch.cat(chunk_outputs, dim=2)  # [B, H, T_pad, D]
+        output = merged[:, :, :sequence_length, :].permute(0, 2, 1, 3).contiguous()
+        return output.to(query.dtype), state.to(query.dtype)
+
+    def forward(
+        self,
+        hidden: torch.Tensor,
+        write_modulation: torch.Tensor | None = None,
+        control_delta_a: torch.Tensor | None = None,
+        control_delta_b: torch.Tensor | None = None,
+        initial_state: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        batch_size, sequence_length, _ = hidden.shape
+        qkv = self.qkv_proj(hidden).transpose(1, 2)
+        qkv = F.pad(qkv, (self.conv_kernel - 1, 0))
+        qkv = F.silu(self.conv(qkv)).transpose(1, 2)
+        query, key, value = qkv.split(self.inner_dimension, dim=-1)
+
+        query = query.view(batch_size, sequence_length, self.head_count, self.head_dimension)
+        key = key.view(batch_size, sequence_length, self.head_count, self.head_dimension)
+        value = value.view(batch_size, sequence_length, self.head_count, self.head_dimension)
+        query = F.normalize(query, dim=-1)
+        key = F.normalize(key, dim=-1)
+
+        a_logits = self.a_proj(hidden)
+        b_logits = self.b_proj(hidden)
+        if control_delta_a is not None:
+            a_logits = a_logits + control_delta_a
+        if control_delta_b is not None:
+            b_logits = b_logits + control_delta_b
+
+        alpha = torch.exp(-torch.exp(self.a_log).view(1, 1, -1) * F.softplus(a_logits))
+        beta = torch.sigmoid(b_logits)
+        if write_modulation is not None:
+            beta = beta * write_modulation
+
+        if sequence_length >= 16:
+            stacked, state = self._forward_chunkwise(
+                query, key, value, alpha, beta, initial_state, chunk_size=32
+            )
+        else:
+            stacked, state = self._forward_sequential(
+                query, key, value, alpha, beta, initial_state
+            )
+
+        normed = self.head_norm(stacked).reshape(batch_size, sequence_length, self.inner_dimension)
+        gate = torch.sigmoid(self.z_up(self.z_down(hidden)))
+        return self.out_proj(normed * gate), state
+
+
+class GroupedQueryAttentionLayer(nn.Module):
+    """Unified GQA supporting SWA+RoPE (local) and NoPE FullAttn (global copy)."""
+
+    def __init__(
+        self,
+        config: CognitiveCoreConfig,
+        sliding_window: int | None,
+        use_rope: bool,
+    ):
+        super().__init__()
+        self.model_dimension = config.model_dimension
+        self.query_head_count = config.query_head_count
+        self.kv_head_count = config.kv_head_count
+        self.head_dimension = config.head_dimension
+        self.sliding_window = sliding_window
+        self.use_rope = use_rope
+        self.rope_theta = config.rope_theta
+        self.group_repeat = self.query_head_count // self.kv_head_count
+
+        query_width = self.query_head_count * self.head_dimension
+        kv_width = self.kv_head_count * self.head_dimension
+        self.q_proj = nn.Linear(self.model_dimension, query_width, bias=False)
+        self.k_proj = nn.Linear(self.model_dimension, kv_width, bias=False)
+        self.v_proj = nn.Linear(self.model_dimension, kv_width, bias=False)
+        self.o_proj = nn.Linear(query_width, self.model_dimension, bias=False)
+
+    def _build_mask(
+        self, sequence_length: int, device: torch.device, dtype: torch.dtype
+    ) -> torch.Tensor | None:
+        if self.sliding_window is None or sequence_length <= self.sliding_window:
+            return None
+        positions = torch.arange(sequence_length, device=device)
+        distance = positions.unsqueeze(1) - positions.unsqueeze(0)
+        allowed = (distance >= 0) & (distance < self.sliding_window)
+        mask = torch.zeros(sequence_length, sequence_length, device=device, dtype=dtype)
+        return mask.masked_fill(~allowed, float("-inf"))
+
+    def forward(
+        self,
+        hidden: torch.Tensor,
+        copy_modulation: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        batch_size, sequence_length, _ = hidden.shape
+        query = self.q_proj(hidden).view(
+            batch_size, sequence_length, self.query_head_count, self.head_dimension
+        ).transpose(1, 2)
+        key = self.k_proj(hidden).view(
+            batch_size, sequence_length, self.kv_head_count, self.head_dimension
+        ).transpose(1, 2)
+        value = self.v_proj(hidden).view(
+            batch_size, sequence_length, self.kv_head_count, self.head_dimension
+        ).transpose(1, 2)
+
+        if self.use_rope:
+            query = apply_rotary_embeddings(query, self.rope_theta)
+            key = apply_rotary_embeddings(key, self.rope_theta)
+
+        if self.group_repeat > 1:
+            key = key.repeat_interleave(self.group_repeat, dim=1)
+            value = value.repeat_interleave(self.group_repeat, dim=1)
+
+        mask = self._build_mask(sequence_length, hidden.device, query.dtype)
+        if mask is None:
+            attended = F.scaled_dot_product_attention(query, key, value, is_causal=True)
+        else:
+            attended = F.scaled_dot_product_attention(query, key, value, attn_mask=mask)
+
+        merged = attended.transpose(1, 2).contiguous().view(
+            batch_size, sequence_length, self.query_head_count * self.head_dimension
+        )
+        output = self.o_proj(merged)
+        if copy_modulation is not None:
+            output = output * copy_modulation
+        return output
+
+
+class HybridBlock(nn.Module):
+    """One residual block: (GatedDeltaNet or SWA or NoPE-FA) + DenseSwiGLU."""
+
+    def __init__(self, config: CognitiveCoreConfig, is_full_attention: bool):
+        super().__init__()
+        self.is_full_attention = is_full_attention
+        self.mixer_kind = "full_attention" if is_full_attention else config.local_mixer
+        self.norm_mixer = RMSNorm(config.model_dimension, epsilon=config.rms_norm_epsilon)
+        self.norm_ffn = RMSNorm(config.model_dimension, epsilon=config.rms_norm_epsilon)
+        self.ffn = DenseSwiGLU(config.model_dimension, config.ffn_dimension)
+        self.pass_lora_mixer = PassLoRA(
+            config.model_dimension, config.repeat_passes, config.pass_lora_rank
+        )
+        self.pass_lora_ffn = PassLoRA(
+            config.model_dimension, config.repeat_passes, config.pass_lora_rank
+        )
+
+        if is_full_attention:
+            self.mixer: nn.Module = GroupedQueryAttentionLayer(
+                config, sliding_window=None, use_rope=False
+            )
+        elif config.local_mixer == "swa":
+            self.mixer = GroupedQueryAttentionLayer(
+                config, sliding_window=config.sliding_window, use_rope=True
+            )
+        else:
+            self.mixer = GatedDeltaNetLayer(config)
+
+    def forward(
+        self,
+        hidden: torch.Tensor,
+        pass_index: int = 0,
+        write_modulation: torch.Tensor | None = None,
+        copy_modulation: torch.Tensor | None = None,
+        control_delta_a: torch.Tensor | None = None,
+        control_delta_b: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        normed = self.norm_mixer(hidden)
+        if isinstance(self.mixer, GatedDeltaNetLayer):
+            mixed, _state = self.mixer(
+                normed,
+                write_modulation=write_modulation,
+                control_delta_a=control_delta_a,
+                control_delta_b=control_delta_b,
+            )
+        else:
+            mixed = self.mixer(
+                normed,
+                copy_modulation=copy_modulation if self.is_full_attention else None,
+            )
+        hidden = hidden + mixed + self.pass_lora_mixer(normed, pass_index)
+
+        normed_ffn = self.norm_ffn(hidden)
+        hidden = hidden + self.ffn(normed_ffn) + self.pass_lora_ffn(normed_ffn, pass_index)
+        return hidden
+
+
+class HyperConnectionLanes(nn.Module):
+    """Non-negative multi-lane residual mixer (Cale Law 7, HC=2)."""
+
+    def __init__(self, model_dimension: int, lane_count: int):
+        super().__init__()
+        self.lane_count = lane_count
+        self.mix_proj = nn.Linear(model_dimension * lane_count, lane_count * lane_count)
+        nn.init.zeros_(self.mix_proj.weight)
+        nn.init.zeros_(self.mix_proj.bias)
+
+    def mix(self, lanes: torch.Tensor) -> torch.Tensor:
+        batch_size, sequence_length, lane_count, dimension = lanes.shape
+        flattened = lanes.reshape(batch_size, sequence_length, lane_count * dimension)
+        raw = self.mix_proj(flattened).view(
+            batch_size, sequence_length, lane_count, lane_count
+        )
+        weights = F.softmax(raw, dim=-1)
+        return torch.einsum("btij,btjd->btid", weights, lanes)

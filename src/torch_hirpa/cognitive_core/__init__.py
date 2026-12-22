@@ -1,0 +1,44 @@
+"""Next-generation cognitive-core architectures and falsification suite."""
+
+from src.torch_hirpa.cognitive_core.config import (
+    CognitiveCoreConfig,
+    hirpa_v2_full_config,
+    local_probe_config,
+    path_b_dn_8x4_config,
+    path_b_dn_12x3_config,
+    path_b_swa_16x2_config,
+    path_b_unshared_32l_config,
+)
+from src.torch_hirpa.cognitive_core.eggroll import EggrollConfig, eggroll_es_step
+from src.torch_hirpa.cognitive_core.frontend import (
+    SPECIAL_TOKENS,
+    BytePatchEncoder,
+    ProtectedByteSubwordTokenizer,
+    RoleTokenIDs,
+)
+from src.torch_hirpa.cognitive_core.hirpa_v2 import HIRPAv2
+from src.torch_hirpa.cognitive_core.hybrid_core import HybridCognitiveCore
+from src.torch_hirpa.cognitive_core.self_play import (
+    AdaptiveProposerState,
+    self_play_step,
+)
+
+__all__ = [
+    "AdaptiveProposerState",
+    "BytePatchEncoder",
+    "CognitiveCoreConfig",
+    "EggrollConfig",
+    "HIRPAv2",
+    "HybridCognitiveCore",
+    "ProtectedByteSubwordTokenizer",
+    "RoleTokenIDs",
+    "SPECIAL_TOKENS",
+    "eggroll_es_step",
+    "hirpa_v2_full_config",
+    "local_probe_config",
+    "path_b_dn_8x4_config",
+    "path_b_dn_12x3_config",
+    "path_b_swa_16x2_config",
+    "path_b_unshared_32l_config",
+    "self_play_step",
+]
