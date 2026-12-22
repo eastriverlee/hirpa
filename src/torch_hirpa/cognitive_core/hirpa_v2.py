@@ -204,15 +204,12 @@ class HIRPAv2(nn.Module):
             logits = cap * torch.tanh(logits / cap)
         return logits
 
-    def forward_hidden(
+    def forward_trunk(
         self,
-        token_ids: torch.Tensor,
-        kind_ids: torch.Tensor | None = None,
+        hidden: torch.Tensor,
+        kind_ids: torch.Tensor,
         return_mid_hidden: bool = False,
-    ) -> tuple[torch.Tensor, torch.Tensor | None, dict[str, torch.Tensor]]:
-        if kind_ids is None:
-            kind_ids = infer_kind_ids(token_ids)
-        hidden, local_states = self._encode_inputs(token_ids)
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
         control_vector, m_belief_write, m_dn_write, m_copy, surprise_loss, final_slots = (
             self._compute_control_and_gates(hidden, kind_ids)
         )
@@ -254,6 +251,20 @@ class HIRPAv2(nn.Module):
         }
         if mid_hidden is not None:
             aux["mid_hidden"] = mid_hidden
+        return hidden, aux
+
+    def forward_hidden(
+        self,
+        token_ids: torch.Tensor,
+        kind_ids: torch.Tensor | None = None,
+        return_mid_hidden: bool = False,
+    ) -> tuple[torch.Tensor, torch.Tensor | None, dict[str, torch.Tensor]]:
+        if kind_ids is None:
+            kind_ids = infer_kind_ids(token_ids)
+        hidden, local_states = self._encode_inputs(token_ids)
+        hidden, aux = self.forward_trunk(
+            hidden, kind_ids=kind_ids, return_mid_hidden=return_mid_hidden
+        )
         return hidden, local_states, aux
 
     def forward(

@@ -197,22 +197,32 @@ def _apply_merge(
 
 
 def infer_kind_ids(token_ids: torch.Tensor) -> torch.Tensor:
-    """Propagate the most recent segment-anchor role token ID across time."""
+    """Propagate the most recent segment-anchor role token ID across time on device."""
     batch_size, sequence_length = token_ids.shape
-    kind_ids = torch.zeros_like(token_ids)
-    current_kind = torch.zeros(batch_size, dtype=token_ids.dtype, device=token_ids.device)
-    token_values = token_ids.detach().cpu().tolist()
-    mapped: list[list[int]] = []
-    for row in token_values:
-        active = 0
-        row_kinds: list[int] = []
-        for token_id in row:
-            new_kind = RoleTokenIDs.kind_id_for_token(token_id)
-            if new_kind != 0:
-                active = new_kind
-            row_kinds.append(active)
-        mapped.append(row_kinds)
-    return torch.tensor(mapped, dtype=torch.long, device=token_ids.device)
+    raw_kind = torch.zeros_like(token_ids)
+    raw_kind = torch.where(token_ids == RoleTokenIDs.NARRATION, 1, raw_kind)
+    raw_kind = torch.where(token_ids == RoleTokenIDs.SPEECH, 2, raw_kind)
+    raw_kind = torch.where(token_ids == RoleTokenIDs.THOUGHT, 3, raw_kind)
+    raw_kind = torch.where(token_ids == RoleTokenIDs.ACTION, 4, raw_kind)
+    raw_kind = torch.where(
+        (token_ids == RoleTokenIDs.DATA) | (token_ids == RoleTokenIDs.OBS), 5, raw_kind
+    )
+    raw_kind = torch.where(token_ids == RoleTokenIDs.SEARCH, 6, raw_kind)
+    raw_kind = torch.where(
+        (token_ids == RoleTokenIDs.ABSTAIN) | (token_ids == RoleTokenIDs.ANSWER), 7, raw_kind
+    )
+    if sequence_length == 0:
+        return raw_kind
+    positions = torch.arange(sequence_length, device=token_ids.device).unsqueeze(0).expand(
+        batch_size, sequence_length
+    )
+    last_anchor_positions = (
+        torch.where(raw_kind != 0, positions, torch.full_like(positions, -1))
+        .cummax(dim=1)
+        .values
+    )
+    gathered = torch.gather(raw_kind, dim=1, index=last_anchor_positions.clamp_min(0))
+    return torch.where(last_anchor_positions >= 0, gathered, torch.zeros_like(gathered))
 
 
 def compute_dynamic_boundaries(token_ids: torch.Tensor) -> torch.Tensor:

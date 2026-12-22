@@ -17,11 +17,17 @@ from src.torch_hirpa.cognitive_core.frontend import (
     RoleTokenIDs,
 )
 from src.torch_hirpa.cognitive_core.hirpa_v2 import HIRPAv2
+from src.torch_hirpa.cognitive_core.hnet import (
+    HNetHIRPA,
+    compute_atdc_ratio_loss,
+    parallel_causal_ema,
+)
 from src.torch_hirpa.cognitive_core.hybrid_core import HybridCognitiveCore
 from src.torch_hirpa.cognitive_core.self_play import (
     AdaptiveProposerState,
     self_play_step,
 )
+from src.torch_hirpa.cognitive_core.sn_hirpa import SurprisalNativeHIRPA
 
 __all__ = [
     "AdaptiveProposerState",
@@ -29,13 +35,17 @@ __all__ = [
     "CognitiveCoreConfig",
     "EggrollConfig",
     "HIRPAv2",
+    "HNetHIRPA",
     "HybridCognitiveCore",
     "ProtectedByteSubwordTokenizer",
     "RoleTokenIDs",
     "SPECIAL_TOKENS",
+    "SurprisalNativeHIRPA",
+    "compute_atdc_ratio_loss",
     "eggroll_es_step",
     "hirpa_v2_full_config",
     "local_probe_config",
+    "parallel_causal_ema",
     "path_b_dn_8x4_config",
     "path_b_dn_12x3_config",
     "path_b_swa_16x2_config",

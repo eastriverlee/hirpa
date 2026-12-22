@@ -117,8 +117,14 @@ class GatedDeltaNetLayer(nn.Module):
         )
         self.a_proj = nn.Linear(self.model_dimension, self.head_count, bias=True)
         self.b_proj = nn.Linear(self.model_dimension, self.head_count, bias=True)
-        # Initialize slow-ish retention and moderate initial write rate.
-        self.a_log = nn.Parameter(torch.full((self.head_count,), math.log(0.5)))
+        # Geometric timescale initialization across heads: fast local syntax -> slow long memory.
+        if self.head_count > 1:
+            decay_scales = torch.logspace(
+                math.log10(2.0), math.log10(0.05), self.head_count
+            )
+            self.a_log = nn.Parameter(torch.log(decay_scales))
+        else:
+            self.a_log = nn.Parameter(torch.full((1,), math.log(0.5)))
         self.z_down = nn.Linear(
             self.model_dimension, config.deltanet_gate_rank, bias=False
         )
