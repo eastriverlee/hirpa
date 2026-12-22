@@ -27,6 +27,9 @@ packages = ["src"]
 channels = ["https://conda.modular.com/max", "conda-forge"]
 platforms = ["osx-arm64", "linux-64"]
 
+[tool.pixi.activation.env]
+MODAL_PROFILE = "eastriver0720"
+
 [tool.pixi.dependencies]
 python = ">=3.11,<3.13"
 modular = "*"

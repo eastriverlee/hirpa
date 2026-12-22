@@ -7,6 +7,10 @@ Usage (requires `modal setup` and credits):
 
 from __future__ import annotations
 
+import os
+
+os.environ.setdefault("MODAL_PROFILE", "eastriver0720")
+
 import modal
 
 app = modal.App("hirpa-cognitive-core")
@@ -158,6 +162,68 @@ def run_l4_jepa_and_nonce(
     return _stream_command(command)
 
 
+@app.function(image=ablation_image, gpu="L4", timeout=5400)
+def run_l4_hnet_nonce(
+    steps: int = 800,
+    batch_size: int = 16,
+    dimension: int = 256,
+    target_ratio: float = 3.0,
+    ratio_loss_weight: float = 0.03,
+    eval_count: int = 128,
+    seeds: str = "42",
+    arms: str = "",
+) -> str:
+    import sys
+
+    command = [
+        sys.executable,
+        "/app/scripts/run_hnet_nonce.py",
+        "--steps", str(steps),
+        "--batch-size", str(batch_size),
+        "--dimension", str(dimension),
+        "--target-ratio", str(target_ratio),
+        "--ratio-loss-weight", str(ratio_loss_weight),
+        "--eval-count", str(eval_count),
+        "--seeds", seeds,
+        "--device", "cuda",
+    ]
+    if arms:
+        command.extend(["--arms", arms])
+    return _stream_command(command)
+
+
+@app.function(image=ablation_image, gpu="L4", timeout=5400)
+def run_l4_sn_probe(
+    suite: str = "nonce,mixed",
+    nonce_steps: int = 800,
+    mixed_steps: int = 600,
+    batch_size: int = 16,
+    dimension: int = 256,
+    byte_dimension: int = 96,
+    eval_count: int = 128,
+    seeds: str = "42",
+    arms: str = "",
+) -> str:
+    import sys
+
+    command = [
+        sys.executable,
+        "/app/scripts/run_sn_probe.py",
+        "--suite", suite,
+        "--nonce-steps", str(nonce_steps),
+        "--mixed-steps", str(mixed_steps),
+        "--batch-size", str(batch_size),
+        "--dimension", str(dimension),
+        "--byte-dimension", str(byte_dimension),
+        "--eval-count", str(eval_count),
+        "--seeds", seeds,
+        "--device", "cuda",
+    ]
+    if arms:
+        command.extend(["--arms", arms])
+    return _stream_command(command)
+
+
 @app.local_entrypoint()
 def main(
     task: str = "ablation",
@@ -168,6 +234,9 @@ def main(
     pipeline_arm: str = "hirpa_v2_pure_dn_patch",
     jepa_steps: int = 500,
     nonce_steps: int = 800,
+    mixed_steps: int = 600,
+    byte_dimension: int = 96,
+    suite: str = "nonce,mixed",
     eval_count: int = 128,
     seeds: str = "42,43",
     jepa_weight: float = 0.25,
@@ -175,7 +244,18 @@ def main(
     nonce_arms: str = "",
     skip_jepa: bool = False,
     skip_nonce: bool = False,
+    target_ratio: float = 3.0,
+    ratio_loss_weight: float = 0.03,
 ) -> None:
+    # Modal CLI initializes its active profile before importing this script,
+    # so guard here to prevent accidentally launching on another workspace.
+    expected_profile = os.environ.get("MODAL_PROFILE", "eastriver0720")
+    active_profile = getattr(modal.config, "_profile", None)
+    if active_profile != expected_profile:
+        raise RuntimeError(
+            f"Refusing to run on Modal profile {active_profile!r}; "
+            f"expected {expected_profile!r}. Use MODAL_PROFILE={expected_profile} modal run ..."
+        )
     if task == "ablation":
         print(
             run_l4_ablation.remote(
@@ -208,9 +288,34 @@ def main(
                 skip_nonce=skip_nonce,
             )
         )
+    elif task == "hnet-nonce":
+        print(
+            run_l4_hnet_nonce.remote(
+                steps=nonce_steps,
+                dimension=dimension,
+                target_ratio=target_ratio,
+                ratio_loss_weight=ratio_loss_weight,
+                eval_count=eval_count,
+                seeds=seeds,
+                arms=arms,
+            )
+        )
+    elif task == "sn-probe":
+        print(
+            run_l4_sn_probe.remote(
+                suite=suite,
+                nonce_steps=nonce_steps,
+                mixed_steps=mixed_steps,
+                dimension=dimension,
+                byte_dimension=byte_dimension,
+                eval_count=eval_count,
+                seeds=seeds,
+                arms=arms,
+            )
+        )
     elif task == "muse-c1":
         print(run_muse_c1.remote())
     else:
         raise ValueError(
-            f"Unknown task: {task!r} (expected 'ablation', 'pipeline', 'jepa-and-nonce', or 'muse-c1')"
+            f"Unknown task: {task!r} (expected 'ablation', 'pipeline', 'jepa-and-nonce', 'hnet-nonce', 'sn-probe', or 'muse-c1')"
         )

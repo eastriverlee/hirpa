@@ -3116,7 +3116,7 @@ packages:
 - pypi: ./
   name: hirpa
   version: 0.0.1
-  sha256: 12e575d9b2c9edb10eedd6ecb07101263e3982a636eb3cc655548f8f5e1d9241
+  sha256: 64fd66b87f76c897a9fd1a96f1a16a8a147ea3e1bd1360f84d5d70cc7b29c8cc
   requires_dist:
   - numpy
   - pytest>=7 ; extra == 'dev'

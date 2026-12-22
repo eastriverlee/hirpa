@@ -30,6 +30,7 @@ Next: M4 data pipeline (tokenizer + synthetic data generators). See `architectur
 - Mojo toolchain and MAX come from the `modular` conda package (channel `https://conda.modular.com/max`).
 - Environments are managed with **pixi** (not bare pip / venv).
 - Python is a secondary runtime; currently no Python source exists in `src/`.
+- Modal GPU jobs for this repo must always use the **`eastriver0720`** profile (`MODAL_PROFILE=eastriver0720 modal run ...`).
 
 ## Commands
 
