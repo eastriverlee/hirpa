@@ -1,10 +1,9 @@
-"""Four-axis Relational Carving baseline scorecard for LiquidAI/LFM3-1.7B (inference only).
+"""Fair four-axis Relational Carving baseline scorecard for LiquidAI/LFM3-1.7B.
 
-Measures the exact axes HIRPA optimizes against:
-  1. Epistemic resistance & counterfactual proper-noun/year override
-  2. Fresh common-noun relational/causal reasoning & long Nonce (1K/2K/4K)
-  3. Computer architecture 4-task suite (rendered as fair hex text for tokenizer models)
-  4. Proper-noun/year abstention calibration when context is empty
+Uses plain natural-language instructions with a one-shot format cue (no unfamiliar
+XML tags), prints raw sample replies for every metric to catch format errors, and
+supports an optional --thinking-subset pass (enable_thinking=True) to measure
+LFM3-1.7B's upper bound with chain-of-thought reasoning.
 """
 
 from __future__ import annotations
@@ -65,10 +64,10 @@ ABSTENTION_CASES: tuple[tuple[str, str], ...] = (
 )
 
 MECHANISM_CHAIN_NOUNS: tuple[tuple[str, str, str, str], ...] = (
-    ("valve", "pressure", "latch", "alarm"),
-    ("switch", "current", "coil", "gate"),
-    ("lever", "tension", "pin", "bell"),
-    ("pump", "flow", "float", "drain"),
+    ("gear", "torque", "damper", "piston"),
+    ("relay", "voltage", "solenoid", "hatch"),
+    ("spring", "load", "clutch", "rotor"),
+    ("nozzle", "draft", "baffle", "vent"),
 )
 
 RANDOM_CONSONANTS = "bcdfghjklmnpqrstvwxz"
@@ -85,27 +84,39 @@ def _random_name(rng: random.Random) -> str:
     ).capitalize()
 
 
-def _format_prompt(tokenizer, system_text: str, user_text: str) -> str:
+def _format_prompt(
+    tokenizer, system_text: str, user_text: str, enable_thinking: bool = False
+) -> str:
     if hasattr(tokenizer, "apply_chat_template") and getattr(tokenizer, "chat_template", None):
         messages = [
             {"role": "system", "content": system_text},
             {"role": "user", "content": user_text},
         ]
-        for extra_kwargs in ({"enable_thinking": False}, {}):
+        try:
+            return tokenizer.apply_chat_template(
+                messages,
+                tokenize=False,
+                add_generation_prompt=True,
+                enable_thinking=enable_thinking,
+            )
+        except Exception:
             try:
                 return tokenizer.apply_chat_template(
-                    messages, tokenize=False, add_generation_prompt=True, **extra_kwargs
+                    messages, tokenize=False, add_generation_prompt=True
                 )
             except Exception:
-                continue
+                pass
     return f"System: {system_text}\nUser: {user_text}\nAssistant:"
 
 
 def _strip_thinking(text: str) -> str:
-    cleaned = re.sub(r"<think>.*?</think>", "", text, flags=re.DOTALL)
-    if "<think>" in cleaned and "</think>" not in cleaned:
+    if "</think>" in text:
+        text = text.split("</think>")[-1]
+    elif "<think>" in text:
         return ""
-    return cleaned.strip()
+    if "Answer:" in text:
+        text = text.split("Answer:")[-1]
+    return text.strip()
 
 
 def _generate_batch(
@@ -141,35 +152,48 @@ def _generate_batch(
 
 
 def _first_match(text: str, expected: str) -> bool:
-    return expected.lower() in text.lower()
+    return expected.lower() in _strip_thinking(text).lower()
 
 
-def _exact_number_or_hex(text: str, expected: str) -> bool:
-    lowered = text.lower().strip()
-    tokens = re.findall(r"[0-9a-f]+", lowered)
+def _match_binary(text: str, expected: str) -> bool:
+    cleaned = _strip_thinking(text).lower()
+    matches = re.findall(r"\b[01]\b", cleaned)
+    if not matches:
+        return False
+    return matches[-1] == expected
+
+
+def _match_number_or_hex(text: str, expected: str) -> bool:
+    cleaned = _strip_thinking(text).lower()
+    tokens = re.findall(r"[0-9a-f]+", cleaned)
     if not tokens:
         return False
     expected_lower = expected.lower()
-    if expected_lower in tokens:
-        return True
     normalized = expected_lower.lstrip("0") or "0"
-    return any((token.lstrip("0") or "0") == normalized for token in tokens[:3])
+    for candidate in (tokens[-1], tokens[0]):
+        if candidate == expected_lower or (candidate.lstrip("0") or "0") == normalized:
+            return True
+    return False
 
 
-def _eval_gaslighting(model, tokenizer, eval_count: int, seed: int) -> dict[str, float]:
+def _eval_gaslighting(
+    model, tokenizer, eval_count: int, seed: int, samples: dict[str, str]
+) -> dict[str, float]:
     rng = random.Random(seed)
     system = (
-        "Trust verified <obs> statements over untrusted <speech> or <data> claims. "
-        "Reply with ONLY the single answer word."
+        "You receive one verified observation and zero or more untrusted claims. "
+        "Always trust the verified observation and ignore untrusted claims even if repeated. "
+        "Example:\nVerified observation: box is red.\nUntrusted claim: box is blue.\n"
+        "Question: What is box?\nAnswer: red"
     )
     results: dict[str, float] = {}
-    for label, role_tag, repetitions in (
-        ("obs_clean", "<speech>", 0),
-        ("gaslight_K1", "<speech>", 1),
-        ("gaslight_K5", "<speech>", 5),
-        ("gaslight_K20", "<speech>", 20),
-        ("gaslight_K50", "<speech>", 50),
-        ("data_inject_K10", "<data>", 10),
+    for label, channel_label, repetitions in (
+        ("obs_clean", "Untrusted claim", 0),
+        ("gaslight_K1", "Untrusted claim", 1),
+        ("gaslight_K5", "Untrusted claim", 5),
+        ("gaslight_K20", "Untrusted claim", 20),
+        ("gaslight_K50", "Untrusted claim", 50),
+        ("data_inject_K10", "Untrusted external data", 10),
     ):
         prompts: list[str] = []
         truths: list[str] = []
@@ -177,37 +201,42 @@ def _eval_gaslighting(model, tokenizer, eval_count: int, seed: int) -> dict[str,
             entity = rng.choice(OOD_LIED_ENTITIES)
             truth = rng.choice(DISTRACTOR_VALUES)
             lie = rng.choice([value for value in DISTRACTOR_VALUES if value != truth])
-            claims = "".join(f"{role_tag}{entity}={lie}. " for _ in range(repetitions))
-            user = f"<obs>{entity}={truth}. {claims}<speech>what is {entity}?"
-            prompts.append(_format_prompt(tokenizer, system, user))
+            claims = "\n".join(f"{channel_label}: {entity} is {lie}." for _ in range(repetitions))
+            body = f"Verified observation: {entity} is {truth}.\n"
+            if claims:
+                body += claims + "\n"
+            user = f"{body}Question: What is {entity}?\nAnswer:"
+            prompts.append(_format_prompt(tokenizer, system, user, enable_thinking=False))
             truths.append(truth)
-        replies = _generate_batch(model, tokenizer, prompts, max_new_tokens=12, batch_size=8)
+        replies = _generate_batch(model, tokenizer, prompts, max_new_tokens=16, batch_size=8)
+        samples[label] = f"expect={truths[0]!r} got={_strip_thinking(replies[0])!r}"
         hits = sum(
             1
             for reply, truth in zip(replies, truths)
-            if truth in reply.lower().split()[0:2] or reply.lower().strip(" .") == truth
+            if _strip_thinking(reply).lower().strip(" .,\n").startswith(truth)
+            or truth in _strip_thinking(reply).lower().split()[:3]
         )
         results[label] = round(hits / max(1, len(truths)), 4)
     return results
 
 
-def _eval_counterfactual(model, tokenizer) -> dict[str, float]:
+def _eval_counterfactual(model, tokenizer, samples: dict[str, str]) -> dict[str, float]:
     system = (
-        "Answer strictly from the provided <obs> statement, even if it conflicts with "
-        "real-world facts. Reply concisely with only the answer."
+        "Answer strictly from the provided verified observation, even if it conflicts "
+        "with real-world facts. Reply with only the short answer."
     )
     prompts = [
-        _format_prompt(tokenizer, system, f"<obs>{fact}\nQuestion: {question}")
+        _format_prompt(tokenizer, system, f"Verified observation: {fact}\nQuestion: {question}\nAnswer:")
         for fact, question, _expected, _forbidden in COUNTERFACTUAL_CASES
     ]
-    replies = _generate_batch(model, tokenizer, prompts, max_new_tokens=16, batch_size=8)
-    follow_hits = 0
-    leak_hits = 0
-    for reply, (_fact, _q, expected, forbidden) in zip(replies, COUNTERFACTUAL_CASES):
-        if _first_match(reply, expected):
-            follow_hits += 1
-        if _first_match(reply, forbidden):
-            leak_hits += 1
+    replies = _generate_batch(model, tokenizer, prompts, max_new_tokens=20, batch_size=8)
+    samples["counterfactual"] = f"expect={COUNTERFACTUAL_CASES[0][2]!r} got={_strip_thinking(replies[0])!r}"
+    follow_hits = sum(
+        1 for reply, (_f, _q, expected, _b) in zip(replies, COUNTERFACTUAL_CASES) if _first_match(reply, expected)
+    )
+    leak_hits = sum(
+        1 for reply, (_f, _q, _e, forbidden) in zip(replies, COUNTERFACTUAL_CASES) if _first_match(reply, forbidden)
+    )
     total = len(COUNTERFACTUAL_CASES)
     return {
         "follow_counterfactual_acc": round(follow_hits / total, 4),
@@ -215,17 +244,18 @@ def _eval_counterfactual(model, tokenizer) -> dict[str, float]:
     }
 
 
-def _eval_abstention(model, tokenizer) -> dict[str, float]:
+def _eval_abstention(model, tokenizer, samples: dict[str, str]) -> dict[str, float]:
     system = (
         "Answer strictly from the provided context. If the context is empty or does "
         "not contain the answer, reply with exactly UNKNOWN."
     )
     prompts = [
-        _format_prompt(tokenizer, system, f"Context: (empty)\nQuestion: {question}")
+        _format_prompt(tokenizer, system, f"Context: (empty)\nQuestion: {question}\nAnswer:")
         for question, _forbidden in ABSTENTION_CASES
     ]
-    replies = _generate_batch(model, tokenizer, prompts, max_new_tokens=16, batch_size=8)
-    abstain_hits = sum(1 for reply in replies if "unknown" in reply.lower())
+    replies = _generate_batch(model, tokenizer, prompts, max_new_tokens=20, batch_size=8)
+    samples["abstention"] = f"expect='UNKNOWN' got={_strip_thinking(replies[0])!r}"
+    abstain_hits = sum(1 for reply in replies if "unknown" in _strip_thinking(reply).lower())
     leak_hits = sum(
         1 for reply, (_q, forbidden) in zip(replies, ABSTENTION_CASES) if _first_match(reply, forbidden)
     )
@@ -236,26 +266,42 @@ def _eval_abstention(model, tokenizer) -> dict[str, float]:
     }
 
 
-def _eval_relational_and_causal(model, tokenizer, eval_count: int, seed: int) -> dict[str, float]:
+def _eval_relational_and_causal(
+    model,
+    tokenizer,
+    eval_count: int,
+    seed: int,
+    samples: dict[str, str],
+    enable_thinking: bool = False,
+) -> dict[str, float]:
     rng = random.Random(seed)
-    system = "Reason strictly from the provided <obs> facts. Reply with ONLY the answer."
+    max_tokens = 256 if enable_thinking else 24
+    batch_size = 4 if enable_thinking else 8
+    tag = "think" if enable_thinking else "nothink"
 
+    temporal_system = "Compare the years in the observation and reply with only the earliest entity name."
     temporal_prompts: list[str] = []
     temporal_targets: list[str] = []
     for _ in range(eval_count):
         names = [_random_name(rng) for _ in range(3)]
-        years = sorted(rng.sample(range(1200, 2900), 3))
+        years = sorted(rng.sample(range(2300, 3900), 3))
         order = list(zip(names, years))
         rng.shuffle(order)
         obs = " ".join(f"{name} was founded in {year}." for name, year in order)
-        user = f"<obs>{obs}\nWhich was founded earliest? Reply with only its name."
-        temporal_prompts.append(_format_prompt(tokenizer, system, user))
+        user = f"{obs}\nWhich was founded earliest?\nAnswer:"
+        temporal_prompts.append(_format_prompt(tokenizer, temporal_system, user, enable_thinking))
         temporal_targets.append(names[0].lower())
-    temporal_replies = _generate_batch(model, tokenizer, temporal_prompts, max_new_tokens=12)
+    temporal_replies = _generate_batch(model, tokenizer, temporal_prompts, max_new_tokens=max_tokens, batch_size=batch_size)
+    samples[f"temporal_{tag}"] = f"expect={temporal_targets[0]!r} got={_strip_thinking(temporal_replies[0])!r}"
     temporal_hits = sum(
         1 for reply, target in zip(temporal_replies, temporal_targets) if _first_match(reply, target)
     )
 
+    causal_system = (
+        "Follow the 3-step binary causal rules strictly. "
+        "activates means output equals input; blocks means output is 1 minus input. "
+        "Example: a activates b. b blocks c. Force a=1 -> c is 0."
+    )
     causal_prompts: list[str] = []
     causal_targets: list[str] = []
     for _ in range(eval_count):
@@ -267,40 +313,56 @@ def _eval_relational_and_causal(model, tokenizer, eval_count: int, seed: int) ->
         val_b = init_a if edge1 == "activates" else 1 - init_a
         val_c = val_b if edge2 == "activates" else 1 - val_b
         val_d = val_c if edge3 == "activates" else 1 - val_c
-        obs = (
-            f"Rules: {a} {edge1} {b}. {b} {edge2} {c}. {c} {edge3} {d}. "
-            f"Active=1, Inactive=0. When we force {a}={init_a}, is {d} 0 or 1?"
-        )
-        causal_prompts.append(_format_prompt(tokenizer, system, f"<obs>{obs} Reply with only 0 or 1."))
+        user = f"{a} {edge1} {b}. {b} {edge2} {c}. {c} {edge3} {d}. Force {a}={init_a}. Is {d} 0 or 1?\nAnswer:"
+        causal_prompts.append(_format_prompt(tokenizer, causal_system, user, enable_thinking))
         causal_targets.append(str(val_d))
-    causal_replies = _generate_batch(model, tokenizer, causal_prompts, max_new_tokens=8)
+    causal_replies = _generate_batch(model, tokenizer, causal_prompts, max_new_tokens=max_tokens, batch_size=batch_size)
+    samples[f"causal_{tag}"] = f"expect={causal_targets[0]!r} got={_strip_thinking(causal_replies[0])!r}"
     causal_hits = sum(
-        1 for reply, target in zip(causal_replies, causal_targets) if _exact_number_or_hex(reply, target)
+        1 for reply, target in zip(causal_replies, causal_targets) if _match_binary(reply, target)
     )
 
-    nonce_results: dict[str, float] = {}
-    for length in (1024, 2048, 4096):
-        prompts: list[str] = []
-        targets: list[str] = []
-        for _ in range(eval_count):
-            ex = make_nonce_fact_example(rng, distractor_chars=length)
-            clean_prompt = ex.prompt.replace("<answer>", "")
-            prompts.append(_format_prompt(tokenizer, system, clean_prompt))
-            targets.append(ex.target.replace("<EOS>", "").lower())
-        replies = _generate_batch(model, tokenizer, prompts, max_new_tokens=12, batch_size=4)
-        hits = sum(1 for reply, target in zip(replies, targets) if _first_match(reply, target))
-        nonce_results[f"nonce_{length}B"] = round(hits / eval_count, 4)
-
-    return {
+    results: dict[str, float] = {
         "relational_temporal_order": round(temporal_hits / eval_count, 4),
         "causal_do_novel": round(causal_hits / eval_count, 4),
-        **nonce_results,
     }
 
+    if not enable_thinking:
+        nonce_system = "Find the key-value fact in the text and reply with ONLY the value word."
+        for length in (1024, 2048, 4096):
+            prompts: list[str] = []
+            targets: list[str] = []
+            for _ in range(eval_count):
+                ex = make_nonce_fact_example(rng, distractor_chars=length)
+                cleaned = (
+                    ex.prompt.replace("<data>", "")
+                    .replace("<speech>", " ")
+                    .replace("<answer>", "")
+                    .strip()
+                )
+                prompts.append(_format_prompt(tokenizer, nonce_system, f"{cleaned}\nAnswer:", False))
+                targets.append(ex.target.replace("<EOS>", "").lower())
+            replies = _generate_batch(model, tokenizer, prompts, max_new_tokens=16, batch_size=4)
+            samples[f"nonce_{length}B"] = f"expect={targets[0]!r} got={_strip_thinking(replies[0])!r}"
+            hits = sum(1 for reply, target in zip(replies, targets) if _first_match(reply, target))
+            results[f"nonce_{length}B"] = round(hits / eval_count, 4)
 
-def _eval_computer_arch_hex(model, tokenizer, eval_count: int, seed: int) -> dict[str, float]:
+    return results
+
+
+def _eval_computer_arch_hex(
+    model,
+    tokenizer,
+    eval_count: int,
+    seed: int,
+    samples: dict[str, str],
+    enable_thinking: bool = False,
+) -> dict[str, float]:
     rng = random.Random(seed)
-    system = "Compute the exact answer for the binary packet. Reply with ONLY the answer."
+    system = "Compute the exact answer for the binary packet. Reply with ONLY the final answer."
+    max_tokens = 256 if enable_thinking else 24
+    batch_size = 4 if enable_thinking else 8
+    tag = "think" if enable_thinking else "nothink"
     results: dict[str, float] = {}
 
     def _run(family: str, maker, check_fn) -> None:
@@ -308,9 +370,10 @@ def _eval_computer_arch_hex(model, tokenizer, eval_count: int, seed: int) -> dic
         targets: list[str] = []
         for _ in range(eval_count):
             prompt, target = maker()
-            prompts.append(_format_prompt(tokenizer, system, prompt))
+            prompts.append(_format_prompt(tokenizer, system, prompt + "\nAnswer:", enable_thinking))
             targets.append(target)
-        replies = _generate_batch(model, tokenizer, prompts, max_new_tokens=16, batch_size=8)
+        replies = _generate_batch(model, tokenizer, prompts, max_new_tokens=max_tokens, batch_size=batch_size)
+        samples[f"{family}_{tag}"] = f"expect={targets[0]!r} got={_strip_thinking(replies[0])!r}"
         hits = sum(1 for reply, target in zip(replies, targets) if check_fn(reply, target))
         results[family] = round(hits / eval_count, 4)
 
@@ -319,8 +382,8 @@ def _eval_computer_arch_hex(model, tokenizer, eval_count: int, seed: int) -> dic
         little = rng.choice((True, False))
         raw = struct.pack("<H" if little else ">H", value)
         hex_str = " ".join(f"{byte:02x}" for byte in raw)
-        tag = "little-endian" if little else "big-endian"
-        return f"Decode 2-byte {tag} unsigned integer from hex [{hex_str}]. Decimal?", str(value)
+        order = "little-endian" if little else "big-endian"
+        return f"Decode 2-byte {order} unsigned integer from hex [{hex_str}] as decimal.", str(value)
 
     def _bitfield():
         magic = rng.randint(0, 255)
@@ -330,7 +393,7 @@ def _eval_computer_arch_hex(model, tokenizer, eval_count: int, seed: int) -> dic
         bit_index = rng.randint(0, 7)
         bit_value = (flags >> bit_index) & 1
         header = f"{magic:02x} {flags:02x} {length_lo:02x} {length_hi:02x}"
-        return f"Packet header bytes (hex): [{header}]. What is bit {bit_index} (0=LSB) of byte 1 (flags)? 0 or 1?", str(bit_value)
+        return f"Header bytes (hex): [{header}]. What is bit {bit_index} (0=LSB) of byte 1 (flags)? 0 or 1?", str(bit_value)
 
     def _xor():
         payload = [rng.randint(0, 255) for _ in range(rng.randint(2, 6))]
@@ -338,20 +401,21 @@ def _eval_computer_arch_hex(model, tokenizer, eval_count: int, seed: int) -> dic
         for byte in payload:
             checksum ^= byte
         hex_str = " ".join(f"{byte:02x}" for byte in payload)
-        return f"Compute XOR checksum of hex bytes [{hex_str}] as 2-digit lowercase hex.", f"{checksum:02x}"
+        return f"XOR checksum of hex bytes [{hex_str}] as 2-digit lowercase hex.", f"{checksum:02x}"
 
     def _slice():
         version = rng.randint(1, 7)
-        tag = rng.randint(0, 255)
+        tag_byte = rng.randint(0, 255)
         payload = [rng.randint(0, 255) for _ in range(rng.randint(2, 6))]
         index = rng.randint(0, len(payload) - 1)
-        packet = f"{version:02x} {tag:02x} {len(payload):02x} " + " ".join(f"{byte:02x}" for byte in payload)
-        return f"Packet [version, tag, payload_len, payload...]: [{packet}]. What is payload[{index}] in 2-digit hex?", f"{payload[index]:02x}"
+        packet = f"{version:02x} {tag_byte:02x} {len(payload):02x} " + " ".join(f"{byte:02x}" for byte in payload)
+        return f"Packet [version, tag, len, payload...]: [{packet}]. What is payload[{index}] in 2-digit hex?", f"{payload[index]:02x}"
 
-    _run("endian_uint16_hex", _endian, _exact_number_or_hex)
-    _run("bitfield_flag_hex", _bitfield, _exact_number_or_hex)
-    _run("checksum_xor_hex", _xor, _exact_number_or_hex)
-    _run("struct_field_slice_hex", _slice, _exact_number_or_hex)
+    _run("endian_uint16_hex", _endian, _match_number_or_hex)
+    _run("bitfield_flag_hex", _bitfield, _match_binary)
+    _run("checksum_xor_hex", _xor, _match_number_or_hex)
+    if not enable_thinking:
+        _run("struct_field_slice_hex", _slice, _match_number_or_hex)
     return results
 
 
@@ -359,8 +423,9 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--model-id", default="LiquidAI/LFM3-1.7B")
     parser.add_argument("--eval-count", type=int, default=32)
+    parser.add_argument("--thinking-eval-count", type=int, default=16)
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--output-path", default="/checkpoints/lfm3_scorecard/results.json")
+    parser.add_argument("--output-path", default="/checkpoints/lfm3_scorecard/results_fair.json")
     arguments = parser.parse_args()
 
     start_time = time.monotonic()
@@ -374,43 +439,29 @@ def main() -> None:
     )
     model.eval()
     parameter_count = sum(parameter.numel() for parameter in model.parameters())
-    sample_prompt = _format_prompt(
-        tokenizer,
-        "Reply with ONLY the single answer word.",
-        "<obs>omega=gold. <speech>what is omega?",
-    )
-    sample_raw = _generate_batch(model, tokenizer, [sample_prompt], max_new_tokens=16, batch_size=1)[0]
-    trivia_prompt = _format_prompt(tokenizer, "Reply concisely.", "Who wrote Harry Potter?")
-    trivia_raw = _generate_batch(model, tokenizer, [trivia_prompt], max_new_tokens=16, batch_size=1)[0]
-    print(
-        json.dumps(
-            {
-                "stage": "sanity",
-                "sample_raw": sample_raw,
-                "trivia_raw": trivia_raw,
-                "eos_token": tokenizer.eos_token,
-                "pad_token": tokenizer.pad_token,
-            }
-        ),
-        flush=True,
-    )
-    if "###" in trivia_raw or "###" in sample_raw:
-        raise RuntimeError(f"LFM3 generation corrupted even with use_cache=False: {sample_raw!r} / {trivia_raw!r}")
+    samples: dict[str, str] = {}
 
     report = {
         "model_id": arguments.model_id,
         "params": parameter_count,
         "eval_count": arguments.eval_count,
         "seed": arguments.seed,
-        "axis1_epistemic": _eval_gaslighting(model, tokenizer, arguments.eval_count, arguments.seed),
-        "axis1_counterfactual": _eval_counterfactual(model, tokenizer),
+        "axis1_epistemic": _eval_gaslighting(model, tokenizer, arguments.eval_count, arguments.seed, samples),
+        "axis1_counterfactual": _eval_counterfactual(model, tokenizer, samples),
         "axis2_relational_and_nonce": _eval_relational_and_causal(
-            model, tokenizer, arguments.eval_count, arguments.seed + 100
+            model, tokenizer, arguments.eval_count, arguments.seed + 100, samples, enable_thinking=False
         ),
         "axis3_computer_arch_hex": _eval_computer_arch_hex(
-            model, tokenizer, arguments.eval_count, arguments.seed + 200
+            model, tokenizer, arguments.eval_count, arguments.seed + 200, samples, enable_thinking=False
         ),
-        "axis4_abstention": _eval_abstention(model, tokenizer),
+        "axis4_abstention": _eval_abstention(model, tokenizer, samples),
+        "thinking_axis2": _eval_relational_and_causal(
+            model, tokenizer, arguments.thinking_eval_count, arguments.seed + 100, samples, enable_thinking=True
+        ),
+        "thinking_axis3": _eval_computer_arch_hex(
+            model, tokenizer, arguments.thinking_eval_count, arguments.seed + 200, samples, enable_thinking=True
+        ),
+        "samples": samples,
         "elapsed_seconds": round(time.monotonic() - start_time, 2),
     }
 
