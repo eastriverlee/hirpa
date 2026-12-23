@@ -17,7 +17,7 @@ app = modal.App("hirpa-cognitive-core")
 
 ablation_image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("torch>=2.5", "safetensors")
+    .pip_install("torch>=2.5", "safetensors", "numpy")
     .add_local_dir("src", remote_path="/app/src", ignore=["**/__pycache__/**"])
     .add_local_dir("scripts", remote_path="/app/scripts", ignore=["**/__pycache__/**"])
 )
@@ -204,6 +204,9 @@ def run_l4_sn_probe(
     seeds: str = "42",
     arms: str = "",
     arch_steps: int = 800,
+    max_chunk_len: int = 4,
+    surprisal_margin: float = 0.0,
+    byte_pc_weight: float = 0.05,
     checkpoint_dir: str = "",
     hf_repo: str = "",
 ) -> str:
@@ -219,6 +222,9 @@ def run_l4_sn_probe(
         "--batch-size", str(batch_size),
         "--dimension", str(dimension),
         "--byte-dimension", str(byte_dimension),
+        "--max-chunk-len", str(max_chunk_len),
+        "--surprisal-margin", str(surprisal_margin),
+        "--byte-pc-weight", str(byte_pc_weight),
         "--eval-count", str(eval_count),
         "--seeds", seeds,
         "--device", "cuda",
@@ -245,6 +251,9 @@ def main(
     mixed_steps: int = 600,
     arch_steps: int = 800,
     byte_dimension: int = 96,
+    max_chunk_len: int = 4,
+    surprisal_margin: float = 0.0,
+    byte_pc_weight: float = 0.05,
     suite: str = "nonce,mixed",
     checkpoint_dir: str = "",
     hf_repo: str = "",
@@ -320,6 +329,9 @@ def main(
                 arch_steps=arch_steps,
                 dimension=dimension,
                 byte_dimension=byte_dimension,
+                max_chunk_len=max_chunk_len,
+                surprisal_margin=surprisal_margin,
+                byte_pc_weight=byte_pc_weight,
                 eval_count=eval_count,
                 seeds=seeds,
                 arms=arms,

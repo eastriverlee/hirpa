@@ -54,7 +54,13 @@ _CODE_SNIPPETS = (
 
 
 def _build_arm(
-    arm_name: str, vocab_size: int, dimension: int, byte_dimension: int, device: torch.device
+    arm_name: str,
+    vocab_size: int,
+    dimension: int,
+    byte_dimension: int,
+    device: torch.device,
+    max_chunk_len: int = 4,
+    surprisal_margin: float = 0.0,
 ) -> tuple[torch.nn.Module, str]:
     cfg = local_probe_config(
         local_mixer="deltanet",
@@ -71,18 +77,28 @@ def _build_arm(
         return HIRPAv2(cfg).to(device), "hirpa"
     if arm_name == "hnet_atdc_3to1_bits":
         return HNetHIRPA(cfg, use_bit_features=True, target_ratio=3.0).to(device), "hnet"
+    if arm_name == "hnet_atdc_3to1":
+        return HNetHIRPA(cfg, use_bit_features=False, target_ratio=3.0).to(device), "hnet"
     if arm_name == "sn_hirpa_no_bits":
         return (
-            SurprisalNativeHIRPA(cfg, byte_dimension=byte_dimension, use_bit_features=False).to(
-                device
-            ),
+            SurprisalNativeHIRPA(
+                cfg,
+                byte_dimension=byte_dimension,
+                max_chunk_len=max_chunk_len,
+                surprisal_margin=surprisal_margin,
+                use_bit_features=False,
+            ).to(device),
             "sn",
         )
     if arm_name == "sn_hirpa_bits":
         return (
-            SurprisalNativeHIRPA(cfg, byte_dimension=byte_dimension, use_bit_features=True).to(
-                device
-            ),
+            SurprisalNativeHIRPA(
+                cfg,
+                byte_dimension=byte_dimension,
+                max_chunk_len=max_chunk_len,
+                surprisal_margin=surprisal_margin,
+                use_bit_features=True,
+            ).to(device),
             "sn",
         )
     raise ValueError(f"Unknown arm: {arm_name!r}")
@@ -131,6 +147,7 @@ def _forward_and_loss(
     target_ids: torch.Tensor,
     loss_mask: torch.Tensor,
     progress: float,
+    byte_pc_weight: float = 0.05,
 ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
     if kind == "hirpa":
         logits, aux = model(input_ids, return_aux=True)
@@ -146,7 +163,7 @@ def _forward_and_loss(
         )
         return loss, aux
     logits, aux = model(input_ids, return_aux=True)
-    loss = _masked_ce(logits, target_ids, loss_mask) + 0.5 * aux["byte_pc_loss"]
+    loss = _masked_ce(logits, target_ids, loss_mask) + byte_pc_weight * aux["byte_pc_loss"]
     return loss, aux
 
 
@@ -212,11 +229,17 @@ def run_nonce_probe(
     eval_count: int,
     seed: int,
     device: torch.device,
+    max_chunk_len: int = 4,
+    surprisal_margin: float = 0.0,
+    byte_pc_weight: float = 0.05,
 ) -> dict[str, object]:
     torch.manual_seed(seed)
     rng = random.Random(seed)
     tokenizer = ProtectedByteSubwordTokenizer()
-    model, kind = _build_arm(arm_name, tokenizer.vocab_size, dimension, byte_dimension, device)
+    model, kind = _build_arm(
+        arm_name, tokenizer.vocab_size, dimension, byte_dimension, device,
+        max_chunk_len=max_chunk_len, surprisal_margin=surprisal_margin,
+    )
     optimizer = torch.optim.AdamW(model.parameters(), lr=2e-3, weight_decay=0.01)
 
     start_time = time.monotonic()
@@ -233,7 +256,10 @@ def run_nonce_probe(
             tokenizer, [(ex.prompt, ex.target) for ex in batch], device
         )
         optimizer.zero_grad(set_to_none=True)
-        loss, last_aux = _forward_and_loss(model, kind, input_ids, target_ids, loss_mask, progress)
+        loss, last_aux = _forward_and_loss(
+            model, kind, input_ids, target_ids, loss_mask, progress,
+            byte_pc_weight=byte_pc_weight,
+        )
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
@@ -330,11 +356,17 @@ def run_mixed_probe(
     eval_count: int,
     seed: int,
     device: torch.device,
+    max_chunk_len: int = 4,
+    surprisal_margin: float = 0.0,
+    byte_pc_weight: float = 0.05,
 ) -> dict[str, object]:
     torch.manual_seed(seed)
     rng = random.Random(seed)
     tokenizer = ProtectedByteSubwordTokenizer()
-    model, kind = _build_arm(arm_name, tokenizer.vocab_size, dimension, byte_dimension, device)
+    model, kind = _build_arm(
+        arm_name, tokenizer.vocab_size, dimension, byte_dimension, device,
+        max_chunk_len=max_chunk_len, surprisal_margin=surprisal_margin,
+    )
     optimizer = torch.optim.AdamW(model.parameters(), lr=2e-3, weight_decay=0.01)
 
     start_time = time.monotonic()
@@ -345,7 +377,10 @@ def run_mixed_probe(
         batch = [_sample_mixed_example(tokenizer, rng) for _ in range(batch_size)]
         input_ids, target_ids, loss_mask = _pad_token_sequences(batch, device)
         optimizer.zero_grad(set_to_none=True)
-        loss, last_aux = _forward_and_loss(model, kind, input_ids, target_ids, loss_mask, progress)
+        loss, last_aux = _forward_and_loss(
+            model, kind, input_ids, target_ids, loss_mask, progress,
+            byte_pc_weight=byte_pc_weight,
+        )
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
@@ -417,13 +452,19 @@ def run_arch_probe(
     eval_count: int,
     seed: int,
     device: torch.device,
+    max_chunk_len: int = 4,
+    surprisal_margin: float = 0.0,
+    byte_pc_weight: float = 0.05,
     checkpoint_dir: str = "",
     hf_repo: str = "",
 ) -> dict[str, object]:
     torch.manual_seed(seed)
     rng = random.Random(seed)
     tokenizer = ProtectedByteSubwordTokenizer()
-    model, kind = _build_arm(arm_name, tokenizer.vocab_size, dimension, byte_dimension, device)
+    model, kind = _build_arm(
+        arm_name, tokenizer.vocab_size, dimension, byte_dimension, device,
+        max_chunk_len=max_chunk_len, surprisal_margin=surprisal_margin,
+    )
     optimizer = torch.optim.AdamW(model.parameters(), lr=2e-3, weight_decay=0.01)
 
     start_time = time.monotonic()
@@ -436,7 +477,10 @@ def run_arch_probe(
         ]
         input_ids, target_ids, loss_mask = _pad_token_sequences(batch, device)
         optimizer.zero_grad(set_to_none=True)
-        loss, _aux = _forward_and_loss(model, kind, input_ids, target_ids, loss_mask, progress)
+        loss, _aux = _forward_and_loss(
+            model, kind, input_ids, target_ids, loss_mask, progress,
+            byte_pc_weight=byte_pc_weight,
+        )
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
         optimizer.step()
@@ -449,6 +493,8 @@ def run_arch_probe(
         "params": model.parameter_count(),
         "train_seconds": round(elapsed, 2),
     }
+    if hasattr(model, "bit_gate") and model.bit_gate is not None:
+        result["bit_gate_tanh"] = round(float(torch.tanh(model.bit_gate).item()), 4)
     for family in ("endian_uint16", "bitfield_flag", "checksum_xor", "struct_field_slice"):
         family_loss, family_exact = _eval_arch_family(
             model, family, eval_count, seed + 30000, device
@@ -474,6 +520,9 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--dimension", type=int, default=256)
     parser.add_argument("--byte-dimension", type=int, default=96)
+    parser.add_argument("--max-chunk-len", type=int, default=4)
+    parser.add_argument("--surprisal-margin", type=float, default=0.0)
+    parser.add_argument("--byte-pc-weight", type=float, default=0.05)
     parser.add_argument("--eval-count", type=int, default=128)
     parser.add_argument("--seeds", default="42")
     parser.add_argument("--checkpoint-dir", default="")
@@ -508,6 +557,9 @@ def main() -> None:
                             eval_count=arguments.eval_count,
                             seed=seed,
                             device=device,
+                            max_chunk_len=arguments.max_chunk_len,
+                            surprisal_margin=arguments.surprisal_margin,
+                            byte_pc_weight=arguments.byte_pc_weight,
                         )
                     ),
                     flush=True,
@@ -524,6 +576,9 @@ def main() -> None:
                             eval_count=arguments.eval_count,
                             seed=seed,
                             device=device,
+                            max_chunk_len=arguments.max_chunk_len,
+                            surprisal_margin=arguments.surprisal_margin,
+                            byte_pc_weight=arguments.byte_pc_weight,
                         )
                     ),
                     flush=True,
@@ -540,6 +595,9 @@ def main() -> None:
                             eval_count=arguments.eval_count,
                             seed=seed,
                             device=device,
+                            max_chunk_len=arguments.max_chunk_len,
+                            surprisal_margin=arguments.surprisal_margin,
+                            byte_pc_weight=arguments.byte_pc_weight,
                             checkpoint_dir=arguments.checkpoint_dir,
                             hf_repo=arguments.hf_repo,
                         )
