@@ -24,6 +24,7 @@ class CognitiveCoreConfig:
     rope_theta: float = 500_000.0
     local_mixer: MixerKind = "deltanet"
     full_attention_interval: int = 4
+    full_attention_use_rope: bool = False
     hyper_connection_lanes: int = 1
     pass_lora_rank: int = 16
     final_logit_softcap: float = 20.0

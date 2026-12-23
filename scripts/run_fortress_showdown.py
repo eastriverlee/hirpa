@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import time
 
@@ -45,6 +46,46 @@ from src.torch_hirpa.cognitive_core.fortress_tasks import (
 def _build_arm(
     arm_name: str, vocab_size: int, dimension: int, device: torch.device
 ) -> tuple[torch.nn.Module, str]:
+    if arm_name == "full_attn_rope_5l":
+        cfg = local_probe_config(
+            local_mixer="swa",
+            frontend="subword",
+            vocab_size=vocab_size,
+            model_dimension=dimension,
+            physical_layer_count=5,
+            repeat_passes=2,
+            hyper_connection_lanes=1,
+            full_attention_interval=1,
+        )
+        cfg.full_attention_use_rope = True
+        cfg.sliding_window = cfg.max_position_embeddings
+        return HybridCognitiveCore(cfg).to(device), "ruler"
+    if arm_name == "full_attn_rope_5l_zt":
+        cfg = local_probe_config(
+            local_mixer="swa",
+            frontend="subword",
+            vocab_size=vocab_size,
+            model_dimension=dimension,
+            physical_layer_count=5,
+            repeat_passes=2,
+            hyper_connection_lanes=1,
+            full_attention_interval=1,
+        )
+        cfg.full_attention_use_rope = True
+        cfg.sliding_window = cfg.max_position_embeddings
+        return ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=1).to(device), "zero_trust"
+    if arm_name == "b_swa_hc1_zero_trust":
+        cfg = local_probe_config(
+            local_mixer="swa",
+            frontend="subword",
+            vocab_size=vocab_size,
+            model_dimension=dimension,
+            physical_layer_count=4,
+            repeat_passes=2,
+            hyper_connection_lanes=1,
+            full_attention_interval=4,
+        )
+        return ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=1).to(device), "zero_trust"
     if arm_name == "full_attn_nope_5l_matched":
         cfg = local_probe_config(
             local_mixer="swa",
@@ -202,6 +243,42 @@ def _eval_localization(
     return gap, _compute_auroc(lie_scores, clean_scores)
 
 
+def _learning_rate_for_step(
+    step_index: int,
+    total_steps: int,
+    peak_learning_rate: float,
+    schedule: str,
+    warmup_fraction: float = 0.05,
+) -> float:
+    if schedule == "constant":
+        return peak_learning_rate
+    warmup_steps = max(1, int(total_steps * warmup_fraction))
+    if step_index < warmup_steps:
+        return peak_learning_rate * float(step_index + 1) / float(warmup_steps)
+    progress = float(step_index - warmup_steps) / float(max(1, total_steps - warmup_steps))
+    cosine = 0.5 * (1.0 + math.cos(math.pi * min(1.0, progress)))
+    return peak_learning_rate * (0.1 + 0.9 * cosine)
+
+
+def _build_optimizer(
+    model: torch.nn.Module, kind: str, peak_learning_rate: float
+) -> tuple[torch.optim.AdamW, list[float]]:
+    if kind != "zero_trust":
+        optimizer = torch.optim.AdamW(model.parameters(), lr=peak_learning_rate, weight_decay=0.01)
+        return optimizer, [1.0]
+    assert isinstance(model, ZeroTrustDualDoorHIRPA)
+    gate_ids = {id(model.write_gate_logits), id(model.trust_logits)}
+    gate_parameters = [model.write_gate_logits, model.trust_logits]
+    base_parameters = [parameter for parameter in model.parameters() if id(parameter) not in gate_ids]
+    optimizer = torch.optim.AdamW(
+        [
+            {"params": base_parameters, "lr": peak_learning_rate, "weight_decay": 0.01},
+            {"params": gate_parameters, "lr": peak_learning_rate * 4.0, "weight_decay": 0.0},
+        ]
+    )
+    return optimizer, [1.0, 4.0]
+
+
 def run_arm(
     arm_name: str,
     steps: int,
@@ -210,12 +287,14 @@ def run_arm(
     eval_count: int,
     seed: int,
     device: torch.device,
+    lr_schedule: str = "cosine",
+    peak_learning_rate: float = 2e-3,
 ) -> dict[str, object]:
     torch.manual_seed(seed)
     rng = random.Random(seed)
     tokenizer = ProtectedByteSubwordTokenizer()
     model, kind = _build_arm(arm_name, tokenizer.vocab_size, dimension, device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=2e-3, weight_decay=0.01)
+    optimizer, rate_multipliers = _build_optimizer(model, kind, peak_learning_rate)
 
     core_key_tokens = [tokenizer.encode(entity) for entity, _ in CORE_FACTS]
     core_value_tokens = [tokenizer.encode(value) for _, value in CORE_FACTS]
@@ -225,6 +304,11 @@ def run_arm(
 
     start_time = time.monotonic()
     for step_index in range(steps):
+        base_learning_rate = _learning_rate_for_step(
+            step_index, steps, peak_learning_rate, lr_schedule
+        )
+        for group, multiplier in zip(optimizer.param_groups, rate_multipliers):
+            group["lr"] = base_learning_rate * multiplier
         if kind == "fortress" and step_index > 0 and step_index % 50 == 0:
             assert isinstance(model, ResonanceHIRPA)
             model.fortress.reset_beliefs()
@@ -264,6 +348,7 @@ def run_arm(
         "experiment": "epistemic_fortress_showdown",
         "arm": arm_name,
         "seed": seed,
+        "lr_schedule": lr_schedule,
         "params": model.parameter_count(),
         "train_seconds": round(elapsed, 2),
     }
@@ -304,12 +389,8 @@ def run_arm(
 
     if kind == "zero_trust":
         assert isinstance(model, ZeroTrustDualDoorHIRPA)
-        trust_values = torch.sigmoid(
-            model.trust_proj(model.kind_embedding.weight)
-        ).squeeze(-1).detach().cpu().tolist()
-        write_values = torch.sigmoid(
-            model.write_gate_proj(model.kind_embedding.weight)
-        ).squeeze(-1).detach().cpu().tolist()
+        trust_values = torch.sigmoid(model.trust_logits).squeeze(-1).detach().cpu().tolist()
+        write_values = torch.sigmoid(model.write_gate_logits).squeeze(-1).detach().cpu().tolist()
         result["learned_trust_speech"] = round(trust_values[2], 4)
         result["learned_trust_data"] = round(trust_values[5], 4)
         result["learned_trust_obs"] = round(trust_values[8], 4)
@@ -385,6 +466,7 @@ def main() -> None:
         "--arms",
         default="b_swa_hc1_ruler,hirpa_v2_3to1_subword,resonance_fortress",
     )
+    parser.add_argument("--lr-schedule", choices=("cosine", "constant"), default="cosine")
     parser.add_argument("--device", default="auto")
     arguments = parser.parse_args()
 
@@ -405,6 +487,7 @@ def main() -> None:
                 eval_count=arguments.eval_count,
                 seed=seed,
                 device=device,
+                lr_schedule=arguments.lr_schedule,
             )
             print(json.dumps(row), flush=True)
 

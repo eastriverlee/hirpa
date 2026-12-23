@@ -433,7 +433,7 @@ class HybridBlock(nn.Module):
 
         if is_full_attention:
             self.mixer: nn.Module = GroupedQueryAttentionLayer(
-                config, sliding_window=None, use_rope=False
+                config, sliding_window=None, use_rope=config.full_attention_use_rope
             )
         elif config.local_mixer == "swa":
             self.mixer = GroupedQueryAttentionLayer(
