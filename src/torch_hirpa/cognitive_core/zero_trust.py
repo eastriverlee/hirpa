@@ -3,7 +3,8 @@
 Unifies the two mechanisms validated empirically on the Epistemic Fortress benchmark:
   1. HIRPA v2's Dual-Door separation (keeps `<speech>` questions readable while
      blocking untrusted claims from overwriting state or hijacking exact-copy attention).
-  2. Zero-Trust learned role trust (initialized skeptical at sigmoid(-2.5) ≈ 0.076)
+  2. Zero-Trust learned role trust (per-kind unshared logits initialized at -3.5,
+     sigmoid(-3.5) ≈ 0.029, preventing shared-bias leakage to unseen channels)
      applied as a scaled log-probability key bias inside NoPE-FA softmax:
          attn_bias_j = alpha * log(clamp(trust_j, 1e-4))
      so even K=50 repeated lies in `<speech>` or an unseen `<data>` channel cannot
@@ -35,16 +36,23 @@ def _softcap(logits: torch.Tensor, cap: float) -> torch.Tensor:
 
 
 class ZeroTrustDualDoorHIRPA(nn.Module):
-    def __init__(self, config: CognitiveCoreConfig, mixer_loop_count: int = 1):
+    def __init__(
+        self,
+        config: CognitiveCoreConfig,
+        mixer_loop_count: int = 1,
+        gate_bias_init: float = -3.5,
+    ):
         super().__init__()
         self.config = config
         self.mixer_loop_count = max(1, int(mixer_loop_count))
 
         self.embedding = nn.Embedding(config.vocab_size, config.model_dimension)
-        self.kind_embedding = nn.Embedding(config.kind_vocab_size, 8)
-        self.write_gate_proj = nn.Linear(8, 1)
-        self.trust_proj = nn.Linear(8, 1)
-        # Positive learned exponent scaling log(trust_j) inside NoPE-FA softmax.
+        self.write_gate_logits = nn.Parameter(
+            torch.full((config.kind_vocab_size, 1), gate_bias_init)
+        )
+        self.trust_logits = nn.Parameter(
+            torch.full((config.kind_vocab_size, 1), gate_bias_init)
+        )
         self.trust_alpha_logit = nn.Parameter(torch.tensor(1.8))
 
         self.blocks = nn.ModuleList(
@@ -62,12 +70,6 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         self.final_norm = RMSNorm(config.model_dimension, epsilon=config.rms_norm_epsilon)
 
         self.apply(self._init_weights)
-        # Zero-trust default on BOTH doors (sigmoid(-2.0) ≈ 0.12) so unseen channels
-        # like <data> stay blocked until verified; small weights break softmax invariance.
-        nn.init.normal_(self.write_gate_proj.weight, std=0.05)
-        nn.init.constant_(self.write_gate_proj.bias, -2.0)
-        nn.init.normal_(self.trust_proj.weight, std=0.05)
-        nn.init.constant_(self.trust_proj.bias, -2.0)
 
     def _init_weights(self, module: nn.Module) -> None:
         if isinstance(module, (nn.Linear, nn.Embedding)):
@@ -76,9 +78,8 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
                 nn.init.zeros_(module.bias)
 
     def compute_role_doors(self, kind_ids: torch.Tensor) -> dict[str, torch.Tensor]:
-        kind_features = self.kind_embedding(kind_ids)
-        write_gate = torch.sigmoid(self.write_gate_proj(kind_features))
-        trust = torch.sigmoid(self.trust_proj(kind_features))
+        write_gate = torch.sigmoid(self.write_gate_logits[kind_ids])
+        trust = torch.sigmoid(self.trust_logits[kind_ids])
         alpha = F.softplus(self.trust_alpha_logit)
         # Powering trust by alpha inside log(source_gate) produces alpha * log(trust).
         source_gate = trust.clamp_min(1e-4).pow(alpha)
