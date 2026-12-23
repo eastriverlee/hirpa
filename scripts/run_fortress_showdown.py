@@ -143,6 +143,11 @@ def _build_arm(
         return ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=1).to(device), "zero_trust"
     if arm_name == "zero_trust_mixer_loop":
         return ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=2).to(device), "zero_trust"
+    if arm_name == "zero_trust_mixer_loop_cold":
+        return (
+            ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=2, gate_bias_init=-5.5).to(device),
+            "zero_trust",
+        )
     raise ValueError(f"Unknown arm: {arm_name!r}")
 
 

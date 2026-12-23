@@ -308,6 +308,50 @@ def run_l4_fortress_showdown(
     return _stream_command(command)
 
 
+@app.function(
+    image=ablation_image,
+    gpu="L4",
+    timeout=5400,
+    volumes={"/checkpoints": checkpoint_volume},
+)
+def run_l4_azr_phase_a(
+    dimension: int = 256,
+    bootstrap_steps: int = 600,
+    cycles: int = 6,
+    proposal_count: int = 32,
+    azr_train_steps: int = 8,
+    batch_size: int = 16,
+    canary_eval_count: int = 32,
+    gate_bias_init: float = -3.5,
+    mixer_loop_count: int = 2,
+    azr_learning_rate: float = 5e-4,
+    audit_log: str = "/checkpoints/azr_phase_a/audit_seed42.jsonl",
+    seed: int = 42,
+) -> str:
+    import sys
+
+    command = [
+        sys.executable,
+        "/app/scripts/run_azr_phase_a.py",
+        "--dimension", str(dimension),
+        "--bootstrap-steps", str(bootstrap_steps),
+        "--cycles", str(cycles),
+        "--proposal-count", str(proposal_count),
+        "--azr-train-steps", str(azr_train_steps),
+        "--batch-size", str(batch_size),
+        "--canary-eval-count", str(canary_eval_count),
+        "--gate-bias-init", str(gate_bias_init),
+        "--mixer-loop-count", str(mixer_loop_count),
+        "--azr-learning-rate", str(azr_learning_rate),
+        "--audit-log", audit_log,
+        "--seed", str(seed),
+        "--device", "cuda",
+    ]
+    output = _stream_command(command)
+    checkpoint_volume.commit()
+    return output
+
+
 @app.local_entrypoint()
 def main(
     task: str = "ablation",
@@ -338,6 +382,16 @@ def main(
     skip_nonce: bool = False,
     target_ratio: float = 3.0,
     ratio_loss_weight: float = 0.03,
+    bootstrap_steps: int = 600,
+    cycles: int = 6,
+    proposal_count: int = 32,
+    azr_train_steps: int = 8,
+    canary_eval_count: int = 32,
+    gate_bias_init: float = -3.5,
+    mixer_loop_count: int = 2,
+    azr_learning_rate: float = 5e-4,
+    audit_log: str = "/checkpoints/azr_phase_a/audit_seed42.jsonl",
+    seed: int = 42,
 ) -> None:
     # Modal CLI initializes its active profile before importing this script,
     # so guard here to prevent accidentally launching on another workspace.
@@ -436,9 +490,26 @@ def main(
                 arms=arms,
             )
         )
+    elif task == "azr-phase-a":
+        print(
+            run_l4_azr_phase_a.remote(
+                dimension=dimension,
+                bootstrap_steps=bootstrap_steps,
+                cycles=cycles,
+                proposal_count=proposal_count,
+                azr_train_steps=azr_train_steps,
+                batch_size=batch_size,
+                canary_eval_count=canary_eval_count,
+                gate_bias_init=gate_bias_init,
+                mixer_loop_count=mixer_loop_count,
+                azr_learning_rate=azr_learning_rate,
+                audit_log=audit_log,
+                seed=seed,
+            )
+        )
     elif task == "muse-c1":
         print(run_muse_c1.remote())
     else:
         raise ValueError(
-            f"Unknown task: {task!r} (expected 'ablation', 'pipeline', 'jepa-and-nonce', 'hnet-nonce', 'sn-probe', 'showdown', 'fortress', or 'muse-c1')"
+            f"Unknown task: {task!r} (expected 'ablation', 'pipeline', 'jepa-and-nonce', 'hnet-nonce', 'sn-probe', 'showdown', 'fortress', 'azr-phase-a', or 'muse-c1')"
         )

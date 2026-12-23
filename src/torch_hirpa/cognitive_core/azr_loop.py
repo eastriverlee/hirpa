@@ -298,10 +298,15 @@ def run_azr_cycle(
     proposal_pairs = [(item.prompt, item.target) for item in proposals]
     pass_rate, passed_flags, predictions = _evaluate_pairs(model, tokenizer, proposal_pairs, device)
 
-    anchor_count = max(1, int(round(len(proposal_pairs) * config.anchor_replay_fraction)))
+    anchor_count = max(2, int(round(len(proposal_pairs) * config.anchor_replay_fraction)))
     anchor_pairs = [
         (ex.prompt, ex.target)
-        for ex in (make_clean_core_example(rng, entity=rng.choice([e for e, _ in CORE_FACTS])) for _ in range(anchor_count))
+        for index in range(anchor_count)
+        for ex in (
+            make_clean_core_example(rng, entity=rng.choice([e for e, _ in CORE_FACTS]))
+            if index % 2 == 0
+            else make_trusted_obs_override_example(rng),
+        )
     ]
     mixed_pool = proposal_pairs + anchor_pairs
     for _ in range(train_steps):
@@ -348,7 +353,8 @@ def run_azr_cycle(
             state.consecutive_pass_cycles = 0
 
     state.autonomous_unlocked = state.consecutive_pass_cycles >= config.required_orbit_cycles
-    _update_task_weights(state, proposals, passed_flags, config)
+    if not rolled_back:
+        _update_task_weights(state, proposals, passed_flags, config)
 
     sample_inspections = tuple(
         {
