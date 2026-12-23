@@ -289,6 +289,43 @@ def run_l4_byte_lm_showdown(
     return output
 
 
+@app.function(
+    image=ablation_image,
+    gpu="L4",
+    timeout=5400,
+    volumes={"/checkpoints": checkpoint_volume},
+)
+def run_l4_rc_goal(
+    steps: int = 2000,
+    batch_size: int = 16,
+    dimension: int = 256,
+    eval_count: int = 64,
+    seeds: str = "42,43",
+    arms: str = "full_attn_rope_5l,zero_trust_mixer_loop",
+    learning_rate: float = 2e-3,
+    checkpoint_dir: str = "",
+) -> str:
+    import sys
+
+    command = [
+        sys.executable,
+        "/app/scripts/run_rc_goal.py",
+        "--steps", str(steps),
+        "--batch-size", str(batch_size),
+        "--dimension", str(dimension),
+        "--eval-count", str(eval_count),
+        "--seeds", seeds,
+        "--arms", arms,
+        "--learning-rate", str(learning_rate),
+        "--device", "cuda",
+    ]
+    if checkpoint_dir:
+        command.extend(["--checkpoint-dir", checkpoint_dir])
+    output = _stream_command(command)
+    checkpoint_volume.commit()
+    return output
+
+
 @app.function(image=ablation_image, gpu="L4", timeout=5400)
 def run_l4_relational_carving(
     steps: int = 1200,
@@ -549,6 +586,18 @@ def main(
                 seeds=seeds,
                 arms=arms,
                 checkpoint_dir=checkpoint_dir or "/checkpoints/real_byte_showdown",
+            )
+        )
+    elif task == "rc-goal":
+        print(
+            run_l4_rc_goal.remote(
+                steps=steps,
+                batch_size=batch_size,
+                dimension=dimension,
+                eval_count=eval_count,
+                seeds=seeds,
+                arms=arms or "full_attn_rope_5l,zero_trust_mixer_loop",
+                checkpoint_dir=checkpoint_dir,
             )
         )
     elif task == "relational-carving":
