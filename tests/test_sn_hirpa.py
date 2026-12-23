@@ -125,3 +125,38 @@ def test_sn_hirpa_edge_lengths_and_gradients() -> None:
         assert torch.isfinite(parameter.grad).all()
         assert parameter.grad.abs().sum().item() > 0.0
     assert aux["compression_ratio"].item() >= 1.0
+
+
+def test_sn_hirpa_flushes_chunk_on_role_boundary() -> None:
+    tokenizer = ProtectedByteSubwordTokenizer()
+    cfg = local_probe_config(
+        local_mixer="deltanet",
+        frontend="subword",
+        vocab_size=tokenizer.vocab_size,
+        model_dimension=64,
+        physical_layer_count=4,
+        repeat_passes=2,
+        full_attention_interval=4,
+    )
+    model = SurprisalNativeHIRPA(cfg, byte_dimension=32, max_chunk_len=8, surprisal_margin=10.0)
+    tokens = torch.tensor(
+        [[RoleTokenIDs.DATA, 97, 98, 99, RoleTokenIDs.ANSWER, 49, RoleTokenIDs.OBS, 50]],
+        dtype=torch.long,
+    )
+    surprisal = torch.zeros_like(tokens, dtype=torch.float32)
+    valid_mask = tokens != RoleTokenIDs.PAD
+    close_mask = model._compute_close_mask(tokens, surprisal, valid_mask)
+    assert bool(close_mask[0, 4].item()) is True
+    assert bool(close_mask[0, 6].item()) is True
+    assert bool(close_mask[0, 1].item()) is False
+
+    static_model = SurprisalNativeHIRPA(
+        cfg, byte_dimension=32, max_chunk_len=8, surprisal_margin=10.0, static_buffer=True
+    )
+    static_model.load_state_dict(model.state_dict())
+    model.eval()
+    static_model.eval()
+    with torch.no_grad():
+        diff = (model(tokens) - static_model(tokens)).abs().max().item()
+    assert diff < 1e-6
+

@@ -64,6 +64,7 @@ class SurprisalNativeHIRPA(nn.Module):
         max_chunk_len: int = 8,
         surprisal_margin: float = 0.5,
         use_bit_features: bool = False,
+        static_buffer: bool = False,
     ):
         super().__init__()
         self.config = config
@@ -73,6 +74,7 @@ class SurprisalNativeHIRPA(nn.Module):
         self.max_chunk_len = max(2, int(max_chunk_len))
         self.surprisal_margin = float(surprisal_margin)
         self.use_bit_features = use_bit_features
+        self.static_buffer = static_buffer
 
         self.byte_embedding = nn.Embedding(config.vocab_size, self.byte_dimension)
         self.register_buffer(
@@ -166,6 +168,7 @@ class SurprisalNativeHIRPA(nn.Module):
 
     def _compute_close_mask(
         self,
+        token_ids: torch.Tensor,
         surprisal: torch.Tensor,
         valid_mask: torch.Tensor,
     ) -> torch.Tensor:
@@ -186,7 +189,10 @@ class SurprisalNativeHIRPA(nn.Module):
         threshold = prev_mean + self.surprisal_margin * prev_std.clamp_min(0.25)
         positions = torch.arange(sequence_length, device=surprisal.device).unsqueeze(0)
         fallback_close = (positions % self.max_chunk_len) == 0
-        close_mask = ((surprisal > threshold) | fallback_close) & valid_mask
+        # Flush the open chunk whenever a new Signal role token arrives so the
+        # deep core always sees the completed fact or query before responding.
+        is_role_boundary = token_ids >= RoleTokenIDs.NARRATION
+        close_mask = ((surprisal > threshold) | fallback_close | is_role_boundary) & valid_mask
         close_mask[:, 0] = False
         return close_mask
 
@@ -198,7 +204,14 @@ class SurprisalNativeHIRPA(nn.Module):
         close_mask: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         batch_size, sequence_length, _ = byte_hidden.shape
-        max_chunk_count = max(1, (sequence_length + 1) // 2)
+        hard_cap = max(1, (sequence_length + 1) // 2)
+        if self.static_buffer:
+            max_chunk_count = hard_cap
+        else:
+            # Trim padded chunk slots to the active batch maximum so the deep core
+            # actually realizes the FLOP savings of surprisal compression.
+            observed_max = int(close_mask.long().sum(dim=1).max().item())
+            max_chunk_count = max(1, min(hard_cap, observed_max))
         raw_chunk_ids = close_mask.long().cumsum(dim=1) - 1
         write_mask = close_mask & (raw_chunk_ids < max_chunk_count)
         safe_write_ids = raw_chunk_ids.clamp(0, max_chunk_count - 1)
@@ -251,7 +264,7 @@ class SurprisalNativeHIRPA(nn.Module):
         surprisal, byte_pc_loss = self._compute_surprisal_and_loss(
             byte_hidden, token_ids, valid_mask
         )
-        close_mask = self._compute_close_mask(surprisal, valid_mask)
+        close_mask = self._compute_close_mask(token_ids, surprisal, valid_mask)
         chunk_hidden, chunk_kinds, chunk_surprisal, raw_chunk_ids, overflow_fraction = (
             self._pack_closed_chunks(byte_hidden, kind_ids, surprisal, close_mask)
         )
