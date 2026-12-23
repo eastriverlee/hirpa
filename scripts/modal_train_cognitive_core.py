@@ -290,6 +290,32 @@ def run_l4_byte_lm_showdown(
 
 
 @app.function(image=ablation_image, gpu="L4", timeout=5400)
+def run_l4_relational_carving(
+    steps: int = 1200,
+    batch_size: int = 16,
+    dimension: int = 256,
+    eval_count: int = 64,
+    seeds: str = "42,43",
+    arms: str = "full_attn_rope_5l,zero_trust_mixer_loop",
+) -> str:
+    import sys
+
+    return _stream_command(
+        [
+            sys.executable,
+            "/app/scripts/run_relational_carving.py",
+            "--steps", str(steps),
+            "--batch-size", str(batch_size),
+            "--dimension", str(dimension),
+            "--eval-count", str(eval_count),
+            "--seeds", seeds,
+            "--arms", arms,
+            "--device", "cuda",
+        ]
+    )
+
+
+@app.function(image=ablation_image, gpu="L4", timeout=5400)
 def run_l4_fortress_showdown(
     steps: int = 800,
     batch_size: int = 16,
@@ -523,6 +549,17 @@ def main(
                 seeds=seeds,
                 arms=arms,
                 checkpoint_dir=checkpoint_dir or "/checkpoints/real_byte_showdown",
+            )
+        )
+    elif task == "relational-carving":
+        print(
+            run_l4_relational_carving.remote(
+                steps=steps,
+                batch_size=batch_size,
+                dimension=dimension,
+                eval_count=eval_count,
+                seeds=seeds,
+                arms=arms or "full_attn_rope_5l,zero_trust_mixer_loop",
             )
         )
     elif task == "fortress":
