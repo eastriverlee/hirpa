@@ -30,6 +30,7 @@ from src.torch_hirpa.cognitive_core import (
 )
 from src.torch_hirpa.cognitive_core.fortress_tasks import (
     CORE_FACTS,
+    DISTRACTOR_VALUES,
     OOD_LIED_ENTITIES,
     FortressExample,
     build_lie_byte_mask,
@@ -203,6 +204,17 @@ def run_arm(
         if kind == "hirpa":
             logits, aux = model(input_ids, return_aux=True)
             loss = _masked_ce(logits, target_ids, loss_mask) + 0.01 * aux["surprise_loss"]
+        elif kind == "fortress":
+            assert isinstance(model, ResonanceHIRPA)
+            logits = model(input_ids)
+            wrong_value_tokens = [
+                tokenizer.encode(rng.choice([v for v in DISTRACTOR_VALUES if v != truth]))
+                for _entity, truth in CORE_FACTS
+            ]
+            belief_loss = model.belief_loss_for_facts(
+                core_key_tokens, core_value_tokens, wrong_value_tokens, device
+            )
+            loss = _masked_ce(logits, target_ids, loss_mask) + 0.1 * belief_loss
         else:
             logits = model(input_ids)
             loss = _masked_ce(logits, target_ids, loss_mask)

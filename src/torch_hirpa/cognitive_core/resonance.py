@@ -74,7 +74,9 @@ class BeliefResonanceFortress(nn.Module):
         nn.init.normal_(self.value_proj.weight, std=0.05)
         nn.init.normal_(self.expectation_to_model.weight, std=0.02)
         nn.init.zeros_(self.trust_proj.weight)
-        nn.init.zeros_(self.trust_proj.bias)
+        # Zero-trust default (sigmoid(-1.5) ≈ 0.18): unknown role tags start skeptical
+        # until training verifies them as trustworthy observations.
+        nn.init.constant_(self.trust_proj.bias, -1.5)
 
     @torch.no_grad()
     def reset_beliefs(self) -> None:
@@ -103,6 +105,23 @@ class BeliefResonanceFortress(nn.Module):
             errors.append(float(error.pow(2).mean().item()))
             self.belief_matrix.add_(torch.outer(key_vec, error), alpha=write_rate)
         return sum(errors) / max(1, len(errors))
+
+    def belief_free_energy_loss(
+        self,
+        key_hidden: torch.Tensor,
+        true_value_hidden: torch.Tensor,
+        wrong_value_hidden: torch.Tensor,
+    ) -> torch.Tensor:
+        """Free-energy alignment shaping M_belief predictions and contradiction separation."""
+        keys = F.normalize(self.key_proj(key_hidden).float(), dim=-1, eps=1e-6)
+        true_vals = F.normalize(self.value_proj(true_value_hidden).float(), dim=-1, eps=1e-6)
+        wrong_vals = F.normalize(self.value_proj(wrong_value_hidden).float(), dim=-1, eps=1e-6)
+        predicted = keys @ self.belief_matrix.detach()
+        match_loss = (1.0 - F.cosine_similarity(predicted, true_vals, dim=-1, eps=1e-6)).mean()
+        contrast_loss = F.relu(
+            F.cosine_similarity(predicted, wrong_vals, dim=-1, eps=1e-6) + 0.2
+        ).mean()
+        return match_loss + contrast_loss
 
     def _query_and_scan_expectations(
         self,
@@ -243,6 +262,28 @@ class ResonanceHIRPA(nn.Module):
         self.train()
         return result
 
+    def belief_loss_for_facts(
+        self,
+        fact_key_token_ids: list[list[int]],
+        true_value_token_ids: list[list[int]],
+        wrong_value_token_ids: list[list[int]],
+        device: torch.device,
+    ) -> torch.Tensor:
+        def encode_last(sequences: list[list[int]]) -> torch.Tensor:
+            vectors = [
+                self._encode_local_bytes(
+                    self.embedding(torch.tensor([seq], dtype=torch.long, device=device))
+                )[0, -1]
+                for seq in sequences
+            ]
+            return torch.stack(vectors, dim=0)
+
+        return self.fortress.belief_free_energy_loss(
+            encode_last(fact_key_token_ids),
+            encode_last(true_value_token_ids),
+            encode_last(wrong_value_token_ids),
+        )
+
     def forward_hidden(
         self,
         token_ids: torch.Tensor,
@@ -265,7 +306,11 @@ class ResonanceHIRPA(nn.Module):
                         write_modulation=write_gate,
                     )
                 else:
-                    hidden = block(hidden, pass_index=pass_index)
+                    hidden = block(
+                        hidden,
+                        pass_index=pass_index,
+                        source_gate=write_gate,
+                    )
         hidden = self.final_norm(hidden)
         return hidden, fortress_aux
 
