@@ -32,6 +32,12 @@ from src.torch_hirpa.cognitive_core.self_play import (
     AdaptiveProposerState,
     self_play_step,
 )
+from src.torch_hirpa.cognitive_core.azr_loop import (
+    AZRCycleReport,
+    AZROrbitConfig,
+    AZROrbitState,
+    run_azr_cycle,
+)
 from src.torch_hirpa.cognitive_core.checkpoint import (
     load_cognitive_checkpoint,
     save_cognitive_checkpoint,
@@ -41,6 +47,9 @@ from src.torch_hirpa.cognitive_core.sn_hirpa import SurprisalNativeHIRPA
 from src.torch_hirpa.cognitive_core.zero_trust import ZeroTrustDualDoorHIRPA
 
 __all__ = [
+    "AZRCycleReport",
+    "AZROrbitConfig",
+    "AZROrbitState",
     "AdaptiveProposerState",
     "BeliefResonanceFortress",
     "BytePatchEncoder",
@@ -65,6 +74,7 @@ __all__ = [
     "path_b_dn_12x3_config",
     "path_b_swa_16x2_config",
     "path_b_unshared_32l_config",
+    "run_azr_cycle",
     "save_cognitive_checkpoint",
     "self_play_step",
     "sn_hirpa_full_config",

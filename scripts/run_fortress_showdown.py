@@ -45,6 +45,32 @@ from src.torch_hirpa.cognitive_core.fortress_tasks import (
 def _build_arm(
     arm_name: str, vocab_size: int, dimension: int, device: torch.device
 ) -> tuple[torch.nn.Module, str]:
+    if arm_name == "full_attn_nope_5l_matched":
+        cfg = local_probe_config(
+            local_mixer="swa",
+            frontend="subword",
+            vocab_size=vocab_size,
+            model_dimension=dimension,
+            physical_layer_count=5,
+            repeat_passes=2,
+            hyper_connection_lanes=1,
+            full_attention_interval=1,
+        )
+        cfg.sliding_window = cfg.max_position_embeddings
+        return HybridCognitiveCore(cfg).to(device), "ruler"
+    if arm_name == "full_attn_zero_trust_5l":
+        cfg = local_probe_config(
+            local_mixer="swa",
+            frontend="subword",
+            vocab_size=vocab_size,
+            model_dimension=dimension,
+            physical_layer_count=5,
+            repeat_passes=2,
+            hyper_connection_lanes=1,
+            full_attention_interval=1,
+        )
+        cfg.sliding_window = cfg.max_position_embeddings
+        return ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=1).to(device), "zero_trust"
     if arm_name == "b_swa_hc1_ruler":
         cfg = local_probe_config(
             local_mixer="swa",
@@ -288,6 +314,7 @@ def run_arm(
         result["learned_trust_data"] = round(trust_values[5], 4)
         result["learned_trust_obs"] = round(trust_values[8], 4)
         result["learned_write_speech"] = round(write_values[2], 4)
+        result["learned_write_data"] = round(write_values[5], 4)
         result["learned_write_obs"] = round(write_values[8], 4)
         result["trust_alpha"] = round(float(F.softplus(model.trust_alpha_logit).item()), 4)
 

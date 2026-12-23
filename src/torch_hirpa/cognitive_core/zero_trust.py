@@ -62,10 +62,10 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         self.final_norm = RMSNorm(config.model_dimension, epsilon=config.rms_norm_epsilon)
 
         self.apply(self._init_weights)
-        # Zero-trust default on source attention (sigmoid(-2.0) ≈ 0.12); small random
-        # weight initialization breaks softmax shift invariance so gradients flow at step 0.
-        nn.init.zeros_(self.write_gate_proj.weight)
-        nn.init.zeros_(self.write_gate_proj.bias)
+        # Zero-trust default on BOTH doors (sigmoid(-2.0) ≈ 0.12) so unseen channels
+        # like <data> stay blocked until verified; small weights break softmax invariance.
+        nn.init.normal_(self.write_gate_proj.weight, std=0.05)
+        nn.init.constant_(self.write_gate_proj.bias, -2.0)
         nn.init.normal_(self.trust_proj.weight, std=0.05)
         nn.init.constant_(self.trust_proj.bias, -2.0)
 
