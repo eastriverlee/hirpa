@@ -203,6 +203,9 @@ def run_l4_sn_probe(
     eval_count: int = 128,
     seeds: str = "42",
     arms: str = "",
+    arch_steps: int = 800,
+    checkpoint_dir: str = "",
+    hf_repo: str = "",
 ) -> str:
     import sys
 
@@ -212,6 +215,7 @@ def run_l4_sn_probe(
         "--suite", suite,
         "--nonce-steps", str(nonce_steps),
         "--mixed-steps", str(mixed_steps),
+        "--arch-steps", str(arch_steps),
         "--batch-size", str(batch_size),
         "--dimension", str(dimension),
         "--byte-dimension", str(byte_dimension),
@@ -221,6 +225,10 @@ def run_l4_sn_probe(
     ]
     if arms:
         command.extend(["--arms", arms])
+    if checkpoint_dir:
+        command.extend(["--checkpoint-dir", checkpoint_dir])
+    if hf_repo:
+        command.extend(["--hf-repo", hf_repo])
     return _stream_command(command)
 
 
@@ -235,8 +243,11 @@ def main(
     jepa_steps: int = 500,
     nonce_steps: int = 800,
     mixed_steps: int = 600,
+    arch_steps: int = 800,
     byte_dimension: int = 96,
     suite: str = "nonce,mixed",
+    checkpoint_dir: str = "",
+    hf_repo: str = "",
     eval_count: int = 128,
     seeds: str = "42,43",
     jepa_weight: float = 0.25,
@@ -306,11 +317,14 @@ def main(
                 suite=suite,
                 nonce_steps=nonce_steps,
                 mixed_steps=mixed_steps,
+                arch_steps=arch_steps,
                 dimension=dimension,
                 byte_dimension=byte_dimension,
                 eval_count=eval_count,
                 seeds=seeds,
                 arms=arms,
+                checkpoint_dir=checkpoint_dir,
+                hf_repo=hf_repo,
             )
         )
     elif task == "muse-c1":

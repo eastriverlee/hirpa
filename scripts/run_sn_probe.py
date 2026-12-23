@@ -24,8 +24,14 @@ from src.torch_hirpa.cognitive_core import (
     RoleTokenIDs,
     SurprisalNativeHIRPA,
     local_probe_config,
+    save_cognitive_checkpoint,
+    upload_checkpoint_to_hf,
 )
 from src.torch_hirpa.cognitive_core.benchmarks import make_nonce_fact_example
+from src.torch_hirpa.cognitive_core.byte_tasks import (
+    make_bitfield_flag_example,
+    sample_byte_architecture_example,
+)
 
 _ENGLISH_SNIPPETS = (
     "<narration>The small cache holds four lines. On a miss, the core reads from memory.<EOS>",
@@ -45,7 +51,6 @@ _CODE_SNIPPETS = (
     "<data>for i in range(n): total = (total + values[i]) & 0xff<EOS>",
     "<data>struct Header { uint8_t magic; uint8_t flags; uint16_t length; };<EOS>",
 )
-_FLAG_NAMES = ("b0", "b1", "b2", "b3", "b4", "b5", "b6", "b7")
 
 
 def _build_arm(
@@ -266,19 +271,7 @@ def run_nonce_probe(
 
 
 def _make_binary_flag_example(rng: random.Random) -> tuple[list[int], int]:
-    magic = rng.randint(0, 255)
-    flags = rng.randint(0, 255)
-    length_lo = rng.randint(0, 255)
-    length_hi = rng.randint(0, 15)
-    bit_index = rng.randint(0, 7)
-    bit_val = (flags >> bit_index) & 1
-    prefix = (
-        [RoleTokenIDs.DATA, magic, flags, length_lo, length_hi, RoleTokenIDs.SPEECH]
-        + list(f"{_FLAG_NAMES[bit_index]}?".encode("utf-8"))
-        + [RoleTokenIDs.ANSWER]
-    )
-    answer = list(f"{bit_val}".encode("utf-8")) + [RoleTokenIDs.EOS]
-    return prefix + answer, len(prefix)
+    return make_bitfield_flag_example(rng).as_supervised_sequence()
 
 
 def _sample_mixed_example(
@@ -381,16 +374,110 @@ def run_mixed_probe(
     return result
 
 
+def _eval_arch_family(
+    model: torch.nn.Module,
+    family: str,
+    eval_count: int,
+    seed: int,
+    device: torch.device,
+) -> tuple[float, float]:
+    rng = random.Random(seed)
+    examples = [
+        sample_byte_architecture_example(rng, family=family).as_supervised_sequence()
+        for _ in range(eval_count)
+    ]
+    model.eval()
+    losses: list[float] = []
+    exact_hits: list[float] = []
+    with torch.no_grad():
+        for start in range(0, len(examples), 16):
+            batch = examples[start : start + 16]
+            input_ids, target_ids, loss_mask = _pad_token_sequences(batch, device)
+            logits = model(input_ids)
+            per_token = F.cross_entropy(
+                logits.reshape(-1, logits.shape[-1]), target_ids.reshape(-1), reduction="none"
+            ).view_as(target_ids)
+            preds = logits.argmax(dim=-1)
+            for row_index in range(len(batch)):
+                mask = loss_mask[row_index]
+                losses.append(float(per_token[row_index][mask].mean().item()))
+                exact_hits.append(
+                    float((preds[row_index][mask] == target_ids[row_index][mask]).all().item())
+                )
+    model.train()
+    return sum(losses) / max(1, len(losses)), sum(exact_hits) / max(1, len(exact_hits))
+
+
+def run_arch_probe(
+    arm_name: str,
+    steps: int,
+    batch_size: int,
+    dimension: int,
+    byte_dimension: int,
+    eval_count: int,
+    seed: int,
+    device: torch.device,
+    checkpoint_dir: str = "",
+    hf_repo: str = "",
+) -> dict[str, object]:
+    torch.manual_seed(seed)
+    rng = random.Random(seed)
+    tokenizer = ProtectedByteSubwordTokenizer()
+    model, kind = _build_arm(arm_name, tokenizer.vocab_size, dimension, byte_dimension, device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=2e-3, weight_decay=0.01)
+
+    start_time = time.monotonic()
+    curriculum_steps = max(1, steps // 2)
+    for step_index in range(steps):
+        progress = min(1.0, float(step_index) / float(curriculum_steps))
+        batch = [
+            sample_byte_architecture_example(rng).as_supervised_sequence()
+            for _ in range(batch_size)
+        ]
+        input_ids, target_ids, loss_mask = _pad_token_sequences(batch, device)
+        optimizer.zero_grad(set_to_none=True)
+        loss, _aux = _forward_and_loss(model, kind, input_ids, target_ids, loss_mask, progress)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        optimizer.step()
+
+    elapsed = time.monotonic() - start_time
+    result: dict[str, object] = {
+        "experiment": "byte_architecture_probe",
+        "arm": arm_name,
+        "seed": seed,
+        "params": model.parameter_count(),
+        "train_seconds": round(elapsed, 2),
+    }
+    for family in ("endian_uint16", "bitfield_flag", "checksum_xor", "struct_field_slice"):
+        family_loss, family_exact = _eval_arch_family(
+            model, family, eval_count, seed + 30000, device
+        )
+        result[f"{family}_loss"] = round(family_loss, 4)
+        result[f"{family}_acc"] = round(family_exact, 4)
+    if checkpoint_dir:
+        saved_path = save_cognitive_checkpoint(
+            model, f"{checkpoint_dir}/{arm_name}_seed{seed}", metadata=result
+        )
+        result["checkpoint_path"] = str(saved_path)
+        if hf_repo:
+            result["hf_url"] = upload_checkpoint_to_hf(saved_path, hf_repo)
+    return result
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--suite", default="nonce,mixed")
     parser.add_argument("--nonce-steps", type=int, default=800)
     parser.add_argument("--mixed-steps", type=int, default=600)
+    parser.add_argument("--arch-steps", type=int, default=800)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--dimension", type=int, default=256)
     parser.add_argument("--byte-dimension", type=int, default=96)
     parser.add_argument("--eval-count", type=int, default=128)
     parser.add_argument("--seeds", default="42")
+    parser.add_argument("--checkpoint-dir", default="")
+    parser.add_argument("--hf-repo", default="")
     parser.add_argument(
         "--arms",
         default="hirpa_v2_3to1_subword,hnet_atdc_3to1_bits,sn_hirpa_no_bits,sn_hirpa_bits",
@@ -437,6 +524,24 @@ def main() -> None:
                             eval_count=arguments.eval_count,
                             seed=seed,
                             device=device,
+                        )
+                    ),
+                    flush=True,
+                )
+            if "arch" in suites:
+                print(
+                    json.dumps(
+                        run_arch_probe(
+                            arm_name=arm,
+                            steps=arguments.arch_steps,
+                            batch_size=arguments.batch_size,
+                            dimension=arguments.dimension,
+                            byte_dimension=arguments.byte_dimension,
+                            eval_count=arguments.eval_count,
+                            seed=seed,
+                            device=device,
+                            checkpoint_dir=arguments.checkpoint_dir,
+                            hf_repo=arguments.hf_repo,
                         )
                     ),
                     flush=True,
