@@ -11,6 +11,17 @@ import torch.nn.functional as F
 from src.torch_hirpa.cognitive_core.config import CognitiveCoreConfig
 
 
+def _load_fla_chunk_gated_delta_rule():
+    try:
+        from fla.ops.gated_delta_rule import chunk_gated_delta_rule
+    except ImportError:
+        return None
+    return chunk_gated_delta_rule
+
+
+_FLA_CHUNK_GATED_DELTA_RULE = _load_fla_chunk_gated_delta_rule()
+
+
 class RMSNorm(nn.Module):
     def __init__(self, dimension: int, epsilon: float = 1e-6):
         super().__init__()
@@ -302,12 +313,32 @@ class GatedDeltaNetLayer(nn.Module):
         if control_delta_b is not None:
             b_logits = b_logits + control_delta_b
 
-        alpha = torch.exp(-torch.exp(self.a_log).view(1, 1, -1) * F.softplus(a_logits))
+        log_alpha = -torch.exp(self.a_log).view(1, 1, -1) * F.softplus(a_logits)
+        alpha = torch.exp(log_alpha)
         beta = torch.sigmoid(b_logits)
         if write_modulation is not None:
             beta = beta * write_modulation
 
-        if sequence_length >= 16:
+        if (
+            sequence_length >= 256
+            and hidden.is_cuda
+            and query.dtype in (torch.bfloat16, torch.float16)
+            and _FLA_CHUNK_GATED_DELTA_RULE is not None
+        ):
+            # Match post-decay write convention: S_t = alpha_t * (S_{t-1} + beta_t k_t (v_t - S_{t-1}^T k_t)^T).
+            scaled_value = value * alpha.unsqueeze(-1).to(value.dtype)
+            stacked, state = _FLA_CHUNK_GATED_DELTA_RULE(
+                query,
+                key,
+                scaled_value,
+                log_alpha.float(),
+                beta.float(),
+                scale=1.0,
+                initial_state=initial_state,
+                output_final_state=True,
+            )
+            stacked = stacked.to(hidden.dtype)
+        elif sequence_length >= 16:
             stacked, state = self._forward_chunkwise(
                 query, key, value, alpha, beta, initial_state, chunk_size=32
             )

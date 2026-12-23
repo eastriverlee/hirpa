@@ -33,6 +33,13 @@ muse_image = (
     .add_local_dir("scripts", remote_path="/app/scripts", ignore=["**/__pycache__/**"])
 )
 
+triton_image = (
+    modal.Image.debian_slim(python_version="3.12")
+    .pip_install("torch>=2.5", "einops", "packaging", "ninja", "flash-linear-attention", "numpy")
+    .add_local_dir("src", remote_path="/app/src", ignore=["**/__pycache__/**"])
+    .add_local_dir("scripts", remote_path="/app/scripts", ignore=["**/__pycache__/**"])
+)
+
 
 def _stream_command(command: list[str]) -> str:
     import os
@@ -355,6 +362,13 @@ def run_l4_azr_phase_a(
     return output
 
 
+@app.function(image=triton_image, gpu="L4", timeout=1800)
+def run_l4_bench_triton_gdn() -> str:
+    import sys
+
+    return _stream_command([sys.executable, "/app/scripts/bench_triton_gdn.py"])
+
+
 @app.local_entrypoint()
 def main(
     task: str = "ablation",
@@ -512,9 +526,11 @@ def main(
                 seed=seed,
             )
         )
+    elif task == "bench-triton-gdn":
+        print(run_l4_bench_triton_gdn.remote())
     elif task == "muse-c1":
         print(run_muse_c1.remote())
     else:
         raise ValueError(
-            f"Unknown task: {task!r} (expected 'ablation', 'pipeline', 'jepa-and-nonce', 'hnet-nonce', 'sn-probe', 'showdown', 'fortress', 'azr-phase-a', or 'muse-c1')"
+            f"Unknown task: {task!r} (expected 'ablation', 'pipeline', 'jepa-and-nonce', 'hnet-nonce', 'sn-probe', 'showdown', 'fortress', 'azr-phase-a', 'bench-triton-gdn', or 'muse-c1')"
         )
