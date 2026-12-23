@@ -363,6 +363,7 @@ class GroupedQueryAttentionLayer(nn.Module):
         hidden: torch.Tensor,
         copy_modulation: torch.Tensor | None = None,
         source_gate: torch.Tensor | None = None,
+        source_log_bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
         batch_size, sequence_length, _ = hidden.shape
         query = self.q_proj(hidden).view(
@@ -384,9 +385,7 @@ class GroupedQueryAttentionLayer(nn.Module):
             value = value.repeat_interleave(self.group_repeat, dim=1)
 
         mask = self._build_mask(sequence_length, hidden.device, query.dtype)
-        if source_gate is not None:
-            # Suppress untrusted contradicted source positions inside softmax so K repeated
-            # lies cannot dilute a clean observation or prior belief.
+        if source_log_bias is not None or source_gate is not None:
             causal = torch.tril(
                 torch.ones(sequence_length, sequence_length, dtype=torch.bool, device=hidden.device)
             )
@@ -397,7 +396,12 @@ class GroupedQueryAttentionLayer(nn.Module):
                 if mask is None
                 else mask.unsqueeze(0)
             )
-            key_log_bias = torch.log(source_gate.squeeze(-1).clamp_min(1e-4)).to(query.dtype)
+            raw_log_bias = (
+                source_log_bias
+                if source_log_bias is not None
+                else torch.log(source_gate.clamp_min(1e-4))
+            )
+            key_log_bias = raw_log_bias.squeeze(-1).to(query.dtype)
             combined_mask = (base_mask + key_log_bias.unsqueeze(1)).unsqueeze(1)
             attended = F.scaled_dot_product_attention(query, key, value, attn_mask=combined_mask)
         elif mask is None:
@@ -451,6 +455,7 @@ class HybridBlock(nn.Module):
         control_delta_a: torch.Tensor | None = None,
         control_delta_b: torch.Tensor | None = None,
         source_gate: torch.Tensor | None = None,
+        source_log_bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
         normed = self.norm_mixer(hidden)
         if isinstance(self.mixer, GatedDeltaNetLayer):
@@ -465,6 +470,7 @@ class HybridBlock(nn.Module):
                 normed,
                 copy_modulation=copy_modulation if self.is_full_attention else None,
                 source_gate=source_gate if self.is_full_attention else None,
+                source_log_bias=source_log_bias if self.is_full_attention else None,
             )
         hidden = hidden + mixed + self.pass_lora_mixer(normed, pass_index)
 

@@ -50,7 +50,7 @@ def test_zero_trust_dual_door_gradients_and_unseen_isolation() -> None:
         repeat_passes=2,
         full_attention_interval=4,
     )
-    model = ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=2)
+    model = ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=2, gate_bias_init=-5.5)
     initial_data_trust = model.trust_logits[5].item()
     initial_data_write = model.write_gate_logits[5].item()
     tokens = torch.tensor(

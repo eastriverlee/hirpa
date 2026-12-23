@@ -79,14 +79,14 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
 
     def compute_role_doors(self, kind_ids: torch.Tensor) -> dict[str, torch.Tensor]:
         write_gate = torch.sigmoid(self.write_gate_logits[kind_ids])
-        trust = torch.sigmoid(self.trust_logits[kind_ids])
+        trust_logit = self.trust_logits[kind_ids]
+        trust = torch.sigmoid(trust_logit)
         alpha = F.softplus(self.trust_alpha_logit)
-        # Powering trust by alpha inside log(source_gate) produces alpha * log(trust).
-        source_gate = trust.clamp_min(1e-4).pow(alpha)
+        source_log_bias = alpha * F.logsigmoid(trust_logit)
         return {
             "write_gate": write_gate,
             "trust": trust,
-            "source_gate": source_gate,
+            "source_log_bias": source_log_bias,
             "trust_alpha": alpha,
         }
 
@@ -100,7 +100,7 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         doors = self.compute_role_doors(kind_ids)
         hidden = self.embedding(token_ids)
         write_gate = doors["write_gate"]
-        source_gate = doors["source_gate"]
+        source_log_bias = doors["source_log_bias"]
 
         for pass_index in range(self.config.repeat_passes):
             for block in self.blocks:
@@ -108,7 +108,7 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
                     if isinstance(block.mixer, GatedDeltaNetLayer):
                         hidden = block(hidden, pass_index=pass_index, write_modulation=write_gate)
                     else:
-                        hidden = block(hidden, pass_index=pass_index, source_gate=source_gate)
+                        hidden = block(hidden, pass_index=pass_index, source_log_bias=source_log_bias)
                 else:
                     # MixerLoop: iterate token mixer multiple times before the single dense FFN.
                     for _ in range(self.mixer_loop_count):
@@ -116,7 +116,7 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
                         if isinstance(block.mixer, GatedDeltaNetLayer):
                             mixed, _state = block.mixer(normed, write_modulation=write_gate)
                         else:
-                            mixed = block.mixer(normed, source_gate=source_gate)
+                            mixed = block.mixer(normed, source_log_bias=source_log_bias)
                         hidden = hidden + (1.0 / float(self.mixer_loop_count)) * (
                             mixed + block.pass_lora_mixer(normed, pass_index)
                         )
