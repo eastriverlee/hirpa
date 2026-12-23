@@ -282,6 +282,32 @@ def run_l4_byte_lm_showdown(
     return output
 
 
+@app.function(image=ablation_image, gpu="L4", timeout=5400)
+def run_l4_fortress_showdown(
+    steps: int = 800,
+    batch_size: int = 16,
+    dimension: int = 256,
+    eval_count: int = 64,
+    seeds: str = "42",
+    arms: str = "",
+) -> str:
+    import sys
+
+    command = [
+        sys.executable,
+        "/app/scripts/run_fortress_showdown.py",
+        "--steps", str(steps),
+        "--batch-size", str(batch_size),
+        "--dimension", str(dimension),
+        "--eval-count", str(eval_count),
+        "--seeds", seeds,
+        "--device", "cuda",
+    ]
+    if arms:
+        command.extend(["--arms", arms])
+    return _stream_command(command)
+
+
 @app.local_entrypoint()
 def main(
     task: str = "ablation",
@@ -399,9 +425,20 @@ def main(
                 checkpoint_dir=checkpoint_dir or "/checkpoints/real_byte_showdown",
             )
         )
+    elif task == "fortress":
+        print(
+            run_l4_fortress_showdown.remote(
+                steps=steps,
+                batch_size=batch_size,
+                dimension=dimension,
+                eval_count=eval_count,
+                seeds=seeds,
+                arms=arms,
+            )
+        )
     elif task == "muse-c1":
         print(run_muse_c1.remote())
     else:
         raise ValueError(
-            f"Unknown task: {task!r} (expected 'ablation', 'pipeline', 'jepa-and-nonce', 'hnet-nonce', 'sn-probe', 'showdown', or 'muse-c1')"
+            f"Unknown task: {task!r} (expected 'ablation', 'pipeline', 'jepa-and-nonce', 'hnet-nonce', 'sn-probe', 'showdown', 'fortress', or 'muse-c1')"
         )

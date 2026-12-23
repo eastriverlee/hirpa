@@ -24,6 +24,10 @@ from src.torch_hirpa.cognitive_core.hnet import (
     parallel_causal_ema,
 )
 from src.torch_hirpa.cognitive_core.hybrid_core import HybridCognitiveCore
+from src.torch_hirpa.cognitive_core.resonance import (
+    BeliefResonanceFortress,
+    ResonanceHIRPA,
+)
 from src.torch_hirpa.cognitive_core.self_play import (
     AdaptiveProposerState,
     self_play_step,
@@ -37,6 +41,7 @@ from src.torch_hirpa.cognitive_core.sn_hirpa import SurprisalNativeHIRPA
 
 __all__ = [
     "AdaptiveProposerState",
+    "BeliefResonanceFortress",
     "BytePatchEncoder",
     "CognitiveCoreConfig",
     "EggrollConfig",
@@ -44,6 +49,7 @@ __all__ = [
     "HNetHIRPA",
     "HybridCognitiveCore",
     "ProtectedByteSubwordTokenizer",
+    "ResonanceHIRPA",
     "RoleTokenIDs",
     "SPECIAL_TOKENS",
     "SurprisalNativeHIRPA",
