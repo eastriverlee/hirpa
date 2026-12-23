@@ -20,7 +20,11 @@ ablation_image = (
     .pip_install("torch>=2.5", "safetensors", "numpy")
     .add_local_dir("src", remote_path="/app/src", ignore=["**/__pycache__/**"])
     .add_local_dir("scripts", remote_path="/app/scripts", ignore=["**/__pycache__/**"])
+    .add_local_file("architecture.md", remote_path="/app/architecture.md")
+    .add_local_file("architecture.ko.md", remote_path="/app/architecture.ko.md")
 )
+
+checkpoint_volume = modal.Volume.from_name("hirpa-checkpoints", create_if_missing=True)
 
 muse_image = (
     modal.Image.debian_slim(python_version="3.12")
@@ -238,6 +242,46 @@ def run_l4_sn_probe(
     return _stream_command(command)
 
 
+@app.function(
+    image=ablation_image,
+    gpu="L4",
+    timeout=5400,
+    volumes={"/checkpoints": checkpoint_volume},
+)
+def run_l4_byte_lm_showdown(
+    steps: int = 1000,
+    batch_size: int = 8,
+    sequence_length: int = 512,
+    dimension: int = 256,
+    byte_dimension: int = 128,
+    byte_pc_weight: float = 0.05,
+    seeds: str = "42",
+    arms: str = "",
+    checkpoint_dir: str = "/checkpoints/real_byte_showdown",
+) -> str:
+    import sys
+
+    command = [
+        sys.executable,
+        "/app/scripts/run_real_byte_lm_showdown.py",
+        "--repo-root", "/app",
+        "--steps", str(steps),
+        "--batch-size", str(batch_size),
+        "--sequence-length", str(sequence_length),
+        "--dimension", str(dimension),
+        "--byte-dimension", str(byte_dimension),
+        "--byte-pc-weight", str(byte_pc_weight),
+        "--seeds", seeds,
+        "--checkpoint-dir", checkpoint_dir,
+        "--device", "cuda",
+    ]
+    if arms:
+        command.extend(["--arms", arms])
+    output = _stream_command(command)
+    checkpoint_volume.commit()
+    return output
+
+
 @app.local_entrypoint()
 def main(
     task: str = "ablation",
@@ -250,6 +294,8 @@ def main(
     nonce_steps: int = 800,
     mixed_steps: int = 600,
     arch_steps: int = 800,
+    sequence_length: int = 512,
+    batch_size: int = 8,
     byte_dimension: int = 96,
     max_chunk_len: int = 4,
     surprisal_margin: float = 0.0,
@@ -339,9 +385,23 @@ def main(
                 hf_repo=hf_repo,
             )
         )
+    elif task == "showdown":
+        print(
+            run_l4_byte_lm_showdown.remote(
+                steps=steps,
+                batch_size=batch_size,
+                sequence_length=sequence_length,
+                dimension=dimension,
+                byte_dimension=byte_dimension,
+                byte_pc_weight=byte_pc_weight,
+                seeds=seeds,
+                arms=arms,
+                checkpoint_dir=checkpoint_dir or "/checkpoints/real_byte_showdown",
+            )
+        )
     elif task == "muse-c1":
         print(run_muse_c1.remote())
     else:
         raise ValueError(
-            f"Unknown task: {task!r} (expected 'ablation', 'pipeline', 'jepa-and-nonce', 'hnet-nonce', 'sn-probe', or 'muse-c1')"
+            f"Unknown task: {task!r} (expected 'ablation', 'pipeline', 'jepa-and-nonce', 'hnet-nonce', 'sn-probe', 'showdown', or 'muse-c1')"
         )
