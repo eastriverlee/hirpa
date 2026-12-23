@@ -108,13 +108,16 @@ def test_path_a_hirpa_v2_forward_and_dual_door_override() -> None:
     assert torch.isfinite(aux["surprise_loss"])
     assert logits.abs().max().item() <= cfg.final_logit_softcap + 1e-4
 
-    # Check dual-door separation: <obs> (kind=5) boosts m_copy vs <speech> (kind=2)
-    kind_obs = torch.full((1, 4), 5, dtype=torch.long)
+    # Check dual-door separation: <obs> (kind=8) boosts m_copy vs <data> (kind=5) and <speech> (kind=2)
+    kind_obs = torch.full((1, 4), 8, dtype=torch.long)
+    kind_data = torch.full((1, 4), 5, dtype=torch.long)
     kind_speech = torch.full((1, 4), 2, dtype=torch.long)
     dummy_input = torch.randn(1, 4, 64)
     _, mw_obs, mdn_obs, mc_obs, _, _ = model._compute_control_and_gates(dummy_input, kind_obs)
+    _, _mw_data, _mdn_data, mc_data, _, _ = model._compute_control_and_gates(dummy_input, kind_data)
     _, mw_sp, mdn_sp, mc_sp, _, _ = model._compute_control_and_gates(dummy_input, kind_speech)
     assert mc_obs.mean().item() > mc_sp.mean().item()
+    assert mc_obs.mean().item() > mc_data.mean().item()
     assert mw_obs.mean().item() < mw_sp.mean().item()
     assert mdn_obs.mean().item() >= 0.99
 

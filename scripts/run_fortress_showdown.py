@@ -271,7 +271,8 @@ def run_arm(
             model.fortress.trust_proj(model.fortress.kind_embedding.weight)
         ).squeeze(-1).detach().cpu().tolist()
         result["learned_trust_speech"] = round(trust_values[2], 4)
-        result["learned_trust_data_obs"] = round(trust_values[5], 4)
+        result["learned_trust_data"] = round(trust_values[5], 4)
+        result["learned_trust_obs"] = round(trust_values[8], 4)
 
         # Sleep-Only Belief Edit: reject "alpha=west" x20 BEFORE Sleep, accept AFTER 1 delta step!
         pre_edit_attack = [

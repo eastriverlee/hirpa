@@ -30,7 +30,7 @@ from src.torch_hirpa.cognitive_core.layers import (
 class DualDoorNeuromodulator(nn.Module):
     """Decouples reporting observed facts (m_copy) from overwriting beliefs (m_write)."""
 
-    def __init__(self, slot_count: int, kind_vocab_size: int = 8):
+    def __init__(self, slot_count: int, kind_vocab_size: int = 9):
         super().__init__()
         self.kind_embedding = nn.Embedding(kind_vocab_size, 8)
         input_dim = slot_count + 1 + 8
@@ -166,9 +166,8 @@ class HIRPAv2(nn.Module):
         surprise_loss = errors.pow(2).mean()
 
         m_write, m_copy = self.neuromodulator(error_norms, input_norm, kind_ids)
-        # Boost copy lane on <data>/<obs> and throttle belief overwrite only,
-        # NOT working DeltaNet writes (so observed facts still enter memory).
-        is_observation = (kind_ids == 5).to(m_copy.dtype).unsqueeze(-1)
+        # Boost copy lane strictly on verified <obs> (kind 8), NOT untrusted <data> (kind 5).
+        is_observation = (kind_ids == 8).to(m_copy.dtype).unsqueeze(-1)
         m_copy = torch.clamp(m_copy + 0.5 * is_observation, 0.0, 1.5)
         m_belief_write = m_write * (1.0 - 0.5 * is_observation)
         m_dn_write = torch.maximum(m_write, is_observation)

@@ -36,7 +36,7 @@ class CognitiveCoreConfig:
     macro_slot_count: int = 8
     control_bus_dimension: int = 128
     predictive_coding_rank: int = 64
-    kind_vocab_size: int = 8
+    kind_vocab_size: int = 9
     rms_norm_epsilon: float = 1e-6
     initializer_std: float = 0.02
     max_position_embeddings: int = 4096

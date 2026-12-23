@@ -43,7 +43,7 @@ def _softcap(logits: torch.Tensor, cap: float) -> torch.Tensor:
 class BeliefResonanceFortress(nn.Module):
     """Frozen-online delta-rule belief bank producing per-token Resonance shields."""
 
-    def __init__(self, model_dimension: int, belief_dimension: int = 64, kind_vocab_size: int = 8):
+    def __init__(self, model_dimension: int, belief_dimension: int = 64, kind_vocab_size: int = 9):
         super().__init__()
         self.model_dimension = model_dimension
         self.belief_dimension = belief_dimension
@@ -57,7 +57,8 @@ class BeliefResonanceFortress(nn.Module):
         # Separate learned voice channel (persistence != influence, independent of RMSNorm).
         self.belief_strength_logit = nn.Parameter(torch.tensor(0.0))
         self.confidence_scale = nn.Parameter(torch.tensor(6.0))
-        self.confidence_bias = nn.Parameter(torch.tensor(-2.0))
+        # Unit-normalized keys/values give ||v_hat|| <= 1.0, so center at 0.5.
+        self.confidence_bias = nn.Parameter(torch.tensor(-0.5))
         self.resonance_bias = nn.Parameter(torch.tensor(0.2))
         self.shield_gain = nn.Parameter(torch.tensor(4.0))
 
@@ -140,15 +141,14 @@ class BeliefResonanceFortress(nn.Module):
         retrieved, armed_exp, armed_conf = self._query_and_scan_expectations(keys)
 
         resonance = F.cosine_similarity(values.float(), armed_exp, dim=-1, eps=1e-6)
-        contradiction = armed_conf * torch.relu(self.resonance_bias - resonance)
+        # Smooth cosine dissimilarity avoids dead-zone ReLU stalls when words share bytes
+        # (e.g. "north" vs "south" sharing "o", "t", "h").
+        contradiction = armed_conf * (0.5 * (1.0 - resonance))
 
         trust = torch.sigmoid(self.trust_proj(self.kind_embedding(kind_ids))).squeeze(-1)
-        # Shield activates strictly when an armed belief is contradicted in a low-trust role.
         shield = torch.sigmoid(
-            self.shield_gain * (contradiction * (1.0 - trust.float()) - 0.25)
-        )
-        # Keep shield strictly zero when no belief is active so unrelated tokens / nonces pass freely.
-        shield = shield * (armed_conf > 0.05).float()
+            self.shield_gain * (contradiction * (1.0 - trust.float()) - self.resonance_bias)
+        ) * armed_conf
 
         belief_voice = F.softplus(self.belief_strength_logit)
         belief_residual = belief_voice * self.expectation_to_model(

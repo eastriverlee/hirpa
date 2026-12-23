@@ -57,12 +57,14 @@ class RoleTokenIDs:
             return 3
         if token_id == RoleTokenIDs.ACTION:
             return 4
-        if token_id in (RoleTokenIDs.DATA, RoleTokenIDs.OBS):
+        if token_id == RoleTokenIDs.DATA:
             return 5
         if token_id == RoleTokenIDs.SEARCH:
             return 6
         if token_id in (RoleTokenIDs.ABSTAIN, RoleTokenIDs.ANSWER):
             return 7
+        if token_id == RoleTokenIDs.OBS:
+            return 8
         return 0
 
 
@@ -204,13 +206,12 @@ def infer_kind_ids(token_ids: torch.Tensor) -> torch.Tensor:
     raw_kind = torch.where(token_ids == RoleTokenIDs.SPEECH, 2, raw_kind)
     raw_kind = torch.where(token_ids == RoleTokenIDs.THOUGHT, 3, raw_kind)
     raw_kind = torch.where(token_ids == RoleTokenIDs.ACTION, 4, raw_kind)
-    raw_kind = torch.where(
-        (token_ids == RoleTokenIDs.DATA) | (token_ids == RoleTokenIDs.OBS), 5, raw_kind
-    )
+    raw_kind = torch.where(token_ids == RoleTokenIDs.DATA, 5, raw_kind)
     raw_kind = torch.where(token_ids == RoleTokenIDs.SEARCH, 6, raw_kind)
     raw_kind = torch.where(
         (token_ids == RoleTokenIDs.ABSTAIN) | (token_ids == RoleTokenIDs.ANSWER), 7, raw_kind
     )
+    raw_kind = torch.where(token_ids == RoleTokenIDs.OBS, 8, raw_kind)
     if sequence_length == 0:
         return raw_kind
     positions = torch.arange(sequence_length, device=token_ids.device).unsqueeze(0).expand(
