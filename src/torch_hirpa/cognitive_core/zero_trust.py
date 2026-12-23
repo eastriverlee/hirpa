@@ -41,17 +41,22 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         config: CognitiveCoreConfig,
         mixer_loop_count: int = 1,
         gate_bias_init: float = -3.5,
+        anchored_floor: bool = False,
+        anchored_delta_init: float = -3.0,
     ):
         super().__init__()
         self.config = config
         self.mixer_loop_count = max(1, int(mixer_loop_count))
+        self.gate_bias_init = float(gate_bias_init)
+        self.anchored_floor = bool(anchored_floor)
 
         self.embedding = nn.Embedding(config.vocab_size, config.model_dimension)
+        raw_init = anchored_delta_init if self.anchored_floor else self.gate_bias_init
         self.write_gate_logits = nn.Parameter(
-            torch.full((config.kind_vocab_size, 1), gate_bias_init)
+            torch.full((config.kind_vocab_size, 1), raw_init)
         )
         self.trust_logits = nn.Parameter(
-            torch.full((config.kind_vocab_size, 1), gate_bias_init)
+            torch.full((config.kind_vocab_size, 1), raw_init)
         )
         self.trust_alpha_logit = nn.Parameter(torch.tensor(1.8))
 
@@ -77,9 +82,14 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
             if isinstance(module, nn.Linear) and module.bias is not None:
                 nn.init.zeros_(module.bias)
 
+    def _effective_logits(self, raw_logits: torch.Tensor) -> torch.Tensor:
+        if not self.anchored_floor:
+            return raw_logits
+        return self.gate_bias_init + F.softplus(raw_logits)
+
     def compute_role_doors(self, kind_ids: torch.Tensor) -> dict[str, torch.Tensor]:
-        write_gate = torch.sigmoid(self.write_gate_logits[kind_ids])
-        trust_logit = self.trust_logits[kind_ids]
+        write_gate = torch.sigmoid(self._effective_logits(self.write_gate_logits[kind_ids]))
+        trust_logit = self._effective_logits(self.trust_logits[kind_ids])
         trust = torch.sigmoid(trust_logit)
         alpha = F.softplus(self.trust_alpha_logit)
         source_log_bias = alpha * F.logsigmoid(trust_logit)

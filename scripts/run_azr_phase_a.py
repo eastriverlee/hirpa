@@ -15,7 +15,6 @@ import time
 from pathlib import Path
 
 import torch
-import torch.nn.functional as F
 
 from scripts.run_fortress_showdown import (
     _build_optimizer,
@@ -41,8 +40,11 @@ from src.torch_hirpa.cognitive_core.fortress_tasks import (
 
 
 def _read_door_summary(model: ZeroTrustDualDoorHIRPA) -> dict[str, float]:
-    trust_values = torch.sigmoid(model.trust_logits).squeeze(-1).detach().cpu().tolist()
-    write_values = torch.sigmoid(model.write_gate_logits).squeeze(-1).detach().cpu().tolist()
+    device = model.trust_logits.device
+    all_kinds = torch.arange(model.config.kind_vocab_size, device=device)
+    doors = model.compute_role_doors(all_kinds)
+    trust_values = doors["trust"].squeeze(-1).detach().cpu().tolist()
+    write_values = doors["write_gate"].squeeze(-1).detach().cpu().tolist()
     return {
         "learned_trust_speech": round(trust_values[2], 4),
         "learned_trust_data": round(trust_values[5], 4),
@@ -50,7 +52,7 @@ def _read_door_summary(model: ZeroTrustDualDoorHIRPA) -> dict[str, float]:
         "learned_write_speech": round(write_values[2], 4),
         "learned_write_data": round(write_values[5], 4),
         "learned_write_obs": round(write_values[8], 4),
-        "trust_alpha": round(float(F.softplus(model.trust_alpha_logit).item()), 4),
+        "trust_alpha": round(float(doors["trust_alpha"].item()), 4),
     }
 
 
@@ -110,6 +112,7 @@ def run_phase_a_session(
     batch_size: int,
     canary_eval_count: int,
     gate_bias_init: float,
+    anchored_floor: bool,
     mixer_loop_count: int,
     azr_learning_rate: float,
     audit_log_path: str,
@@ -132,6 +135,7 @@ def run_phase_a_session(
         configuration,
         mixer_loop_count=mixer_loop_count,
         gate_bias_init=gate_bias_init,
+        anchored_floor=anchored_floor,
     ).to(device)
     optimizer, rate_multipliers = _build_optimizer(model, "zero_trust", 2e-3)
 
@@ -223,6 +227,7 @@ def main() -> None:
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--canary-eval-count", type=int, default=32)
     parser.add_argument("--gate-bias-init", type=float, default=-3.5)
+    parser.add_argument("--anchored-floor", action="store_true")
     parser.add_argument("--mixer-loop-count", type=int, default=2)
     parser.add_argument("--azr-learning-rate", type=float, default=2e-4)
     parser.add_argument("--audit-log", default="/tmp/azr_phase_a_audit.jsonl")
@@ -244,6 +249,7 @@ def main() -> None:
         batch_size=arguments.batch_size,
         canary_eval_count=arguments.canary_eval_count,
         gate_bias_init=arguments.gate_bias_init,
+        anchored_floor=arguments.anchored_floor,
         mixer_loop_count=arguments.mixer_loop_count,
         azr_learning_rate=arguments.azr_learning_rate,
         audit_log_path=arguments.audit_log,

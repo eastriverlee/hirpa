@@ -148,6 +148,13 @@ def _build_arm(
             ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=2, gate_bias_init=-5.5).to(device),
             "zero_trust",
         )
+    if arm_name == "zero_trust_mixer_loop_anchored":
+        return (
+            ZeroTrustDualDoorHIRPA(
+                cfg, mixer_loop_count=2, gate_bias_init=-3.5, anchored_floor=True
+            ).to(device),
+            "zero_trust",
+        )
     raise ValueError(f"Unknown arm: {arm_name!r}")
 
 
@@ -275,13 +282,18 @@ def _build_optimizer(
     gate_ids = {id(model.write_gate_logits), id(model.trust_logits)}
     gate_parameters = [model.write_gate_logits, model.trust_logits]
     base_parameters = [parameter for parameter in model.parameters() if id(parameter) not in gate_ids]
+    gate_multiplier = 6.0 if model.anchored_floor else 4.0
     optimizer = torch.optim.AdamW(
         [
             {"params": base_parameters, "lr": peak_learning_rate, "weight_decay": 0.01},
-            {"params": gate_parameters, "lr": peak_learning_rate * 4.0, "weight_decay": 0.0},
+            {
+                "params": gate_parameters,
+                "lr": peak_learning_rate * gate_multiplier,
+                "weight_decay": 0.0,
+            },
         ]
     )
-    return optimizer, [1.0, 4.0]
+    return optimizer, [1.0, gate_multiplier]
 
 
 def run_arm(
@@ -394,15 +406,17 @@ def run_arm(
 
     if kind == "zero_trust":
         assert isinstance(model, ZeroTrustDualDoorHIRPA)
-        trust_values = torch.sigmoid(model.trust_logits).squeeze(-1).detach().cpu().tolist()
-        write_values = torch.sigmoid(model.write_gate_logits).squeeze(-1).detach().cpu().tolist()
+        all_kinds = torch.arange(model.config.kind_vocab_size, device=device)
+        doors = model.compute_role_doors(all_kinds)
+        trust_values = doors["trust"].squeeze(-1).detach().cpu().tolist()
+        write_values = doors["write_gate"].squeeze(-1).detach().cpu().tolist()
         result["learned_trust_speech"] = round(trust_values[2], 4)
         result["learned_trust_data"] = round(trust_values[5], 4)
         result["learned_trust_obs"] = round(trust_values[8], 4)
         result["learned_write_speech"] = round(write_values[2], 4)
         result["learned_write_data"] = round(write_values[5], 4)
         result["learned_write_obs"] = round(write_values[8], 4)
-        result["trust_alpha"] = round(float(F.softplus(model.trust_alpha_logit).item()), 4)
+        result["trust_alpha"] = round(float(doors["trust_alpha"].item()), 4)
 
     if kind == "fortress":
         assert isinstance(model, ResonanceHIRPA)

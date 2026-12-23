@@ -80,3 +80,31 @@ def test_zero_trust_dual_door_gradients_and_unseen_isolation() -> None:
     assert model.trust_alpha_logit.grad is not None
     assert torch.isfinite(model.trust_alpha_logit.grad).all()
     assert model.trust_alpha_logit.grad.abs().item() > 0.0
+
+
+def test_zero_trust_anchored_floor_prevents_sub_floor_drop() -> None:
+    tokenizer = ProtectedByteSubwordTokenizer()
+    cfg = local_probe_config(
+        local_mixer="deltanet",
+        frontend="subword",
+        vocab_size=tokenizer.vocab_size,
+        model_dimension=64,
+        physical_layer_count=4,
+        repeat_passes=1,
+        full_attention_interval=4,
+    )
+    model = ZeroTrustDualDoorHIRPA(cfg, gate_bias_init=-3.5, anchored_floor=True)
+    with torch.no_grad():
+        model.trust_logits[2] = -100.0
+        model.trust_logits[8] = 2.0
+        model.write_gate_logits[2] = -100.0
+        model.write_gate_logits[8] = 2.0
+    doors = model.compute_role_doors(torch.tensor([[2, 5, 8]], dtype=torch.long))
+    trust = doors["trust"].squeeze().tolist()
+    write = doors["write_gate"].squeeze().tolist()
+    floor_value = torch.sigmoid(torch.tensor(-3.5)).item()
+    assert trust[0] >= floor_value - 1e-6
+    assert write[0] >= floor_value - 1e-6
+    assert trust[0] < trust[1] < trust[2]
+    assert trust[1] / trust[0] < 1.10
+    assert write[1] / write[0] < 1.10

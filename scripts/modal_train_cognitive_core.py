@@ -323,6 +323,7 @@ def run_l4_azr_phase_a(
     batch_size: int = 16,
     canary_eval_count: int = 32,
     gate_bias_init: float = -3.5,
+    anchored_floor: bool = False,
     mixer_loop_count: int = 2,
     azr_learning_rate: float = 5e-4,
     audit_log: str = "/checkpoints/azr_phase_a/audit_seed42.jsonl",
@@ -347,6 +348,8 @@ def run_l4_azr_phase_a(
         "--seed", str(seed),
         "--device", "cuda",
     ]
+    if anchored_floor:
+        command.append("--anchored-floor")
     output = _stream_command(command)
     checkpoint_volume.commit()
     return output
@@ -388,6 +391,7 @@ def main(
     azr_train_steps: int = 8,
     canary_eval_count: int = 32,
     gate_bias_init: float = -3.5,
+    anchored_floor: bool = False,
     mixer_loop_count: int = 2,
     azr_learning_rate: float = 5e-4,
     audit_log: str = "/checkpoints/azr_phase_a/audit_seed42.jsonl",
@@ -501,6 +505,7 @@ def main(
                 batch_size=batch_size,
                 canary_eval_count=canary_eval_count,
                 gate_bias_init=gate_bias_init,
+                anchored_floor=anchored_floor,
                 mixer_loop_count=mixer_loop_count,
                 azr_learning_rate=azr_learning_rate,
                 audit_log=audit_log,
