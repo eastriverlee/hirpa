@@ -176,10 +176,12 @@ class SurprisalNativeHIRPA(nn.Module):
         close_mask = torch.zeros_like(valid_mask, dtype=torch.bool)
         if sequence_length <= 1:
             return close_mask
-        ema_prob = surprisal.new_full((batch_size, sequence_length), 0.1)
-        mean_ema = parallel_causal_ema(surprisal.unsqueeze(-1), ema_prob).squeeze(-1)
+        # Skip index 0 (dummy zero surprisal) so index 1 compares against (3.0, 1.0).
+        interior_surprisal = surprisal[:, 1:]
+        ema_prob = surprisal.new_full(interior_surprisal.shape, 0.1)
+        mean_ema = parallel_causal_ema(interior_surprisal.unsqueeze(-1), ema_prob).squeeze(-1)
         variance_ema = parallel_causal_ema(
-            (surprisal - mean_ema).square().unsqueeze(-1), ema_prob
+            (interior_surprisal - mean_ema).square().unsqueeze(-1), ema_prob
         ).squeeze(-1)
         prev_mean = torch.cat([surprisal.new_full((batch_size, 1), 3.0), mean_ema[:, :-1]], dim=1)
         prev_std = torch.cat(
@@ -187,13 +189,14 @@ class SurprisalNativeHIRPA(nn.Module):
             dim=1,
         )
         threshold = prev_mean + self.surprisal_margin * prev_std.clamp_min(0.25)
-        positions = torch.arange(sequence_length, device=surprisal.device).unsqueeze(0)
+        positions = torch.arange(1, sequence_length, device=surprisal.device).unsqueeze(0)
         fallback_close = (positions % self.max_chunk_len) == 0
         # Flush the open chunk whenever a new Signal role token arrives so the
         # deep core always sees the completed fact or query before responding.
-        is_role_boundary = token_ids >= RoleTokenIDs.NARRATION
-        close_mask = ((surprisal > threshold) | fallback_close | is_role_boundary) & valid_mask
-        close_mask[:, 0] = False
+        is_role_boundary = token_ids[:, 1:] >= RoleTokenIDs.NARRATION
+        close_mask[:, 1:] = (
+            (interior_surprisal > threshold) | fallback_close | is_role_boundary
+        ) & valid_mask[:, 1:]
         return close_mask
 
     def _pack_closed_chunks(

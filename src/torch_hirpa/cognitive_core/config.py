@@ -73,6 +73,35 @@ def hirpa_v2_full_config(
     )
 
 
+def sn_hirpa_full_config(vocab_size: int = 268) -> CognitiveCoreConfig:
+    """Tokenizer-free ~0.48B Surprisal-Native HIRPA preset (d_byte=512, d_core=1536)."""
+    return CognitiveCoreConfig(
+        model_dimension=1536,
+        ffn_dimension=4096,
+        physical_layer_count=16,
+        repeat_passes=2,
+        query_head_count=12,
+        kv_head_count=2,
+        head_dimension=128,
+        deltanet_gate_rank=192,
+        local_mixer="deltanet",
+        full_attention_interval=4,
+        hyper_connection_lanes=1,
+        pass_lora_rank=16,
+        final_logit_softcap=20.0,
+        tie_embeddings=True,
+        vocab_size=vocab_size,
+        frontend="subword",
+        byte_vocab_size=vocab_size,
+        byte_dimension=512,
+        byte_ffn_dimension=1536,
+        macro_slot_count=0,
+        control_bus_dimension=0,
+        predictive_coding_rank=0,
+        max_position_embeddings=8192,
+    )
+
+
 def path_b_dn_8x4_config(tie_embeddings: bool = True) -> CognitiveCoreConfig:
     return CognitiveCoreConfig(
         model_dimension=2048,

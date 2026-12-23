@@ -9,6 +9,7 @@ from src.torch_hirpa.cognitive_core import (
     RoleTokenIDs,
     SurprisalNativeHIRPA,
     local_probe_config,
+    sn_hirpa_full_config,
 )
 from src.torch_hirpa.cognitive_core.frontend import infer_kind_ids
 
@@ -159,4 +160,22 @@ def test_sn_hirpa_flushes_chunk_on_role_boundary() -> None:
     with torch.no_grad():
         diff = (model(tokens) - static_model(tokens)).abs().max().item()
     assert diff < 1e-6
+
+
+def test_sn_hirpa_full_preset_budget() -> None:
+    cfg = sn_hirpa_full_config()
+    with torch.device("meta"):
+        model = SurprisalNativeHIRPA(cfg)
+    total_params = model.parameter_count()
+    shell_params = (
+        sum(p.numel() for p in model.byte_embedding.parameters())
+        + sum(p.numel() for p in model.byte_encoder.parameters())
+        + sum(p.numel() for p in model.byte_decoder.parameters())
+        + sum(p.numel() for p in model.pc_norm.parameters())
+        + sum(p.numel() for p in model.decoder_norm.parameters())
+    )
+    assert 400_000_000 < total_params < 550_000_000, f"Unexpected SN-HIRPA params: {total_params}"
+    assert shell_params / total_params < 0.08, (
+        f"Byte shell too large: {shell_params} / {total_params}"
+    )
 
