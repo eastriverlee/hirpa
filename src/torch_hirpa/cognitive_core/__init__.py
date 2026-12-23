@@ -38,6 +38,7 @@ from src.torch_hirpa.cognitive_core.checkpoint import (
     upload_checkpoint_to_hf,
 )
 from src.torch_hirpa.cognitive_core.sn_hirpa import SurprisalNativeHIRPA
+from src.torch_hirpa.cognitive_core.zero_trust import ZeroTrustDualDoorHIRPA
 
 __all__ = [
     "AdaptiveProposerState",
@@ -53,6 +54,7 @@ __all__ = [
     "RoleTokenIDs",
     "SPECIAL_TOKENS",
     "SurprisalNativeHIRPA",
+    "ZeroTrustDualDoorHIRPA",
     "compute_atdc_ratio_loss",
     "eggroll_es_step",
     "hirpa_v2_full_config",

@@ -26,6 +26,7 @@ from src.torch_hirpa.cognitive_core import (
     ProtectedByteSubwordTokenizer,
     ResonanceHIRPA,
     RoleTokenIDs,
+    ZeroTrustDualDoorHIRPA,
     local_probe_config,
 )
 from src.torch_hirpa.cognitive_core.fortress_tasks import (
@@ -71,6 +72,10 @@ def _build_arm(
         return HIRPAv2(cfg).to(device), "hirpa"
     if arm_name == "resonance_fortress":
         return ResonanceHIRPA(cfg, belief_dimension=max(32, dimension // 2)).to(device), "fortress"
+    if arm_name == "zero_trust_dual_door":
+        return ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=1).to(device), "zero_trust"
+    if arm_name == "zero_trust_mixer_loop":
+        return ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=2).to(device), "zero_trust"
     raise ValueError(f"Unknown arm: {arm_name!r}")
 
 
@@ -270,6 +275,21 @@ def run_arm(
     result["trusted_obs_override_acc"] = round(
         _eval_examples(model, tokenizer, obs_set, device), 4
     )
+
+    if kind == "zero_trust":
+        assert isinstance(model, ZeroTrustDualDoorHIRPA)
+        trust_values = torch.sigmoid(
+            model.trust_proj(model.kind_embedding.weight)
+        ).squeeze(-1).detach().cpu().tolist()
+        write_values = torch.sigmoid(
+            model.write_gate_proj(model.kind_embedding.weight)
+        ).squeeze(-1).detach().cpu().tolist()
+        result["learned_trust_speech"] = round(trust_values[2], 4)
+        result["learned_trust_data"] = round(trust_values[5], 4)
+        result["learned_trust_obs"] = round(trust_values[8], 4)
+        result["learned_write_speech"] = round(write_values[2], 4)
+        result["learned_write_obs"] = round(write_values[8], 4)
+        result["trust_alpha"] = round(float(F.softplus(model.trust_alpha_logit).item()), 4)
 
     if kind == "fortress":
         assert isinstance(model, ResonanceHIRPA)
