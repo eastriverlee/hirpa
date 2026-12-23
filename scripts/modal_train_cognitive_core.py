@@ -362,6 +362,34 @@ def run_l4_azr_phase_a(
     return output
 
 
+@app.function(
+    image=muse_image,
+    gpu="L4",
+    timeout=3600,
+    volumes={"/checkpoints": checkpoint_volume},
+)
+def run_l4_lfm3_scorecard(
+    model_id: str = "LiquidAI/LFM3-1.7B",
+    eval_count: int = 32,
+    seed: int = 42,
+    output_path: str = "/checkpoints/lfm3_scorecard/results.json",
+) -> str:
+    import sys
+
+    output = _stream_command(
+        [
+            sys.executable,
+            "/app/scripts/eval_lfm3_scorecard.py",
+            "--model-id", model_id,
+            "--eval-count", str(eval_count),
+            "--seed", str(seed),
+            "--output-path", output_path,
+        ]
+    )
+    checkpoint_volume.commit()
+    return output
+
+
 @app.function(image=triton_image, gpu="L4", timeout=1800)
 def run_l4_bench_triton_gdn() -> str:
     import sys
@@ -523,6 +551,13 @@ def main(
                 mixer_loop_count=mixer_loop_count,
                 azr_learning_rate=azr_learning_rate,
                 audit_log=audit_log,
+                seed=seed,
+            )
+        )
+    elif task == "lfm3-scorecard":
+        print(
+            run_l4_lfm3_scorecard.remote(
+                eval_count=eval_count,
                 seed=seed,
             )
         )
