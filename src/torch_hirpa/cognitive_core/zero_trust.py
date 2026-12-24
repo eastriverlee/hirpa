@@ -73,6 +73,11 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
             ]
         )
         self.final_norm = RMSNorm(config.model_dimension, epsilon=config.rms_norm_epsilon)
+        self.lm_head: nn.Linear | None = (
+            None
+            if config.tie_embeddings
+            else nn.Linear(config.model_dimension, config.vocab_size, bias=False)
+        )
 
         self.apply(self._init_weights)
 
@@ -145,7 +150,12 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         return_aux: bool = False,
     ) -> torch.Tensor | tuple[torch.Tensor, dict[str, torch.Tensor]]:
         hidden, aux = self.forward_hidden(token_ids, kind_ids=kind_ids)
-        logits = _softcap(hidden @ self.embedding.weight.T, self.config.final_logit_softcap)
+        raw_logits = (
+            hidden @ self.embedding.weight.T
+            if self.lm_head is None
+            else self.lm_head(hidden)
+        )
+        logits = _softcap(raw_logits, self.config.final_logit_softcap)
         if not return_aux:
             return logits
         return logits, aux

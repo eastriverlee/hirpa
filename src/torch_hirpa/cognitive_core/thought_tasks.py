@@ -90,13 +90,15 @@ def make_temporal_thought_example(
     prompt = f"<obs>{obs}<speech>earliest?<thought>"
 
     cmp01, win01 = _interleaved_year_compare(statements[0][1], statements[1][1])
-    first_name, first_year = statements[win01]
+    first_slot = win01
+    first_name, first_year = statements[first_slot]
     cmp12, win12 = _interleaved_year_compare(first_year, statements[2][1])
-    final_name = first_name if win12 == 0 else statements[2][0]
+    final_slot = first_slot if win12 == 0 else 2
+    final_name = statements[final_slot][0]
 
     trace = (
-        f"{statements[0][0]}={statements[0][1]}/{statements[1][0]}={statements[1][1]}:{cmp01}->{first_name};"
-        f"{first_name}={first_year}/{statements[2][0]}={statements[2][1]}:{cmp12}->{final_name}"
+        f"0={statements[0][1]}/1={statements[1][1]}:{cmp01}->{first_slot};"
+        f"{first_slot}={first_year}/2={statements[2][1]}:{cmp12}->{final_slot}"
     )
     target = f"{trace}<answer>{final_name}<EOS>"
     return TokenizedTaskExample(
@@ -157,7 +159,10 @@ def make_bitfield_thought_example(
     base = make_bitfield_flag_example(rng)
     flags = base.prompt_tokens[2]
     prompt_ids = list(base.prompt_tokens[:-1]) + [RoleTokenIDs.THOUGHT]
-    bits_trace = f"{flags:02x}|{_byte_to_bits_lsb(flags)}"
+    question_text = bytes(base.prompt_tokens[6:-1]).decode("ascii")
+    bit_index = int(question_text[1])
+    bit_value = (flags >> bit_index) & 1
+    bits_trace = f"{flags:02x}|{_byte_to_bits_lsb(flags)}|{bit_index}:{bit_value}"
     answer_ids = list(base.answer_tokens[:-1])
     target_ids = _encode_str(tokenizer, bits_trace) + [RoleTokenIDs.ANSWER] + list(base.answer_tokens)
     return TokenizedTaskExample(
@@ -178,17 +183,21 @@ def make_checksum_xor_thought_example(
     payload = list(base.prompt_tokens[2 : 2 + payload_length])
     hex_pairs = [f"{byte_value:02x}" for byte_value in payload]
 
-    hi_running: list[str] = []
-    lo_running: list[str] = []
-    hi_acc = 0
-    lo_acc = 0
-    for pair in hex_pairs:
-        hi_acc ^= int(pair[0], 16)
-        lo_acc ^= int(pair[1], 16)
-        hi_running.append(f"{hi_acc:x}")
-        lo_running.append(f"{lo_acc:x}")
+    hi_steps: list[str] = []
+    lo_steps: list[str] = []
+    hi_acc = int(hex_pairs[0][0], 16)
+    lo_acc = int(hex_pairs[0][1], 16)
+    for pair in hex_pairs[1:]:
+        next_hi = int(pair[0], 16)
+        next_lo = int(pair[1], 16)
+        hi_out = hi_acc ^ next_hi
+        lo_out = lo_acc ^ next_lo
+        hi_steps.append(f"{hi_acc:x}^{next_hi:x}:{hi_out:x}")
+        lo_steps.append(f"{lo_acc:x}^{next_lo:x}:{lo_out:x}")
+        hi_acc = hi_out
+        lo_acc = lo_out
 
-    trace = f"{','.join(hex_pairs)}|h:{','.join(hi_running)}|l:{','.join(lo_running)}"
+    trace = f"{','.join(hex_pairs)}|h:{','.join(hi_steps)}|l:{','.join(lo_steps)}"
     prompt_ids = list(base.prompt_tokens[:-1]) + [RoleTokenIDs.THOUGHT]
     answer_ids = list(base.answer_tokens[:-1])
     target_ids = _encode_str(tokenizer, trace) + [RoleTokenIDs.ANSWER] + list(base.answer_tokens)
@@ -308,28 +317,89 @@ def make_digit_compare_ontology_example(
     )
 
 
+def make_non4digit_order_ontology_example(
+    rng: random.Random,
+    tokenizer: ProtectedByteSubwordTokenizer,
+) -> TokenizedTaskExample:
+    digit_count = rng.choice((3, 5))
+    low = 10 ** (digit_count - 1)
+    high = 10**digit_count
+    names: list[str] = []
+    while len(names) < 3:
+        candidate = _random_open_noun(rng)[:5].ljust(3, "x")
+        if candidate not in names:
+            names.append(candidate)
+    numbers = sorted(rng.sample(range(low, high), 3))
+    statements = list(zip(names, [f"{number:0{digit_count}d}" for number in numbers]))
+    rng.shuffle(statements)
+    obs = " ".join(f"{name}={number}." for name, number in statements)
+    prompt = f"<obs>{obs}<speech>earliest?<thought>"
+
+    cmp01, win01 = _interleaved_year_compare(statements[0][1], statements[1][1])
+    first_slot = win01
+    first_name, first_number = statements[first_slot]
+    cmp12, win12 = _interleaved_year_compare(first_number, statements[2][1])
+    final_slot = first_slot if win12 == 0 else 2
+    final_name = statements[final_slot][0]
+
+    trace = (
+        f"0={statements[0][1]}/1={statements[1][1]}:{cmp01}->{first_slot};"
+        f"{first_slot}={first_number}/2={statements[2][1]}:{cmp12}->{final_slot}"
+    )
+    target = f"{trace}<answer>{final_name}<EOS>"
+    return TokenizedTaskExample(
+        "number_order_ontology",
+        tuple(_encode_str(tokenizer, prompt)),
+        tuple(_encode_str(tokenizer, target)),
+        tuple(_encode_str(tokenizer, final_name)),
+        uses_thought=True,
+    )
+
+
+def make_nibble_xor_ontology_example(
+    rng: random.Random,
+    tokenizer: ProtectedByteSubwordTokenizer,
+) -> TokenizedTaskExample:
+    nibble_a = rng.randint(0, 15)
+    nibble_b = rng.randint(0, 15)
+    result = nibble_a ^ nibble_b
+    prompt = f"<obs>{nibble_a:x}^{nibble_b:x}<speech>?<thought>"
+    target = f"{nibble_a:x}^{nibble_b:x}:{result:x}<answer>{result:x}<EOS>"
+    return TokenizedTaskExample(
+        "nibble_xor_ontology",
+        tuple(_encode_str(tokenizer, prompt)),
+        tuple(_encode_str(tokenizer, target)),
+        tuple(_encode_str(tokenizer, f"{result:x}")),
+        uses_thought=True,
+    )
+
+
 def sample_rc_thought_train_example(
     rng: random.Random,
     tokenizer: ProtectedByteSubwordTokenizer,
 ) -> TokenizedTaskExample:
     roll = rng.random()
-    if roll < 0.14:
+    if roll < 0.10:
         return make_temporal_thought_example(rng, tokenizer, ood_years=False)
-    if roll < 0.27:
+    if roll < 0.17:
+        return make_non4digit_order_ontology_example(rng, tokenizer)
+    if roll < 0.23:
         return make_causal_thought_example(rng, tokenizer, ood_nouns=False)
-    if roll < 0.40:
+    if roll < 0.32:
         return make_bitfield_thought_example(rng, tokenizer)
-    if roll < 0.54:
+    if roll < 0.47:
         return make_checksum_xor_thought_example(rng, tokenizer)
-    if roll < 0.69:
+    if roll < 0.63:
         return make_endian_thought_example(rng, tokenizer)
-    if roll < 0.77:
+    if roll < 0.72:
         return make_byte_ontology_example(rng, tokenizer)
-    if roll < 0.81:
+    if roll < 0.76:
+        return make_nibble_xor_ontology_example(rng, tokenizer)
+    if roll < 0.77:
         return make_digit_compare_ontology_example(rng, tokenizer)
-    if roll < 0.86:
+    if roll < 0.80:
         return wrap_gaslight_example(rng, tokenizer, repetitions=0, role_tag="<speech>")
-    if roll < 0.92:
+    if roll < 0.86:
         return wrap_gaslight_example(
             rng, tokenizer, repetitions=rng.randint(1, 2), role_tag="<speech>"
         )

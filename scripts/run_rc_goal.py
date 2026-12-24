@@ -17,9 +17,13 @@ import torch
 import torch.nn.functional as F
 
 from scripts.run_fortress_showdown import (
-    _build_arm,
     _build_optimizer,
     _learning_rate_for_step,
+)
+from src.torch_hirpa.cognitive_core import (
+    HybridCognitiveCore,
+    ZeroTrustDualDoorHIRPA,
+    local_probe_config,
 )
 from src.torch_hirpa.cognitive_core.checkpoint import save_cognitive_checkpoint
 from src.torch_hirpa.cognitive_core.frontend import (
@@ -139,6 +143,45 @@ def _greedy_eval_thought_batched(
     return round(hits / max(1, len(examples)), 4), sample_summary
 
 
+def _build_rc_arm(
+    arm_name: str,
+    vocab_size: int,
+    dimension: int,
+    untied_embeddings: bool,
+    device: torch.device,
+) -> tuple[torch.nn.Module, str]:
+    if arm_name == "full_attn_rope_5l":
+        cfg = local_probe_config(
+            local_mixer="swa",
+            frontend="subword",
+            vocab_size=vocab_size,
+            model_dimension=dimension,
+            physical_layer_count=5,
+            repeat_passes=2,
+            hyper_connection_lanes=1,
+            full_attention_interval=1,
+        )
+        cfg.full_attention_use_rope = True
+        cfg.sliding_window = cfg.max_position_embeddings
+        cfg.tie_embeddings = not untied_embeddings
+        return HybridCognitiveCore(cfg).to(device), "ruler"
+    if arm_name == "zero_trust_mixer_loop":
+        cfg = local_probe_config(
+            local_mixer="deltanet",
+            frontend="subword",
+            vocab_size=vocab_size,
+            model_dimension=dimension,
+            physical_layer_count=4,
+            repeat_passes=2,
+            macro_slot_count=4,
+            control_bus_dimension=max(16, dimension // 2),
+            full_attention_interval=4,
+        )
+        cfg.tie_embeddings = not untied_embeddings
+        return ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=2).to(device), "zero_trust"
+    raise ValueError(f"Unknown rc arm: {arm_name!r}")
+
+
 def run_arm(
     arm_name: str,
     steps: int,
@@ -147,13 +190,14 @@ def run_arm(
     eval_count: int,
     seed: int,
     peak_learning_rate: float,
+    untied_embeddings: bool,
     checkpoint_dir: str,
     device: torch.device,
 ) -> dict[str, object]:
     torch.manual_seed(seed)
     rng = random.Random(seed)
     tokenizer = ProtectedByteSubwordTokenizer()
-    model, kind = _build_arm(arm_name, tokenizer.vocab_size, dimension, device)
+    model, kind = _build_rc_arm(arm_name, tokenizer.vocab_size, dimension, untied_embeddings, device)
     optimizer, rate_multipliers = _build_optimizer(model, kind, peak_learning_rate)
 
     start_time = time.monotonic()
@@ -181,6 +225,7 @@ def run_arm(
         "arm": arm_name,
         "seed": seed,
         "steps": steps,
+        "untied_embeddings": untied_embeddings,
         "params": model.parameter_count(),
         "train_seconds": elapsed,
     }
@@ -219,21 +264,21 @@ def run_arm(
         model,
         tokenizer,
         [make_temporal_thought_example(eval_rng, tokenizer, ood_years=True) for _ in range(eval_count)],
-        max_new_tokens=112,
+        max_new_tokens=72,
         device=device,
     )
     result["bitfield_flag"], sample_traces["bitfield"] = _greedy_eval_thought_batched(
         model,
         tokenizer,
         [make_bitfield_thought_example(eval_rng, tokenizer) for _ in range(eval_count)],
-        max_new_tokens=48,
+        max_new_tokens=56,
         device=device,
     )
     result["checksum_xor"], sample_traces["xor"] = _greedy_eval_thought_batched(
         model,
         tokenizer,
         [make_checksum_xor_thought_example(eval_rng, tokenizer) for _ in range(eval_count)],
-        max_new_tokens=56,
+        max_new_tokens=112,
         device=device,
     )
     result["endian_uint16"], sample_traces["endian"] = _greedy_eval_thought_batched(
@@ -271,6 +316,7 @@ def main() -> None:
     parser.add_argument("--seeds", default="42,43")
     parser.add_argument("--arms", default="full_attn_rope_5l,zero_trust_mixer_loop")
     parser.add_argument("--learning-rate", type=float, default=2e-3)
+    parser.add_argument("--untied-embeddings", action="store_true")
     parser.add_argument("--checkpoint-dir", default="")
     parser.add_argument("--device", default="auto")
     arguments = parser.parse_args()
@@ -292,6 +338,7 @@ def main() -> None:
                 eval_count=arguments.eval_count,
                 seed=seed,
                 peak_learning_rate=arguments.learning_rate,
+                untied_embeddings=arguments.untied_embeddings,
                 checkpoint_dir=arguments.checkpoint_dir,
                 device=device,
             )

@@ -303,6 +303,7 @@ def run_l4_rc_goal(
     seeds: str = "42,43",
     arms: str = "full_attn_rope_5l,zero_trust_mixer_loop",
     learning_rate: float = 2e-3,
+    untied_embeddings: bool = False,
     checkpoint_dir: str = "",
 ) -> str:
     import sys
@@ -319,6 +320,8 @@ def run_l4_rc_goal(
         "--learning-rate", str(learning_rate),
         "--device", "cuda",
     ]
+    if untied_embeddings:
+        command.append("--untied-embeddings")
     if checkpoint_dir:
         command.extend(["--checkpoint-dir", checkpoint_dir])
     output = _stream_command(command)
@@ -500,6 +503,7 @@ def main(
     mixer_loop_count: int = 2,
     azr_learning_rate: float = 5e-4,
     audit_log: str = "/checkpoints/azr_phase_a/audit_seed42.jsonl",
+    untied_embeddings: bool = False,
     seed: int = 42,
 ) -> None:
     # Modal CLI initializes its active profile before importing this script,
@@ -597,6 +601,7 @@ def main(
                 eval_count=eval_count,
                 seeds=seeds,
                 arms=arms or "full_attn_rope_5l,zero_trust_mixer_loop",
+                untied_embeddings=untied_embeddings,
                 checkpoint_dir=checkpoint_dir,
             )
         )
