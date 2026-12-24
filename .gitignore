@@ -35,6 +35,7 @@ Thumbs.db
 /data/*
 !/data/cjk_readings.tsv
 !/data/manifests/
+!/data/seeds/
 /out/
 /outputs/
 /checkpoints/
