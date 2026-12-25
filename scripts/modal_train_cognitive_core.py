@@ -295,6 +295,54 @@ def run_l4_byte_lm_showdown(
     timeout=5400,
     volumes={"/checkpoints": checkpoint_volume},
 )
+def run_l4_loop_pilot(
+    batch_jsonl_text: str,
+    arm: str = "slot_delta_3to1",
+    steps: int = 1200,
+    batch_size: int = 16,
+    dimension: int = 256,
+    mojo_mix_fraction: float = 0.35,
+    eval_count: int = 32,
+    seed: int = 42,
+    learning_rate: float = 2e-3,
+    checkpoint_dir: str = "",
+) -> dict[str, str]:
+    from pathlib import Path
+    import sys
+
+    batch_path = Path("/tmp/mojo_gen_batch.jsonl")
+    proposals_path = Path("/tmp/model_proposals.jsonl")
+    batch_path.write_text(batch_jsonl_text, encoding="utf-8")
+    command = [
+        sys.executable,
+        "/app/scripts/run_loop_pilot.py",
+        "--arm", arm,
+        "--mojo-batch", str(batch_path),
+        "--proposals-out", str(proposals_path),
+        "--steps", str(steps),
+        "--batch-size", str(batch_size),
+        "--dimension", str(dimension),
+        "--mojo-mix-fraction", str(mojo_mix_fraction),
+        "--eval-count", str(eval_count),
+        "--seed", str(seed),
+        "--learning-rate", str(learning_rate),
+        "--device", "cuda",
+    ]
+    if checkpoint_dir:
+        command.extend(["--checkpoint-dir", checkpoint_dir])
+    metrics = _stream_command(command)
+    proposals_text = proposals_path.read_text(encoding="utf-8") if proposals_path.exists() else ""
+    if checkpoint_dir:
+        checkpoint_volume.commit()
+    return {"metrics": metrics, "proposals": proposals_text}
+
+
+@app.function(
+    image=ablation_image,
+    gpu="L4",
+    timeout=5400,
+    volumes={"/checkpoints": checkpoint_volume},
+)
 def run_l4_rc_goal(
     steps: int = 2000,
     batch_size: int = 16,
@@ -304,6 +352,7 @@ def run_l4_rc_goal(
     arms: str = "full_attn_rope_5l,zero_trust_mixer_loop",
     learning_rate: float = 2e-3,
     untied_embeddings: bool = False,
+    gate_lr_multiplier: float = 0.0,
     checkpoint_dir: str = "",
 ) -> str:
     import sys
@@ -322,6 +371,8 @@ def run_l4_rc_goal(
     ]
     if untied_embeddings:
         command.append("--untied-embeddings")
+    if gate_lr_multiplier > 0.0:
+        command.extend(["--gate-lr-multiplier", str(gate_lr_multiplier)])
     if checkpoint_dir:
         command.extend(["--checkpoint-dir", checkpoint_dir])
     output = _stream_command(command)
@@ -504,6 +555,10 @@ def main(
     azr_learning_rate: float = 5e-4,
     audit_log: str = "/checkpoints/azr_phase_a/audit_seed42.jsonl",
     untied_embeddings: bool = False,
+    mojo_batch: str = "",
+    proposals_out: str = "data/loop/proposals.jsonl",
+    mojo_mix_fraction: float = 0.35,
+    gate_lr_multiplier: float = 0.0,
     seed: int = 42,
 ) -> None:
     # Modal CLI initializes its active profile before importing this script,
@@ -592,6 +647,25 @@ def main(
                 checkpoint_dir=checkpoint_dir or "/checkpoints/real_byte_showdown",
             )
         )
+    elif task == "loop-pilot":
+        from pathlib import Path
+
+        batch_text = Path(mojo_batch).read_text(encoding="utf-8")
+        payload = run_l4_loop_pilot.remote(
+            batch_jsonl_text=batch_text,
+            arm=arms or "slot_delta_3to1",
+            steps=steps,
+            batch_size=batch_size,
+            dimension=dimension,
+            mojo_mix_fraction=mojo_mix_fraction,
+            eval_count=eval_count,
+            seed=seed,
+            checkpoint_dir=checkpoint_dir,
+        )
+        print(payload["metrics"])
+        out_path = Path(proposals_out)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(payload["proposals"], encoding="utf-8")
     elif task == "rc-goal":
         print(
             run_l4_rc_goal.remote(
@@ -602,6 +676,7 @@ def main(
                 seeds=seeds,
                 arms=arms or "full_attn_rope_5l,zero_trust_mixer_loop",
                 untied_embeddings=untied_embeddings,
+                gate_lr_multiplier=gate_lr_multiplier,
                 checkpoint_dir=checkpoint_dir,
             )
         )
