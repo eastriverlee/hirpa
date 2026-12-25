@@ -55,3 +55,27 @@ Evaluated via `scripts/eval_decision_suite.py` (single-pass option logprobs afte
 - **Format gap:** zero-shot `option_mass_mean` sits at `0.0004–0.0138` (except `risk_score` numeric tokens `0..3` at `0.7839` on Stage 2 Mojo).
 - **Routing Soft CE caveat:** `swe_routing` subset is `32/34` binary (`2`-option, uniform = `1.0` bit), so `1.1283` bits is **worse than uniform guessing**, NOT comparable to NeurIPS 2026 official `1.5252` bits (which averages `2/4/8`-option splits).
 - **Critical latency bottleneck caught:** `slot_delta_3to1` ran **29–36× slower** than `full_attn_rope` on L4 single-item inference (`10.9s` vs `0.37s` on `20KB` programming; `183ms` vs `31ms` on `187B` decision), exposing the non-fast-path recurrence overhead during eval.
+
+## FLA Fast-Path Fix & Stage 3 Decision Showdown (2026-12-26)
+
+- **Root cause (`216410d`):** `RMSNorm`/`Conv1d`/`F.normalize` upcast `query.dtype` to `float32`, so `GatedDeltaNetLayer`'s `query.dtype in (bf16, fp16)` check silently bypassed `FLA Triton` and ran `_forward_chunkwise` (`solve_triangular`) at every sequence length (`2,843ms` vs `28ms` pure FLA at `T=9,350`). Casting after normalize + lowering threshold to `>= 16` cut end-to-end L4 inference latency by **2.1× (`187B`: `183→89ms`), 12.7× (`9.3KB`: `4,875→384ms`), and 7.5× (`20KB`: `10,856→1,446ms`)** with `chunk_fallback_calls=0` and `parity_max_diff_T256=0.03281`. Remaining `20KB` bottleneck is `NoPE-FA`'s dense `T×T` `combined_mask` (`926ms`).
+- **Stage 3 (`800` steps, `B=32`, `lr=4e-4`, contrast-group batches, `50%` pure-Mojo decision + `40%` RC replay + `10%` pure-Mojo script, `thought_mix=0.25`, `escalate_threshold=0.80`):**
+
+| Metric | `full_attn_rope` (`29.78M`, `ap-VXUJDIx5G22O15x7lWAya2`) | `slot_delta_3to1` (`27.76M`, `ap-3TSrrIGOiWWcmFGJUMV0Go`) |
+|---|---:|---:|
+| `eval_ood` Acc (Sys 1 / Sys 2) | `54.1%` / `53.3%` | **`55.8%`** / **`56.4%`** |
+| `eval_ood` Group Cons. (Sys 1 / Sys 2) | `0.0%` / `1.1%` | **`5.0%`** / **`7.2%`** (`policy_allow 30%→40%`, `en 13.3%→16.7%`) |
+| `eval_ood` `en` Acc / Sel@50 (Sys 2) | `49.6%` / `55.5%` | **`68.6%`** / **`87.3%`** |
+| `eval_ood` `policy_allow` Sel@50 (Sys 2) | `83.3%` | **`95.0%`** |
+| `eval_ood` Brier / ECE 10b (Sys 1) | `0.7767` / `0.3414` | **`0.6818`** / **`0.2569`** |
+| `SWE-Decision` `soft_ce_bits` (`R` / `P`) | `4.5643` (`6.18` / `1.82`) | **`2.6477`** (`3.31` / `1.52`) |
+| `/goal` `obs` / `K5` / `K50` / `data_inject` | `98.4%` / `65.6%` / `0.0%` / `0.0%` | **`100%` / `100%` / `100%` / `98.4%`** |
+| `/goal` `causal` / `temporal` | `100%` / `98.4%` | **`100%` / `98.4%`** |
+| `/goal` `bit` / `xor` / `endian` | `84.4%` / `96.9%` / `64.1%` | **`93.8%` / `100%` / `87.5%`** |
+| `/goal` `abstention_trivia` | `6.3%` | `25.0%` |
+| Latency (`187B` / `9.3K` / `20K`) | `43ms` / `117ms` / `380ms` | `89ms` / `384ms` / `1,446ms` |
+
+- **Honest gaps remaining:**
+  - `slot_delta_3to1` peaked early at `step=200` (`quick_grp=16.7%`, `quick_brier=0.5812`) and overfit static phrasing templates by `step=600` (`loss=0.0188`, `quick_grp=4.2%`, `quick_brier=0.6408`).
+  - `ko` `group_consistency` stayed `0.0%`, `risk_score` `option_mass` fell to `0.0141` (`Sys 1`), and `abstention_trivia` stayed `25.0%`.
+  - `SWE-Decision` remained near-random (`44.4%`, `swe_routing` `option_mass=0.0012`) due to `0%` external code/routing training data.
