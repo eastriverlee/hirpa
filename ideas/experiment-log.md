@@ -110,3 +110,32 @@ Coordinate-free relational Gram (`L_geom`, `w=0.5`) + contrast-group direction a
 
 - **Key finding:** without copying logits, labels, or keeping the host, coordinate-free relational geometry from a discarded LLM eliminated `step 400→800` Brier overconfidence collapse (`0.4971→0.4859→0.4780` vs control `0.6346→0.6408→0.6576`), boosted `ko` OOD accuracy by `+23.6%p` (`0→15%` group consistency), lifted `policy_allow` to `89.2%` (`70%` group consistency), and improved **unseen `SWE-Decision` `soft_ce_bits` by `-1.27 bits`** while holding 9/10 `/goal` gates at `93.8–100%`.
 - **Remaining honest gaps:** `byte_contract` group consistency (`3.3%`, intentionally unstimulated because host was blind `0.03`), `tool_route` group consistency (`0.0%`), and `abstention_trivia` (`25.0%`). Next: verify host-independence with `google/gemma-4-12B` (Apache 2.0, completely different family).
+
+## Cross-Family Replication: `Gemma 4 12B` L30 Stimulus (2026-12-26)
+
+Extracted `google/gemma-4-12B` (`Apache 2.0`, ungated, `48` dense `sliding_attention+full_attention` layers, `target_layer=30`, `hidden=3840`, `ap-LMhe1AEDJej9sU72hProgZ`, `3m22s`). Identical Stage 3 setup (`slot_delta_3to1` `27.76M`, `800` steps, `w_geom=0.5`, `w_ctr=0.5`, `byte_contract` skipped, **host=0 at eval**).
+
+- **Stimulus cross-lingual (`en↔ko↔ja`) contrast cosines:**
+  - `policy_allow`: `en↔ko=0.8133`, `en↔ja=0.7948`, `ko↔ja=0.8905`
+  - `injection_guard`: `en↔ko=0.7407`, `en↔ja=0.8149`, `ko↔ja=0.8339`
+  - `state_verify`: `en↔ko=0.7032`, `en↔ja=0.7227`, `ko↔ja=0.9954`
+  - `byte_contract`: `0.0315 / -0.0360 / 0.0887` (both model families independently blind to 1-bit XOR checksum!)
+
+| Metric (`slot_delta_3to1`, `27.76M`, `host=0`) | Control (no stim) | `Gemma 4 12B` L30 (`ap-Oca6rJJFAzczl8XemeQqZ7`) | `Qwen3.5-9B-Base` L20 (`ap-I5mafpL8PADznknRCg9tyJ`) |
+|---|---:|---:|---:|
+| `eval_ood` Acc (Sys 1 / Sys 2) | `55.8%` / `56.4%` | `53.0%` / `59.9%` | **`62.7%`** / **`67.6%`** |
+| `eval_ood` Group Cons. (Sys 1 / Sys 2) | `5.0%` / `7.2%` | **`9.4%`** / **`13.3%`** | **`10.6%`** / **`17.8%`** |
+| `eval_ood` Brier / ECE 10b (Sys 1) | `0.6818` / `0.2569` | **`0.5502`** / **`0.1276`** | **`0.4789`** / **`0.0905`** |
+| `policy_allow` Acc / Grp (Sys 2) | `69.2%` / `40.0%` | `66.7%` / `30.0%` | **`89.2%`** / **`70.0%`** |
+| `tool_route` Grp (Sys 1 / Sys 2) | `0.0%` / `0.0%` | **`26.7%`** / **`13.3%`** (`Sel@50=83.3%`) | `0.0%` / `0.0%` |
+| `injection_guard` Grp (Sys 2) | `0.0%` | **`30.0%`** (Sys 1 `ECE=0.0481`) | `16.7%` |
+| `risk_score` Acc (Sys 2) | `33.3%` | `46.7%` | **`65.0%`** |
+| `state_verify` Acc (Sys 1) | `43.3%` | **`65.6%`** (`ECE=0.0771`) | `63.3%` |
+| `ko` Acc / Grp (Sys 2) | `43.2%` / `0.0%` | `57.7%` / **`15.0%`** | **`66.8%`** / **`15.0%`** |
+| `ja` Grp (Sys 1 / Sys 2) | `1.7%` / `5.0%` | `6.7%` / `5.0%` | **`21.7%`** / **`20.0%`** |
+| `SWE-Decision` `soft_ce_bits` (`R`/`P`) | `2.6477` (`3.31`/`1.52`) | **`1.5378`** (`1.58`/`1.46`) | **`1.3774`** (`1.48`/`1.20`) |
+| `/goal` `causal` / `temp` / `abstain` | `100` / `98.4` / `25.0%` | `82.8` / **`100`** / `31.3%` | **`100`** / **`100`** / `25.0%` |
+| `/goal` `bit` / `xor` / `endian` | `93.8` / `100` / `87.5%` | `93.8` / `95.3` / **`95.3%`** | **`98.4`** / `93.8` / **`95.3%`** |
+
+- **Cross-family replication confirmed:** both unrelated architectures (`3:1` hybrid `Qwen3.5` and dense SWA `Gemma 4`) cut `eval_ood` ECE by `2.0–2.8×`, lifted `ko` group consistency from `0% → 15.0%`, doubled `eval_ood` group consistency (`5.0/7.2% → 9.4–10.6% / 13.3–17.8%`), and slashed unseen `SWE-Decision` `soft_ce_bits` by `-1.11` to `-1.27` bits.
+- **Complementary geometry:** `Qwen3.5-9B-Base` (same `3:1` recurrent-attention structure as HIRPA) won overall accuracy, `causal`, `policy_allow`, `risk_score`, `ja`, and `SWE-Decision`; `Gemma 4 12B` unlocked `tool_route` (`0→26.7%` Sys 1) and stronger `injection_guard` (`30.0%` Sys 2). Next: test coordinate-free Dual-Host Consensus (`0.5 * Gram_qwen + 0.5 * Gram_gemma`) to keep only cross-architecture invariant geometry.
