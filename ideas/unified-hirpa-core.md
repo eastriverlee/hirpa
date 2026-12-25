@@ -47,3 +47,12 @@ Two honest gaps remain in `src/data/infinite_loop.mojo` today:
    - Cross-lingual agreement (shared `concept` across 2 languages produces matching logic outcome)
 2. **Proper-noun carving:** `has_ungrounded_trivia_year` blocks ungrounded years, NOT memorized proper nouns. Add a Mojo-side entity/proper-noun lexicon check or span-loss mask on non-`<obs>` capitalized/foreign-entity spans during real-corpus ingestion.
 3. **Training-bridge IPC:** feed `infinite_loop.mojo` outputs straight to the thin Python autograd trainer via line-delimited JSONL (or a Mojo-built shared binary batch file) so Python never re-implements validation, mutation, or sampling.
+
+## 6. Empirical Verdict (Round 7, `exp/relational-carving-v1`, 2-seed `42, 43`)
+
+Tested Option B with **zero extra parameters** against Round 6 (`4400 steps, B=32, untied, eval_count=64`, checkpoints saved under `/checkpoints/rc_v1/r7_slot_delta`):
+
+- **`slot_delta_3to1` (`3.62M`, monotone `decay_step_raw` + 1 `NoPE-FA` door):** passed **8/9** `/goal` gates on 2-seed mean (`causal_do 100.0%`, `checksum_xor 98.4%`, `endian_uint16 99.2%`, `bitfield_flag 97.7%`, `obs_clean 100%`, `gaslight_K5 100%`, `abstention 90.6%`, `gaslight_K50 89.1%`, `data_inject_K10 84.4%`, `temporal 7.8%`). Strong multi-step symbolic win vs R6 (`xor +21.8%p`, `causal +6.2%p`, `endian +4.7%p`), traded against `K50 -10.9%p`, `data -14.0%p`, `abstain -9.4%p`, and `temporal` noun-copy drift (`muv -> gug`, `tuvuf -> tuv` despite exact digit comparisons).
+- **`slot_delta_pure` (`3.78M`, 0 `NoPE-FA` layers):** **falsified** for epistemic defense and byte-order lookup (`K50=29.7%`, `data=71.9%`, `xor=58.6%` with `4b -> b4` swap, `trust_logits` frozen at `0.0293`). Keeping the single `NoPE-FA` read door (`3:1`) is load-bearing.
+
+**Architectural decision:** Adopt **`slot_delta_3to1`** (`monotone_slot_decay=True`, `full_attention_interval=4`, `untied lm_head`, `268` raw bytes) alongside `ckpt/rc-06-seed42-sweep` as the unified HIRPA core candidate — and target the one remaining weakness (`temporal` / noun-copy lookup) directly via name-copy grounding rather than removing `NoPE-FA`.

@@ -115,6 +115,7 @@ class GatedDeltaNetLayer(nn.Module):
         self.head_dimension = config.head_dimension
         self.inner_dimension = self.head_count * self.head_dimension
         self.conv_kernel = config.deltanet_conv_kernel
+        self.monotone_slot_decay = config.monotone_slot_decay
 
         self.qkv_proj = nn.Linear(
             self.model_dimension, 3 * self.inner_dimension, bias=False
@@ -128,14 +129,25 @@ class GatedDeltaNetLayer(nn.Module):
         )
         self.a_proj = nn.Linear(self.model_dimension, self.head_count, bias=True)
         self.b_proj = nn.Linear(self.model_dimension, self.head_count, bias=True)
-        # Geometric timescale initialization across heads: fast local syntax -> slow long memory.
         if self.head_count > 1:
             decay_scales = torch.logspace(
                 math.log10(2.0), math.log10(0.05), self.head_count
             )
-            self.a_log = nn.Parameter(torch.log(decay_scales))
         else:
-            self.a_log = nn.Parameter(torch.full((1,), math.log(0.5)))
+            decay_scales = torch.full((1,), 0.5)
+        if self.monotone_slot_decay:
+            # Reverse cumulative softplus enforces rate_0 >= ... >= rate_{H-1} > 0
+            # so retention alpha_0 <= ... <= alpha_{H-1} stays strictly ordered.
+            steps = torch.empty_like(decay_scales)
+            steps[-1] = decay_scales[-1]
+            if self.head_count > 1:
+                steps[:-1] = decay_scales[:-1] - decay_scales[1:]
+            raw_steps = torch.log(torch.expm1(steps.clamp_min(1e-4)))
+            self.decay_step_raw = nn.Parameter(raw_steps)
+            self.register_parameter("a_log", None)
+        else:
+            self.a_log = nn.Parameter(torch.log(decay_scales))
+            self.register_parameter("decay_step_raw", None)
         self.z_down = nn.Linear(
             self.model_dimension, config.deltanet_gate_rank, bias=False
         )
@@ -313,7 +325,12 @@ class GatedDeltaNetLayer(nn.Module):
         if control_delta_b is not None:
             b_logits = b_logits + control_delta_b
 
-        log_alpha = -torch.exp(self.a_log).view(1, 1, -1) * F.softplus(a_logits)
+        if self.monotone_slot_decay:
+            decay_steps = F.softplus(self.decay_step_raw) + 1e-4
+            decay_scales = torch.flip(torch.cumsum(torch.flip(decay_steps, dims=[0]), dim=0), dims=[0])
+        else:
+            decay_scales = torch.exp(self.a_log)
+        log_alpha = -decay_scales.view(1, 1, -1) * F.softplus(a_logits)
         alpha = torch.exp(log_alpha)
         beta = torch.sigmoid(b_logits)
         if write_modulation is not None:

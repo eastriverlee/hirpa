@@ -20,6 +20,7 @@ class CognitiveCoreConfig:
     head_dimension: int = 128
     deltanet_gate_rank: int = 192
     deltanet_conv_kernel: int = 4
+    monotone_slot_decay: bool = False
     sliding_window: int = 2048
     rope_theta: float = 500_000.0
     local_mixer: MixerKind = "deltanet"

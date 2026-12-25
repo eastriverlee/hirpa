@@ -179,6 +179,36 @@ def _build_rc_arm(
         )
         cfg.tie_embeddings = not untied_embeddings
         return ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=2).to(device), "zero_trust"
+    if arm_name == "slot_delta_3to1":
+        cfg = local_probe_config(
+            local_mixer="deltanet",
+            frontend="subword",
+            vocab_size=vocab_size,
+            model_dimension=dimension,
+            physical_layer_count=4,
+            repeat_passes=2,
+            macro_slot_count=4,
+            control_bus_dimension=max(16, dimension // 2),
+            full_attention_interval=4,
+        )
+        cfg.monotone_slot_decay = True
+        cfg.tie_embeddings = not untied_embeddings
+        return ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=2).to(device), "zero_trust"
+    if arm_name == "slot_delta_pure":
+        cfg = local_probe_config(
+            local_mixer="deltanet",
+            frontend="subword",
+            vocab_size=vocab_size,
+            model_dimension=dimension,
+            physical_layer_count=4,
+            repeat_passes=2,
+            macro_slot_count=4,
+            control_bus_dimension=max(16, dimension // 2),
+            full_attention_interval=0,
+        )
+        cfg.monotone_slot_decay = True
+        cfg.tie_embeddings = not untied_embeddings
+        return ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=2).to(device), "zero_trust"
     raise ValueError(f"Unknown rc arm: {arm_name!r}")
 
 
@@ -300,6 +330,15 @@ def run_arm(
         result["write_sp_th_da_ob"] = [
             round(write_values[index], 4) for index in (2, 3, 5, 8)
         ]
+        if model.config.monotone_slot_decay:
+            slot_rates = []
+            for block in model.blocks:
+                raw = getattr(block.mixer, "decay_step_raw", None)
+                if raw is not None:
+                    steps_t = F.softplus(raw.detach()) + 1e-4
+                    rates = torch.flip(torch.cumsum(torch.flip(steps_t, dims=[0]), dim=0), dims=[0])
+                    slot_rates.append([round(float(value), 4) for value in rates.cpu().tolist()])
+            result["slot_decay_rates"] = slot_rates
 
     if checkpoint_dir:
         target_dir = Path(checkpoint_dir) / f"{arm_name}_seed{seed}"
