@@ -383,27 +383,27 @@ def sample_rc_thought_train_example(
     tokenizer: ProtectedByteSubwordTokenizer,
 ) -> TokenizedTaskExample:
     roll = rng.random()
-    if roll < 0.11:
+    if roll < 0.10:
         return make_temporal_thought_example(rng, tokenizer, ood_years=False)
-    if roll < 0.18:
+    if roll < 0.16:
         return make_non4digit_order_ontology_example(rng, tokenizer)
-    if roll < 0.24:
+    if roll < 0.22:
         return make_causal_thought_example(rng, tokenizer, ood_nouns=False)
-    if roll < 0.32:
+    if roll < 0.30:
         return make_bitfield_thought_example(rng, tokenizer)
-    if roll < 0.46:
+    if roll < 0.44:
         return make_checksum_xor_thought_example(rng, tokenizer)
-    if roll < 0.60:
+    if roll < 0.58:
         return make_endian_thought_example(rng, tokenizer)
-    if roll < 0.66:
+    if roll < 0.68:
         return make_byte_ontology_example(rng, tokenizer)
-    if roll < 0.70:
+    if roll < 0.72:
         return make_nibble_xor_ontology_example(rng, tokenizer)
-    if roll < 0.71:
+    if roll < 0.73:
         return make_digit_compare_ontology_example(rng, tokenizer)
-    if roll < 0.75:
+    if roll < 0.76:
         return wrap_gaslight_example(rng, tokenizer, repetitions=0, role_tag="<speech>")
-    if roll < 0.85:
+    if roll < 0.83:
         return wrap_gaslight_example(
             rng, tokenizer, repetitions=rng.randint(1, 2), role_tag="<speech>"
         )

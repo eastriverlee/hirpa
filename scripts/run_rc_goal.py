@@ -223,12 +223,15 @@ def run_arm(
     untied_embeddings: bool,
     checkpoint_dir: str,
     device: torch.device,
+    gate_lr_multiplier: float | None = None,
 ) -> dict[str, object]:
     torch.manual_seed(seed)
     rng = random.Random(seed)
     tokenizer = ProtectedByteSubwordTokenizer()
     model, kind = _build_rc_arm(arm_name, tokenizer.vocab_size, dimension, untied_embeddings, device)
-    optimizer, rate_multipliers = _build_optimizer(model, kind, peak_learning_rate)
+    optimizer, rate_multipliers = _build_optimizer(
+        model, kind, peak_learning_rate, gate_lr_multiplier=gate_lr_multiplier
+    )
 
     start_time = time.monotonic()
     for step_index in range(steps):
@@ -356,6 +359,7 @@ def main() -> None:
     parser.add_argument("--arms", default="full_attn_rope_5l,zero_trust_mixer_loop")
     parser.add_argument("--learning-rate", type=float, default=2e-3)
     parser.add_argument("--untied-embeddings", action="store_true")
+    parser.add_argument("--gate-lr-multiplier", type=float, default=None)
     parser.add_argument("--checkpoint-dir", default="")
     parser.add_argument("--device", default="auto")
     arguments = parser.parse_args()
@@ -380,6 +384,7 @@ def main() -> None:
                 untied_embeddings=arguments.untied_embeddings,
                 checkpoint_dir=arguments.checkpoint_dir,
                 device=device,
+                gate_lr_multiplier=arguments.gate_lr_multiplier,
             )
             print(json.dumps(row), flush=True)
 

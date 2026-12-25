@@ -273,7 +273,10 @@ def _learning_rate_for_step(
 
 
 def _build_optimizer(
-    model: torch.nn.Module, kind: str, peak_learning_rate: float
+    model: torch.nn.Module,
+    kind: str,
+    peak_learning_rate: float,
+    gate_lr_multiplier: float | None = None,
 ) -> tuple[torch.optim.AdamW, list[float]]:
     if kind != "zero_trust":
         optimizer = torch.optim.AdamW(model.parameters(), lr=peak_learning_rate, weight_decay=0.01)
@@ -282,7 +285,11 @@ def _build_optimizer(
     gate_ids = {id(model.write_gate_logits), id(model.trust_logits)}
     gate_parameters = [model.write_gate_logits, model.trust_logits]
     base_parameters = [parameter for parameter in model.parameters() if id(parameter) not in gate_ids]
-    gate_multiplier = 6.0 if model.anchored_floor else 4.0
+    gate_multiplier = (
+        float(gate_lr_multiplier)
+        if gate_lr_multiplier is not None
+        else (6.0 if model.anchored_floor else 4.0)
+    )
     optimizer = torch.optim.AdamW(
         [
             {"params": base_parameters, "lr": peak_learning_rate, "weight_decay": 0.01},
