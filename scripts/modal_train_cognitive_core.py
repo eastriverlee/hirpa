@@ -624,6 +624,71 @@ def run_l4_decision_eval(
     return _stream_command(command)
 
 
+@app.function(
+    image=triton_image,
+    gpu="L4",
+    timeout=3600,
+    volumes={"/checkpoints": checkpoint_volume},
+)
+def run_l4_decision_stage3(
+    decision_train_text: str,
+    decision_ood_text: str,
+    mojo_train_text: str,
+    swe_eval_text: str,
+    arm: str = "slot_delta_3to1",
+    init_checkpoint_dir: str = "",
+    checkpoint_dir: str = "/checkpoints/decision_s3_v1",
+    dimension: int = 512,
+    hirpa_layers: int = 8,
+    steps: int = 800,
+    batch_size: int = 32,
+    micro_batch_size: int = 8,
+    learning_rate: float = 4e-4,
+    thought_mix: float = 0.25,
+    escalate_threshold: float = 0.80,
+    eval_count: int = 64,
+    seed: int = 42,
+) -> str:
+    from pathlib import Path
+    import sys
+
+    work_dir = Path("/tmp/decision_stage3")
+    work_dir.mkdir(parents=True, exist_ok=True)
+    decision_train_path = work_dir / "train.jsonl"
+    decision_ood_path = work_dir / "eval_ood.jsonl"
+    mojo_train_path = work_dir / "pure_mojo_train.jsonl"
+    swe_eval_path = work_dir / "swe_decision_test_eval.jsonl"
+    decision_train_path.write_text(decision_train_text, encoding="utf-8")
+    decision_ood_path.write_text(decision_ood_text, encoding="utf-8")
+    mojo_train_path.write_text(mojo_train_text, encoding="utf-8")
+    swe_eval_path.write_text(swe_eval_text, encoding="utf-8")
+    command = [
+        sys.executable,
+        "/app/scripts/run_decision_stage3.py",
+        "--arm", arm,
+        "--init-checkpoint-dir", init_checkpoint_dir,
+        "--decision-train", str(decision_train_path),
+        "--decision-ood", str(decision_ood_path),
+        "--mojo-train", str(mojo_train_path),
+        "--swe-eval", str(swe_eval_path),
+        "--dimension", str(dimension),
+        "--hirpa-layers", str(hirpa_layers),
+        "--steps", str(steps),
+        "--batch-size", str(batch_size),
+        "--micro-batch-size", str(micro_batch_size),
+        "--learning-rate", str(learning_rate),
+        "--thought-mix", str(thought_mix),
+        "--escalate-threshold", str(escalate_threshold),
+        "--eval-count", str(eval_count),
+        "--seed", str(seed),
+        "--checkpoint-dir", checkpoint_dir,
+        "--device", "cuda",
+    ]
+    output = _stream_command(command)
+    checkpoint_volume.commit()
+    return output
+
+
 @app.local_entrypoint()
 def main(
     task: str = "ablation",
@@ -817,6 +882,28 @@ def main(
         out_path = Path(proposals_out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(payload["proposals"], encoding="utf-8")
+    elif task == "decision-stage3":
+        from pathlib import Path
+
+        print(
+            run_l4_decision_stage3.remote(
+                decision_train_text=Path("data/decision/train.jsonl").read_text(encoding="utf-8"),
+                decision_ood_text=Path("data/decision/eval_ood.jsonl").read_text(encoding="utf-8"),
+                mojo_train_text=Path("data/loop/pure_mojo_train.jsonl").read_text(encoding="utf-8"),
+                swe_eval_text=Path("data/decision/swe_decision_test_eval.jsonl").read_text(encoding="utf-8"),
+                arm=arms or "slot_delta_3to1",
+                init_checkpoint_dir=resume_stage1_dir,
+                checkpoint_dir=checkpoint_dir or "/checkpoints/decision_s3_v1",
+                dimension=dimension,
+                steps=steps,
+                batch_size=batch_size,
+                micro_batch_size=micro_batch_size,
+                learning_rate=stage1_lr,
+                escalate_threshold=escalate_threshold,
+                eval_count=eval_count,
+                seed=seed,
+            )
+        )
     elif task == "decision-eval":
         from pathlib import Path
 
