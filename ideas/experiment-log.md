@@ -31,7 +31,27 @@ Leak-free Mojo split (`scripts/export_pure_split.mojo`): `402` train anchors, `9
 |---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `full_attn_rope` (`ap-06LHU81ZcLNMobhRPoZdc7`) | `29.78M` | `2400+800` | `98.4%` | `26.6%` | `0.0%` | `0.0%` | `93.8%` | `92.2%` | **`95.3%`** | **`87.5%`** | **`75.0%`** | **`56.3%`** | `3.4021` (@400, overfit `4.43` @800) |
 | **`slot_delta_3to1`** (`ap-BUBcCzHE8aF9pzMhWTmyhS` + `ap-LyipAM02W7ORE35nZgJ5mP`) | **`27.76M`** | `1600+300` | **`100%`** | **`100%`** | **`98.4%`** | **`93.8%`** | **`93.8%`** | **`100%`** | `70.3%` | `51.6%` | `0.0%` | `0.0%` | **`3.3854`** (@300, still dropping) |
+| **`slot_delta_3to1` + grad S1** (`ap-iuv7JM0aO0MOHIc3qizU9C`, S1 only) | **`27.76M`** | `1600+1600` | **`100%`** | **`100%`** | **`100%`** | **`100%`** | **`100%`** | **`100%`** | **`100%`** | **`100%`** | **`76.6%`** | **`92.2%`** | `graduated_at=0` (`write_data=0.0225`, `trust_data=0.0368`) |
+| **`slot_delta_3to1` + pure-Mojo 12K** (`ap-iuv7JM0aO0MOHIc3qizU9C`, S2) | **`27.76M`** | `3200+600` | **`100%`** | **`100%`** | **`100%`** | `89.1%` | `31.3%` | **`100%`** | **`98.4%`** | `90.6%` | `60.9%` | `81.3%` | **`3.2737`** (@600, `mojo_bpb=1.1743`) |
 
-- **What scaled:** `slot_delta_3to1` kept near-perfect epistemic defense (`K50=98.4%`, `data=93.8%`, `causal=100%`, `obs=100%`) after Stage 2 multilingual adaptation, while `29.8M` RoPE TF stayed at `K50=0.0%`, `data=0.0%`.
-- **9/9 confirmation of `<data>` door law:** stopping Stage 1 at `1600` steps left `write_data=0.0282`, `trust_data=0.0332` (`<data>` unopened), explaining `xor/endian=0%` while `temporal` jumped `6.3% -> 70.3%` in Stage 2.
-- **Honest data wall:** `402` seeds (~36 sentences/lang) cannot teach fluent 11-language prose to either `27.8M` or `29.8M` — both emitted gibberish/repetition and leaked `bit_ops` mutation syntax into natural causal prompts (`ko` HIRPA, `ja` RoPE TF).
+- **What scaled:** `slot_delta_3to1` kept near-perfect epistemic defense (`K50=98.4-100%`, `causal=100%`, `obs=100%`) after Stage 2 multilingual adaptation, while `29.8M` RoPE TF stayed at `K50=0.0%`, `data=0.0%`.
+- **9/9 confirmation of `<data>` door law:** stopping Stage 1 at `1600` steps left `write_data=0.0282`, `trust_data=0.0332` (`<data>` unopened), explaining `xor/endian=0%` while `temporal` jumped `6.3% -> 70.3%` in Stage 2. Adding `1600` S1 graduation steps pushed `write_data` down to `0.0225` / `trust_data=0.0368`, hitting **`96.88%` mean across all 10 gates** (`8/10` at `100%`, `endian=92.2%`, `xor=76.6%`).
+- **Stage 2 interference (`pure_mojo_28m_v1`):** mixing `35%` direct `<speech>...<answer>` pure-Mojo rows (`12,000` clean rows after fixing `chr()` UTF-8 double-encoding in `prompt_variants.mojo` and double-wrap in `verifiable_tasks.mojo`) dropped unseen Helium `heldout_bpb` to **`3.2737`** (still declining at step `600`, beating `full_attn_rope` peak `3.4021` by `-0.128`) and unseen `mojo_bpb` to **`1.1743`** (`de/hi=100%`, `es=83.3%`, `ar=50%`, `zh=46.7%`, `fr=42.3%`, `ko=30%`, `ja=29.2%`, `en=22.6%`, `ru=10%`, `sw=8.3%`; clean `ko/fr/ja/hi` samples). However, Stage 1 replay fell from `55%` to `45%` and `<speech><answer>` format collided with `abstention_trivia` (`100% -> 31.3%`) plus softened byte gates (`xor 76.6 -> 60.9%`, `endian 92.2 -> 81.3%`).
+- **Honest data wall:** `402` seeds (~36 sentences/lang) cannot teach fluent 11-language prose to either `27.8M` or `29.8M` — both emitted gibberish/repetition on open-ended Helium prose (`ko/zh/ja/ar/hi/sw` held-out samples).
+
+## Zero-Shot Decision Model & `SWE-Decision` Baselines (2026-12-26)
+
+Evaluated via `scripts/eval_decision_suite.py` (single-pass option logprobs after `<answer>`, zero extra heads). `eval_ood.jsonl` (`660` items, `180` contrast groups, `6` roles, `en/ko/ja`, `118–520B`); `swe_decision_test_eval.jsonl` (`54` eval-only rows: `34` routing `3.5–16KB`, `20` programming `13.6–24KB` across `10` distinct ProgramBench programs).
+
+| Suite | Model | Acc | Group Cons. | Brier | ECE (10b) | Sel@50 | Opt Mass | Soft CE (bits) | Target ECE (15b) | Latency |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `eval_ood` (`660`) | `full_attn_rope` (`29.8M`, `ap-BSclHSzH8FnRLxTu6FLleE`) | `46.4%` | `0.0%` | `0.7540` | `0.2430` | `56.7%` | `0.0138` | — | — | `31.4 ms` |
+| `eval_ood` (`660`) | `slot_delta_3to1` S1 grad (`27.8M`, `ap-pm5zV4EeL77e1Ja3Qb4Giu`) | `44.4%` | `0.0%` | `0.7217` | `0.2310` | `60.6%` | `0.0004` | — | — | `193.4 ms` |
+| `eval_ood` (`660`) | `slot_delta_3to1` S2 Mojo (`27.8M`, `ap-C2Ug7lZ10K3kmyTIw5Nler`) | `44.2%` | `0.0%` | **`0.6786`** | **`0.1852`** | `56.7%` | **`0.1436`** | — | — | `182.6 ms` |
+| `SWE-Decision` (`54`) | `full_attn_rope` (`29.8M`, `ap-Fjns7tW6QjI8YRQPppzlxo`) | `51.9%` | — | `0.6971` | `0.2956` | `55.6%` | `0.0088` | `1.5537` (`R:1.81, P:1.12`) | `0.3094` | `223.2 ms` (`R:134, P:374`) |
+| `SWE-Decision` (`54`) | `slot_delta_3to1` S2 Mojo (`27.8M`, `ap-qZ4y8Thk5lYlCyCwzFmA90`) | `37.0%` | — | **`0.5685`** | **`0.2262`** | `55.6%` | `0.0057` | **`1.1389`** (`R:1.13, P:1.16`) | **`0.1617`** | `7,090.3 ms` (`R:4875, P:10856`) |
+
+- **Contrast groups exposed chance illusion:** both `policy_allow` and `byte_contract` have `3:1` `N:Y` balance, so predicting `N` constantly hits `75%` item accuracy while scoring **`0.0%` (`0/180`) group consistency**.
+- **Format gap:** zero-shot `option_mass_mean` sits at `0.0004–0.0138` (except `risk_score` numeric tokens `0..3` at `0.7839` on Stage 2 Mojo).
+- **Routing Soft CE caveat:** `swe_routing` subset is `32/34` binary (`2`-option, uniform = `1.0` bit), so `1.1283` bits is **worse than uniform guessing**, NOT comparable to NeurIPS 2026 official `1.5252` bits (which averages `2/4/8`-option splits).
+- **Critical latency bottleneck caught:** `slot_delta_3to1` ran **29–36× slower** than `full_attn_rope` on L4 single-item inference (`10.9s` vs `0.37s` on `20KB` programming; `183ms` vs `31ms` on `187B` decision), exposing the non-fast-path recurrence overhead during eval.

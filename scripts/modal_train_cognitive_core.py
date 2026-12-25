@@ -304,6 +304,8 @@ def run_l4_pure_25m(
     train_anchors_text: str,
     train_mutations_text: str,
     heldout_text: str,
+    mojo_train_text: str = "",
+    mojo_heldout_text: str = "",
     arm: str = "slot_delta_3to1",
     dimension: int = 512,
     hirpa_layers: int = 8,
@@ -317,6 +319,7 @@ def run_l4_pure_25m(
     stage2_lr: float = 4e-4,
     checkpoint_dir: str = "",
     resume_stage1_dir: str = "",
+    graduate_extra_steps: int = 0,
 ) -> str:
     from pathlib import Path
     import sys
@@ -326,6 +329,10 @@ def run_l4_pure_25m(
     (split_dir / "pure_train_anchors.jsonl").write_text(train_anchors_text, encoding="utf-8")
     (split_dir / "pure_train_mutations.jsonl").write_text(train_mutations_text, encoding="utf-8")
     (split_dir / "pure_heldout.jsonl").write_text(heldout_text, encoding="utf-8")
+    if mojo_train_text:
+        (split_dir / "pure_mojo_train.jsonl").write_text(mojo_train_text, encoding="utf-8")
+    if mojo_heldout_text:
+        (split_dir / "pure_mojo_heldout.jsonl").write_text(mojo_heldout_text, encoding="utf-8")
     command = [
         sys.executable,
         "/app/scripts/run_25m_pure_pilot.py",
@@ -347,6 +354,8 @@ def run_l4_pure_25m(
         command.extend(["--checkpoint-dir", checkpoint_dir])
     if resume_stage1_dir:
         command.extend(["--resume-stage1-dir", resume_stage1_dir])
+    if graduate_extra_steps > 0:
+        command.extend(["--graduate-extra-steps", str(graduate_extra_steps)])
     output = _stream_command(command)
     if checkpoint_dir:
         checkpoint_volume.commit()
@@ -578,6 +587,43 @@ def run_l4_bench_triton_gdn() -> str:
     return _stream_command([sys.executable, "/app/scripts/bench_triton_gdn.py"])
 
 
+@app.function(
+    image=triton_image,
+    gpu="L4",
+    timeout=1800,
+    volumes={"/checkpoints": checkpoint_volume},
+)
+def run_l4_decision_eval(
+    suite_jsonl_text: str,
+    arm: str = "slot_delta_3to1",
+    checkpoint_dir: str = "",
+    dimension: int = 512,
+    hirpa_layers: int = 8,
+    escalate_threshold: float = 0.0,
+    max_thought_tokens: int = 48,
+    limit: int = 0,
+) -> str:
+    from pathlib import Path
+    import sys
+
+    suite_path = Path("/tmp/decision_eval_suite.jsonl")
+    suite_path.write_text(suite_jsonl_text, encoding="utf-8")
+    command = [
+        sys.executable,
+        "/app/scripts/eval_decision_suite.py",
+        "--suite", str(suite_path),
+        "--arm", arm,
+        "--checkpoint", checkpoint_dir,
+        "--dimension", str(dimension),
+        "--hirpa-layers", str(hirpa_layers),
+        "--escalate-threshold", str(escalate_threshold),
+        "--max-thought-tokens", str(max_thought_tokens),
+        "--limit", str(limit),
+        "--device", "cuda",
+    ]
+    return _stream_command(command)
+
+
 @app.local_entrypoint()
 def main(
     task: str = "ablation",
@@ -626,6 +672,9 @@ def main(
     stage1_lr: float = 1.0e-3,
     micro_batch_size: int = 8,
     resume_stage1_dir: str = "",
+    graduate_extra_steps: int = 0,
+    include_mojo_corpus: bool = False,
+    escalate_threshold: float = 0.0,
     seed: int = 42,
 ) -> None:
     # Modal CLI initializes its active profile before importing this script,
@@ -718,11 +767,23 @@ def main(
         from pathlib import Path
 
         split_dir = Path("data/loop")
+        mojo_train_text = (
+            (split_dir / "pure_mojo_train.jsonl").read_text(encoding="utf-8")
+            if include_mojo_corpus
+            else ""
+        )
+        mojo_heldout_text = (
+            (split_dir / "pure_mojo_heldout.jsonl").read_text(encoding="utf-8")
+            if include_mojo_corpus
+            else ""
+        )
         print(
             run_l4_pure_25m.remote(
                 train_anchors_text=(split_dir / "pure_train_anchors.jsonl").read_text(encoding="utf-8"),
                 train_mutations_text=(split_dir / "pure_train_mutations.jsonl").read_text(encoding="utf-8"),
                 heldout_text=(split_dir / "pure_heldout.jsonl").read_text(encoding="utf-8"),
+                mojo_train_text=mojo_train_text,
+                mojo_heldout_text=mojo_heldout_text,
                 arm=arms or "slot_delta_3to1",
                 dimension=dimension,
                 stage1_steps=steps,
@@ -734,6 +795,7 @@ def main(
                 stage1_lr=stage1_lr,
                 checkpoint_dir=checkpoint_dir,
                 resume_stage1_dir=resume_stage1_dir,
+                graduate_extra_steps=graduate_extra_steps,
             )
         )
     elif task == "loop-pilot":
@@ -755,6 +817,19 @@ def main(
         out_path = Path(proposals_out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(payload["proposals"], encoding="utf-8")
+    elif task == "decision-eval":
+        from pathlib import Path
+
+        print(
+            run_l4_decision_eval.remote(
+                suite_jsonl_text=Path(suite).read_text(encoding="utf-8"),
+                arm=arms or "slot_delta_3to1",
+                checkpoint_dir=checkpoint_dir,
+                dimension=dimension,
+                escalate_threshold=escalate_threshold,
+                limit=eval_count,
+            )
+        )
     elif task == "rc-goal":
         print(
             run_l4_rc_goal.remote(
