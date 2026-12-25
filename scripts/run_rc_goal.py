@@ -294,7 +294,7 @@ def run_arm(
         model,
         tokenizer,
         [make_temporal_thought_example(eval_rng, tokenizer, ood_years=True) for _ in range(eval_count)],
-        max_new_tokens=72,
+        max_new_tokens=128,
         device=device,
     )
     result["bitfield_flag"], sample_traces["bitfield"] = _greedy_eval_thought_batched(

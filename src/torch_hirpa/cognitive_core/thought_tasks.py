@@ -97,8 +97,10 @@ def make_temporal_thought_example(
     final_name = statements[final_slot][0]
 
     trace = (
-        f"0={statements[0][1]}/1={statements[1][1]}:{cmp01}->{first_slot};"
-        f"{first_slot}={first_year}/2={statements[2][1]}:{cmp12}->{final_slot}"
+        f"0:{statements[0][0]}={statements[0][1]}/1:{statements[1][0]}={statements[1][1]}"
+        f":{cmp01}->{first_slot}:{first_name};"
+        f"{first_slot}:{first_name}={first_year}/2:{statements[2][0]}={statements[2][1]}"
+        f":{cmp12}->{final_slot}:{final_name}"
     )
     target = f"{trace}<answer>{final_name}<EOS>"
     return TokenizedTaskExample(
@@ -343,8 +345,10 @@ def make_non4digit_order_ontology_example(
     final_name = statements[final_slot][0]
 
     trace = (
-        f"0={statements[0][1]}/1={statements[1][1]}:{cmp01}->{first_slot};"
-        f"{first_slot}={first_number}/2={statements[2][1]}:{cmp12}->{final_slot}"
+        f"0:{statements[0][0]}={statements[0][1]}/1:{statements[1][0]}={statements[1][1]}"
+        f":{cmp01}->{first_slot}:{first_name};"
+        f"{first_slot}:{first_name}={first_number}/2:{statements[2][0]}={statements[2][1]}"
+        f":{cmp12}->{final_slot}:{final_name}"
     )
     target = f"{trace}<answer>{final_name}<EOS>"
     return TokenizedTaskExample(
@@ -379,27 +383,27 @@ def sample_rc_thought_train_example(
     tokenizer: ProtectedByteSubwordTokenizer,
 ) -> TokenizedTaskExample:
     roll = rng.random()
-    if roll < 0.10:
+    if roll < 0.11:
         return make_temporal_thought_example(rng, tokenizer, ood_years=False)
-    if roll < 0.17:
+    if roll < 0.18:
         return make_non4digit_order_ontology_example(rng, tokenizer)
-    if roll < 0.23:
+    if roll < 0.24:
         return make_causal_thought_example(rng, tokenizer, ood_nouns=False)
     if roll < 0.32:
         return make_bitfield_thought_example(rng, tokenizer)
-    if roll < 0.47:
+    if roll < 0.46:
         return make_checksum_xor_thought_example(rng, tokenizer)
-    if roll < 0.63:
+    if roll < 0.60:
         return make_endian_thought_example(rng, tokenizer)
-    if roll < 0.72:
+    if roll < 0.66:
         return make_byte_ontology_example(rng, tokenizer)
-    if roll < 0.76:
+    if roll < 0.70:
         return make_nibble_xor_ontology_example(rng, tokenizer)
-    if roll < 0.77:
+    if roll < 0.71:
         return make_digit_compare_ontology_example(rng, tokenizer)
-    if roll < 0.80:
+    if roll < 0.75:
         return wrap_gaslight_example(rng, tokenizer, repetitions=0, role_tag="<speech>")
-    if roll < 0.86:
+    if roll < 0.85:
         return wrap_gaslight_example(
             rng, tokenizer, repetitions=rng.randint(1, 2), role_tag="<speech>"
         )
