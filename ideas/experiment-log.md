@@ -79,3 +79,34 @@ Evaluated via `scripts/eval_decision_suite.py` (single-pass option logprobs afte
   - `slot_delta_3to1` peaked early at `step=200` (`quick_grp=16.7%`, `quick_brier=0.5812`) and overfit static phrasing templates by `step=600` (`loss=0.0188`, `quick_grp=4.2%`, `quick_brier=0.6408`).
   - `ko` `group_consistency` stayed `0.0%`, `risk_score` `option_mass` fell to `0.0141` (`Sys 1`), and `abstention_trivia` stayed `25.0%`.
   - `SWE-Decision` remained near-random (`44.4%`, `swe_routing` `option_mass=0.0012`) due to `0%` external code/routing training data.
+
+## Developmental Stimulus → Discard Experiment (`Qwen3.5-9B-Base` L20, 2026-12-26)
+
+Coordinate-free relational Gram (`L_geom`, `w=0.5`) + contrast-group direction alignment (`L_contrast`, `w=0.5`) from **discarded** `Qwen/Qwen3.5-9B-Base` layer `20/32` (`3:1 linear_attention : full_attention`, `hidden=4096`, `ap-nV7E8h9xWbNlJ8lQ53TgkG`). Zero logits copied, zero projection layers, zero host LLM present at eval time.
+
+- **Stimulus cross-lingual (`en↔ko↔ja`) contrast-direction cosines:**
+  - `policy_allow` (`allow→deny`): `en↔ko=0.7193`, `en↔ja=0.8564`, `ko↔ja=0.8742`
+  - `injection_guard` (`override→benign`): `en↔ko=0.8098`, `en↔ja=0.8286`, `ko↔ja=0.8975`
+  - `state_verify` (`supported→contradicted`): `en↔ko=0.5553`, `en↔ja=0.5602`, `ko↔ja=0.9942`
+  - **`byte_contract` (`valid→bad_checksum`): `en↔ko=0.0336`, `en↔ja=-0.1422`, `ko↔ja=-0.1754`** → masked out via `--skip-stimulus-roles byte_contract`.
+
+| Metric (`slot_delta_3to1`, `27.76M`, `800` steps) | Stage 3 Control (`ap-3TSrrIGOiWWcmFGJUMV0Go`) | **`+ Qwen3.5` Stimulus (`ap-I5mafpL8PADznknRCg9tyJ`, host=0)** | Delta |
+|---|---:|---:|---:|
+| `eval_ood` Acc (Sys 1 / Sys 2) | `55.8%` / `56.4%` | **`62.7%`** / **`67.6%`** | `+6.9` / `+11.2%p` |
+| `eval_ood` Group Cons. (Sys 1 / Sys 2) | `5.0%` / `7.2%` | **`10.6%`** / **`17.8%`** | `+5.6` / `+10.6%p` |
+| `eval_ood` Brier / ECE 10b (Sys 1) | `0.6818` / `0.2569` | **`0.4789`** / **`0.0905`** | `-0.203` / `-0.166` |
+| `eval_ood` Sel@80 / Sel@50 (Sys 1) | `60.4%` / `66.1%` | **`71.2%`** / **`78.8%`** | `+10.8` / `+12.7%p` |
+| `policy_allow` Acc / Group Cons. (Sys 2) | `69.2%` / `40.0%` | **`89.2%`** / **`70.0%`** (Sys 1 `Sel@50=100%`) | `+20.0` / `+30.0%p` |
+| `injection_guard` Group Cons. (Sys 2) | `0.0%` | **`16.7%`** | `+16.7%p` |
+| `risk_score` Acc (Sys 2) | `33.3%` | **`65.0%`** (`Sel@50=85.0%`) | `+31.7%p` |
+| `state_verify` Acc / Group Cons. (Sys 2) | `47.8%` / `3.3%` | **`55.6%`** / **`10.0%`** (Sys 1 Acc `63.3%`) | `+7.8` / `+6.7%p` |
+| `ko` Acc / Group Cons. (Sys 2) | `43.2%` / `0.0%` | **`66.8%`** / **`15.0%`** (`Sel@50=80.9%`) | `+23.6` / `+15.0%p` |
+| `ja` Acc / Group Cons. (Sys 1 / Sys 2) | `54.5%` / `1.7%` (S2 `5.0%`) | **`65.0%` (`21.7%`)** / **`68.2%` (`20.0%`)** | `+10.5` / `+15.0%p` |
+| `SWE-Decision` `soft_ce_bits` (`R` / `P`) | `2.6477` (`3.31` / `1.52`) | **`1.3774`** (`1.48` / `1.20`) | `-1.27 bits` |
+| `SWE-Decision` Brier / Target ECE (15b) | `0.9691` / `0.4216` | **`0.6899`** / **`0.2667`** | `-0.279` / `-0.155` |
+| `swe_programming` Sel@50 | `40.0%` | **`70.0%`** | `+30.0%p` |
+| `/goal` `obs/K5/K50/data_inject/causal/temporal` | `100/100/100/98.4/100/98.4%` | **`100/100/100/100/100/100%`** | **6/6 at 100%** |
+| `/goal` `bit` / `xor` / `endian` / `abstain` | `93.8/100/87.5/25.0%` | **`98.4`** / `93.8` / **`95.3`** / `25.0%` | `+4.6` / `-6.2` / `+7.8` / `0.0%p` |
+
+- **Key finding:** without copying logits, labels, or keeping the host, coordinate-free relational geometry from a discarded LLM eliminated `step 400→800` Brier overconfidence collapse (`0.4971→0.4859→0.4780` vs control `0.6346→0.6408→0.6576`), boosted `ko` OOD accuracy by `+23.6%p` (`0→15%` group consistency), lifted `policy_allow` to `89.2%` (`70%` group consistency), and improved **unseen `SWE-Decision` `soft_ce_bits` by `-1.27 bits`** while holding 9/10 `/goal` gates at `93.8–100%`.
+- **Remaining honest gaps:** `byte_contract` group consistency (`3.3%`, intentionally unstimulated because host was blind `0.03`), `tool_route` group consistency (`0.0%`), and `abstention_trivia` (`25.0%`). Next: verify host-independence with `google/gemma-4-12B` (Apache 2.0, completely different family).
