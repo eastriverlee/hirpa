@@ -1114,10 +1114,9 @@ fn generate_cjk_count_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
-    var mixed_text = String("Count the kanji in: ") + word + String(" — how many?")
-    var cjk_count = count_cjk_ideographs(mixed_text)
+    var cjk_count = count_cjk_ideographs(word)
     var question = (
-        String("How many CJK characters are in '") + mixed_text
+        String("How many CJK characters are in '") + word
         + String("'? Answer with a number only.")
     )
     return VerifiableExample(question, String(cjk_count))

@@ -92,13 +92,19 @@ struct PromptVariant(Copyable, Movable):
         self.answer_template = take.answer_template^
 
 
+fn _append_bytes(mut buffer: List[UInt8], text: String):
+    var raw = text.as_bytes()
+    for index in range(len(raw)):
+        buffer.append(raw[index])
+
+
 fn _substitute_all(
     text: String, placeholder: String, replacement: String
 ) -> String:
     var text_bytes = text.as_bytes()
     var placeholder_bytes = placeholder.as_bytes()
     var placeholder_length = len(placeholder_bytes)
-    var result = String("")
+    var buffer = List[UInt8]()
     var offset = 0
     while offset < len(text_bytes):
         if offset + placeholder_length <= len(text_bytes):
@@ -108,12 +114,12 @@ fn _substitute_all(
                     matches = False
                     break
             if matches:
-                result += replacement
+                _append_bytes(buffer, replacement)
                 offset += placeholder_length
                 continue
-        result += chr(Int(text_bytes[offset]))
+        buffer.append(text_bytes[offset])
         offset += 1
-    return result
+    return String(unsafe_from_utf8=Span(buffer))
 
 
 fn _fill_korean_particles(text: String) -> String:
@@ -127,7 +133,7 @@ fn _fill_korean_particles(text: String) -> String:
     var wa_gwa_bytes = String("{과와}").as_bytes()
     var marker_length = len(eun_neun_bytes)
 
-    var result = String("")
+    var buffer = List[UInt8]()
     var offset = 0
     while offset < length:
         if offset + marker_length <= length:
@@ -146,24 +152,28 @@ fn _fill_korean_particles(text: String) -> String:
                 if byte_at_offset != wa_gwa_bytes[inner_offset]:
                     is_wa_gwa = False
             if is_eun_neun:
-                result += eun_neun(result)
+                var so_far = String(unsafe_from_utf8=Span(buffer))
+                _append_bytes(buffer, eun_neun(so_far))
                 offset += marker_length
                 continue
             if is_i_ga:
-                result += i_ga(result)
+                var so_far = String(unsafe_from_utf8=Span(buffer))
+                _append_bytes(buffer, i_ga(so_far))
                 offset += marker_length
                 continue
             if is_eul_reul:
-                result += eul_reul(result)
+                var so_far = String(unsafe_from_utf8=Span(buffer))
+                _append_bytes(buffer, eul_reul(so_far))
                 offset += marker_length
                 continue
             if is_wa_gwa:
-                result += wa_gwa(result)
+                var so_far = String(unsafe_from_utf8=Span(buffer))
+                _append_bytes(buffer, wa_gwa(so_far))
                 offset += marker_length
                 continue
-        result += chr(Int(text_bytes[offset]))
+        buffer.append(text_bytes[offset])
         offset += 1
-    return result
+    return String(unsafe_from_utf8=Span(buffer))
 
 
 fn fill_binary_variant(

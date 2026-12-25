@@ -221,6 +221,40 @@ def _generate_samples_batched(
     return samples
 
 
+def _read_data_door(model: torch.nn.Module, device: torch.device) -> tuple[float, float]:
+    all_kinds = torch.arange(model.config.kind_vocab_size, device=device)
+    doors = model.compute_role_doors(all_kinds)
+    trust_data = float(doors["trust"][5].item())
+    write_data = float(doors["write_gate"][5].item())
+    return write_data, trust_data
+
+
+def _eval_direct_exact_by_lang(
+    model: torch.nn.Module,
+    heldout_by_lang: dict[str, list[TokenizedTaskExample]],
+    device: torch.device,
+) -> dict[str, float]:
+    model.eval()
+    acc_by_lang: dict[str, float] = {}
+    with torch.no_grad():
+        for lang in sorted(heldout_by_lang.keys()):
+            items = heldout_by_lang[lang]
+            if not items:
+                continue
+            hits = 0
+            for start in range(0, len(items), 16):
+                chunk = items[start : start + 16]
+                input_ids, target_ids, loss_mask = _pad_batch_min_length(chunk, device, min_length=0)
+                with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+                    preds = model(input_ids).argmax(dim=-1)
+                for row_index in range(len(chunk)):
+                    mask = loss_mask[row_index]
+                    hits += int((preds[row_index][mask] == target_ids[row_index][mask]).all().item())
+            acc_by_lang[lang] = round(hits / len(items), 4)
+    model.train()
+    return acc_by_lang
+
+
 def run_two_stage(
     arm_name: str,
     split_dir: Path,
@@ -237,6 +271,7 @@ def run_two_stage(
     checkpoint_dir: str,
     device: torch.device,
     resume_stage1_dir: str = "",
+    graduate_extra_steps: int = 0,
 ) -> dict[str, object]:
     torch.manual_seed(seed)
     rng = random.Random(seed)
@@ -246,6 +281,10 @@ def run_two_stage(
     train_anchors = _load_split_jsonl(split_dir / "pure_train_anchors.jsonl", tokenizer)
     train_mutations = _load_split_jsonl(split_dir / "pure_train_mutations.jsonl", tokenizer)
     heldout_rows = _load_split_jsonl(split_dir / "pure_heldout.jsonl", tokenizer)
+    mojo_train_path = split_dir / "pure_mojo_train.jsonl"
+    mojo_heldout_path = split_dir / "pure_mojo_heldout.jsonl"
+    mojo_train_rows = _load_split_jsonl(mojo_train_path, tokenizer) if mojo_train_path.exists() else []
+    mojo_heldout_rows = _load_split_jsonl(mojo_heldout_path, tokenizer) if mojo_heldout_path.exists() else []
 
     anchors_by_lang: dict[str, list[TokenizedTaskExample]] = defaultdict(list)
     for lang, _axis, ex in train_anchors:
@@ -256,9 +295,16 @@ def run_two_stage(
     heldout_by_lang: dict[str, list[TokenizedTaskExample]] = defaultdict(list)
     for lang, _axis, ex in heldout_rows:
         heldout_by_lang[lang].append(ex)
+    mojo_train_by_lang: dict[str, list[TokenizedTaskExample]] = defaultdict(list)
+    for lang, _axis, ex in mojo_train_rows:
+        mojo_train_by_lang[lang].append(ex)
+    mojo_heldout_by_lang: dict[str, list[TokenizedTaskExample]] = defaultdict(list)
+    for lang, _axis, ex in mojo_heldout_rows:
+        mojo_heldout_by_lang[lang].append(ex)
 
     anchor_langs = sorted(anchors_by_lang.keys())
     mutation_langs = sorted(mutations_by_lang.keys())
+    mojo_langs = sorted(mojo_train_by_lang.keys())
 
     model, kind = _build_scaled_arm(arm_name, tokenizer.vocab_size, dimension, hirpa_layers, device)
     optimizer, rate_multipliers = _build_optimizer(model, kind, stage1_lr)
@@ -281,6 +327,43 @@ def run_two_stage(
         stage1_bpb = _eval_per_language_bpb(model, heldout_by_lang, device)
         stage1_mean_bpb = round(sum(stage1_bpb.values()) / max(1, len(stage1_bpb)), 4)
         print(f"[resumed stage1 {arm_name}] from={state_path} bpb={stage1_mean_bpb}", flush=True)
+
+        if graduate_extra_steps > 0 and kind == "zero_trust":
+            grad_start = time.monotonic()
+            graduated_at = 0
+            for step_index in range(graduate_extra_steps):
+                base_rate = _learning_rate_for_step(
+                    step_index, graduate_extra_steps, stage1_lr * 0.5, "cosine"
+                )
+                for group, multiplier in zip(optimizer.param_groups, rate_multipliers):
+                    group["lr"] = base_rate * multiplier
+                batch = [sample_rc_thought_train_example(rng, tokenizer) for _ in range(batch_size)]
+                loss_val = _train_accum_step(
+                    model, optimizer, batch, device, micro_batch_size, min_len, use_bf16
+                )
+                if (step_index + 1) % 200 == 0 or (step_index + 1) == graduate_extra_steps:
+                    write_data, trust_data = _read_data_door(model, device)
+                    print(
+                        f"[grad-s1 {arm_name}] extra={step_index+1}/{graduate_extra_steps} "
+                        f"loss={loss_val:.4f} write_data={write_data:.4f} trust_data={trust_data:.4f} "
+                        f"elapsed={time.monotonic()-grad_start:.1f}s",
+                        flush=True,
+                    )
+                    if write_data <= 0.013 and trust_data >= 0.043:
+                        graduated_at = step_index + 1
+                        break
+            stage1_seconds = round(time.monotonic() - grad_start, 2)
+            stage1_gates = _eval_rc_gates(model, tokenizer, eval_count, seed, device)
+            print(
+                f"[grad-s1-done {arm_name}] graduated_at={graduated_at} gates={json.dumps(stage1_gates)}",
+                flush=True,
+            )
+            if checkpoint_dir:
+                save_cognitive_checkpoint(
+                    model,
+                    Path(checkpoint_dir) / f"{arm_name}_seed{seed}_stage1_grad",
+                    metadata={"stage1_gates": stage1_gates, "graduated_at": graduated_at},
+                )
     else:
         for step_index in range(stage1_steps):
             base_rate = _learning_rate_for_step(step_index, stage1_steps, stage1_lr, "cosine")
@@ -324,31 +407,58 @@ def run_two_stage(
         batch = []
         for _ in range(batch_size):
             roll = rng.random()
-            if roll < 0.55:
-                batch.append(sample_rc_thought_train_example(rng, tokenizer))
-            elif roll < 0.80 and mutation_langs:
-                batch.append(_sample_balanced_by_lang(mutations_by_lang, mutation_langs, rng))
+            if mojo_langs:
+                if roll < 0.45:
+                    batch.append(sample_rc_thought_train_example(rng, tokenizer))
+                elif roll < 0.80:
+                    batch.append(_sample_balanced_by_lang(mojo_train_by_lang, mojo_langs, rng))
+                elif roll < 0.90 and mutation_langs:
+                    batch.append(_sample_balanced_by_lang(mutations_by_lang, mutation_langs, rng))
+                else:
+                    batch.append(_sample_balanced_by_lang(anchors_by_lang, anchor_langs, rng))
             else:
-                batch.append(_sample_balanced_by_lang(anchors_by_lang, anchor_langs, rng))
+                if roll < 0.55:
+                    batch.append(sample_rc_thought_train_example(rng, tokenizer))
+                elif roll < 0.80 and mutation_langs:
+                    batch.append(_sample_balanced_by_lang(mutations_by_lang, mutation_langs, rng))
+                else:
+                    batch.append(_sample_balanced_by_lang(anchors_by_lang, anchor_langs, rng))
         loss_val = _train_accum_step(
             model, optimizer, batch, device, micro_batch_size, min_len, use_bf16
         )
 
-        eval_every = 50 if stage2_steps <= 400 else 100
+        eval_every = 100 if stage2_steps <= 400 else 150
         if (step_index + 1) % eval_every == 0 or (step_index + 1) == stage2_steps:
             snap_bpb = _eval_per_language_bpb(model, heldout_by_lang, device)
             snap_mean = round(sum(snap_bpb.values()) / max(1, len(snap_bpb)), 4)
+            mojo_bpb_str = ""
+            mojo_mean = 0.0
+            if mojo_heldout_by_lang:
+                mojo_bpb = _eval_per_language_bpb(model, mojo_heldout_by_lang, device)
+                mojo_mean = round(sum(mojo_bpb.values()) / max(1, len(mojo_bpb)), 4)
+                mojo_bpb_str = f" mojo_bpb={mojo_mean}"
             bpb_curve.append(
-                {"stage2_step": step_index + 1, "mean_bpb": snap_mean, "bpb_by_lang": snap_bpb}
+                {
+                    "stage2_step": step_index + 1,
+                    "mean_bpb": snap_mean,
+                    "mojo_mean_bpb": mojo_mean,
+                    "bpb_by_lang": snap_bpb,
+                }
             )
             print(
                 f"[stage2 {arm_name}] step={step_index+1}/{stage2_steps} "
-                f"loss={loss_val:.4f} heldout_bpb={snap_mean} elapsed={time.monotonic()-stage2_start:.1f}s",
+                f"loss={loss_val:.4f} heldout_bpb={snap_mean}{mojo_bpb_str} "
+                f"elapsed={time.monotonic()-stage2_start:.1f}s",
                 flush=True,
             )
 
     stage2_seconds = round(time.monotonic() - stage2_start, 2)
     stage2_gates = _eval_rc_gates(model, tokenizer, eval_count, seed, device)
+    mojo_exact_by_lang = (
+        _eval_direct_exact_by_lang(model, mojo_heldout_by_lang, device)
+        if mojo_heldout_by_lang
+        else {}
+    )
     raw_samples = _generate_samples_batched(
         model,
         tokenizer,
@@ -356,6 +466,18 @@ def run_two_stage(
         target_langs=("ko", "en", "zh", "ja", "ar", "hi", "sw"),
         max_new_tokens=96,
         device=device,
+    )
+    mojo_samples = (
+        _generate_samples_batched(
+            model,
+            tokenizer,
+            mojo_heldout_rows,
+            target_langs=("ko", "en", "fr", "ja", "ar", "ru", "hi", "sw"),
+            max_new_tokens=64,
+            device=device,
+        )
+        if mojo_heldout_rows
+        else {}
     )
     door_summary: dict[str, list[float]] = {}
     if kind == "zero_trust":
@@ -379,9 +501,11 @@ def run_two_stage(
         "stage2_seconds": stage2_seconds,
         "stage1_gates": stage1_gates,
         "stage2_gates": stage2_gates,
+        "mojo_exact_by_lang": mojo_exact_by_lang,
         "bpb_curve": bpb_curve,
         "door_summary": door_summary,
         "heldout_samples": raw_samples,
+        "mojo_samples": mojo_samples,
     }
     if checkpoint_dir:
         save_cognitive_checkpoint(
@@ -406,6 +530,7 @@ def main() -> None:
     parser.add_argument("--stage2-lr", type=float, default=4e-4)
     parser.add_argument("--checkpoint-dir", default="")
     parser.add_argument("--resume-stage1-dir", default="")
+    parser.add_argument("--graduate-extra-steps", type=int, default=0)
     parser.add_argument("--device", default="auto")
     args = parser.parse_args()
 
@@ -430,6 +555,7 @@ def main() -> None:
         checkpoint_dir=args.checkpoint_dir,
         device=device,
         resume_stage1_dir=args.resume_stage1_dir,
+        graduate_extra_steps=args.graduate_extra_steps,
     )
     print(json.dumps(row, ensure_ascii=False), flush=True)
 
