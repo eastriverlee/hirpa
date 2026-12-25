@@ -5,8 +5,9 @@ Loads a Stage 2 checkpoint and mixes:
   - 40% Stage 1 Relational Carving replay (protects `<abstain>` and raw-byte gates)
   - 10% pure-Mojo multilingual script corpus (retains en/ko/ja byte literacy)
 
-Evaluates System 1, confidence-gated System 2 escalation, all 10 `/goal` RC
-gates, and zero-shot transfer onto the eval-only SWE-Decision subset.
+Optionally adds coordinate-free relational & contrast-vector stimulus losses
+from a discarded temporary LLM's intermediate hidden states (zero extra heads,
+zero logit KD, host completely absent at evaluation time).
 """
 
 from __future__ import annotations
@@ -19,37 +20,98 @@ from collections import defaultdict
 from pathlib import Path
 
 import torch
+import torch.nn.functional as F
 from safetensors.torch import load_file
 
 from scripts.eval_decision_suite import evaluate_model_on_suite, load_decision_jsonl
 from scripts.run_25m_pure_pilot import (
     _build_scaled_arm,
     _load_split_jsonl,
+    _pad_batch_min_length,
     _sample_balanced_by_lang,
     _train_accum_step,
 )
 from scripts.run_fortress_showdown import _build_optimizer, _learning_rate_for_step
 from scripts.run_loop_pilot import _eval_rc_gates
 from src.torch_hirpa.cognitive_core.checkpoint import save_cognitive_checkpoint
-from src.torch_hirpa.cognitive_core.frontend import (
-    ProtectedByteSubwordTokenizer,
-)
+from src.torch_hirpa.cognitive_core.frontend import ProtectedByteSubwordTokenizer
 from src.torch_hirpa.cognitive_core.thought_tasks import (
     TokenizedTaskExample,
     sample_rc_thought_train_example,
 )
 
 
+def compute_relational_geometry_loss(
+    hirpa_hidden: torch.Tensor,
+    stimulus_vectors: torch.Tensor,
+) -> torch.Tensor:
+    if hirpa_hidden.shape[0] < 2:
+        return hirpa_hidden.new_tensor(0.0)
+    h_norm = F.normalize(hirpa_hidden.float(), dim=-1)
+    s_norm = F.normalize(stimulus_vectors.float(), dim=-1)
+    h_gram = h_norm @ h_norm.T
+    s_gram = s_norm @ s_norm.T
+    mask = ~torch.eye(h_gram.shape[0], dtype=torch.bool, device=h_gram.device)
+    return F.smooth_l1_loss(h_gram[mask], s_gram[mask])
+
+
+def compute_contrast_direction_loss(
+    hirpa_hidden: torch.Tensor,
+    stimulus_vectors: torch.Tensor,
+    group_ids: list[str],
+) -> torch.Tensor:
+    buckets: dict[str, list[int]] = defaultdict(list)
+    for index, gid in enumerate(group_ids):
+        buckets[gid].append(index)
+
+    h_float = hirpa_hidden.float()
+    s_float = stimulus_vectors.float()
+    h_deltas: list[torch.Tensor] = []
+    s_deltas: list[torch.Tensor] = []
+    for indices in buckets.values():
+        if len(indices) < 2:
+            continue
+        for left_pos in range(len(indices)):
+            for right_pos in range(left_pos + 1, len(indices)):
+                left = indices[left_pos]
+                right = indices[right_pos]
+                s_diff = s_float[left] - s_float[right]
+                if float(s_diff.norm().item()) < 1e-6:
+                    continue
+                h_deltas.append(h_float[left] - h_float[right])
+                s_deltas.append(s_diff)
+    if len(h_deltas) < 2:
+        return hirpa_hidden.new_tensor(0.0)
+    h_dirs = F.normalize(torch.stack(h_deltas, dim=0), dim=-1)
+    s_dirs = F.normalize(torch.stack(s_deltas, dim=0), dim=-1)
+    return F.mse_loss(h_dirs @ h_dirs.T, s_dirs @ s_dirs.T)
+
+
+def _load_decision_groups_with_indices(
+    path: Path,
+) -> tuple[
+    list[list[tuple[int, dict[str, object]]]],
+    dict[str, list[list[tuple[int, dict[str, object]]]]],
+]:
+    grouped: dict[str, list[tuple[int, dict[str, object]]]] = defaultdict(list)
+    for row_index, item in enumerate(load_decision_jsonl(path)):
+        grouped[str(item["group_id"])].append((row_index, item))
+    all_groups = list(grouped.values())
+    by_role: dict[str, list[list[tuple[int, dict[str, object]]]]] = defaultdict(list)
+    for group in all_groups:
+        by_role[str(group[0][1]["role"])].append(group)
+    return all_groups, by_role
+
+
 def _load_decision_groups(
     path: Path,
 ) -> tuple[list[list[dict[str, object]]], dict[str, list[list[dict[str, object]]]]]:
-    grouped: dict[str, list[dict[str, object]]] = defaultdict(list)
-    for item in load_decision_jsonl(path):
-        grouped[str(item["group_id"])].append(item)
-    all_groups = list(grouped.values())
-    by_role: dict[str, list[list[dict[str, object]]]] = defaultdict(list)
-    for group in all_groups:
-        by_role[str(group[0]["role"])].append(group)
+    all_indexed, by_role_indexed = _load_decision_groups_with_indices(path)
+    all_groups = [[item for _idx, item in group] for group in all_indexed]
+    by_role = {
+        role: [[item for _idx, item in group] for group in groups]
+        for role, groups in by_role_indexed.items()
+    }
     return all_groups, by_role
 
 
@@ -99,6 +161,148 @@ def _sample_decision_batch(
     return batch
 
 
+def _sample_decision_chunks_with_meta(
+    by_role_indexed: dict[str, list[list[tuple[int, dict[str, object]]]]],
+    roles: list[str],
+    target_count: int,
+    chunk_limit: int,
+    thought_mix: float,
+    tokenizer: ProtectedByteSubwordTokenizer,
+    rng: random.Random,
+) -> list[list[tuple[int, str, TokenizedTaskExample]]]:
+    chunks: list[list[tuple[int, str, TokenizedTaskExample]]] = []
+    current: list[tuple[int, str, TokenizedTaskExample]] = []
+    total = 0
+    while total < target_count:
+        role = rng.choice(roles)
+        group = rng.choice(by_role_indexed[role])
+        if current and len(current) + len(group) > chunk_limit:
+            chunks.append(current)
+            current = []
+        for row_index, item in group:
+            use_thought = rng.random() < thought_mix
+            example = _decision_item_to_example(item, tokenizer, use_thought)
+            current.append((row_index, str(item["group_id"]), example))
+            total += 1
+    if current:
+        chunks.append(current)
+    return chunks
+
+
+def _train_stimulus_step(
+    model: torch.nn.Module,
+    optimizer: torch.optim.Optimizer,
+    decision_chunks: list[list[tuple[int, str, TokenizedTaskExample]]],
+    other_examples: list[TokenizedTaskExample],
+    stimulus_bank: torch.Tensor,
+    geometry_weight: float,
+    contrast_weight: float,
+    device: torch.device,
+    micro_batch_size: int,
+    min_length: int,
+    use_bf16: bool,
+) -> tuple[float, float, float]:
+    optimizer.zero_grad(set_to_none=True)
+    decision_examples = [ex for chunk in decision_chunks for _idx, _gid, ex in chunk]
+    total_target_tokens = float(
+        sum(len(ex.target_ids) for ex in decision_examples)
+        + sum(len(ex.target_ids) for ex in other_examples)
+    )
+    total_ce = 0.0
+    total_geom = 0.0
+    total_contrast = 0.0
+    chunk_count = max(1, len(decision_chunks))
+
+    for chunk in decision_chunks:
+        row_indices = [row_idx for row_idx, _gid, _ex in chunk]
+        group_ids = [gid for _row_idx, gid, _ex in chunk]
+        examples = [ex for _row_idx, _gid, ex in chunk]
+        input_ids, target_ids, loss_mask = _pad_batch_min_length(
+            examples, device, min_length=min_length
+        )
+        prompt_last = torch.tensor(
+            [len(ex.prompt_ids) - 1 for ex in examples], dtype=torch.long, device=device
+        )
+        row_positions = torch.arange(len(examples), device=device)
+        stimulus_slice = stimulus_bank[row_indices].to(device)
+
+        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+            hidden, _aux = model.forward_hidden(input_ids)
+            raw_logits = (
+                hidden @ model.embedding.weight.T
+                if model.lm_head is None
+                else model.lm_head(hidden)
+            )
+            cap = model.config.final_logit_softcap
+            logits = cap * torch.tanh(raw_logits / cap) if cap > 0.0 else raw_logits
+            per_token = F.cross_entropy(
+                logits.reshape(-1, logits.shape[-1]),
+                target_ids.reshape(-1),
+                reduction="none",
+            ).view_as(target_ids)
+            ce_loss = (per_token * loss_mask.to(per_token.dtype)).sum() / max(
+                1.0, total_target_tokens
+            )
+            last_hidden = hidden[row_positions, prompt_last]
+            geom_loss = compute_relational_geometry_loss(last_hidden, stimulus_slice)
+            contrast_loss = compute_contrast_direction_loss(
+                last_hidden, stimulus_slice, group_ids
+            )
+            scaled = (
+                ce_loss
+                + (geometry_weight / chunk_count) * geom_loss
+                + (contrast_weight / chunk_count) * contrast_loss
+            )
+        scaled.backward()
+        total_ce += float(ce_loss.detach().item())
+        total_geom += float(geom_loss.detach().item()) / chunk_count
+        total_contrast += float(contrast_loss.detach().item()) / chunk_count
+
+    ordered_other = sorted(other_examples, key=lambda ex: len(ex.prompt_ids) + len(ex.target_ids))
+    index = 0
+    while index < len(ordered_other):
+        candidate = ordered_other[index : index + micro_batch_size]
+        max_len = max(len(ex.prompt_ids) + len(ex.target_ids) for ex in candidate)
+        if max_len > 448 and len(candidate) > 6:
+            candidate = ordered_other[index : index + 6]
+        input_ids, target_ids, loss_mask = _pad_batch_min_length(
+            candidate, device, min_length=min_length
+        )
+        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+            logits = model(input_ids)
+            per_token = F.cross_entropy(
+                logits.reshape(-1, logits.shape[-1]),
+                target_ids.reshape(-1),
+                reduction="none",
+            ).view_as(target_ids)
+            ce_loss = (per_token * loss_mask.to(per_token.dtype)).sum() / max(
+                1.0, total_target_tokens
+            )
+        ce_loss.backward()
+        total_ce += float(ce_loss.detach().item())
+        index += len(candidate)
+
+    torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+    optimizer.step()
+    return total_ce, total_geom, total_contrast
+
+
+def _select_quick_ood_items(ood_items: list[dict[str, object]]) -> list[dict[str, object]]:
+    ood_by_role: dict[str, list[dict[str, object]]] = defaultdict(list)
+    for item in ood_items:
+        ood_by_role[str(item["role"])].append(item)
+    selected: list[dict[str, object]] = []
+    for role in sorted(ood_by_role.keys()):
+        seen_groups: set[str] = set()
+        for item in ood_by_role[role]:
+            gid = str(item["group_id"])
+            if gid not in seen_groups and len(seen_groups) >= 4:
+                continue
+            seen_groups.add(gid)
+            selected.append(item)
+    return selected
+
+
 def run_stage3(
     arm_name: str,
     init_checkpoint_dir: str,
@@ -120,6 +324,9 @@ def run_stage3(
     seed: int,
     checkpoint_dir: str,
     device: torch.device,
+    stimulus_path: str = "",
+    geometry_weight: float = 0.0,
+    contrast_weight: float = 0.0,
 ) -> dict[str, object]:
     torch.manual_seed(seed)
     rng = random.Random(seed)
@@ -131,8 +338,16 @@ def run_stage3(
     model.load_state_dict(load_file(str(state_path), device=str(device)), strict=True)
     optimizer, rate_multipliers = _build_optimizer(model, kind, learning_rate)
 
-    _all_groups, train_by_role = _load_decision_groups(decision_train_path)
-    roles = sorted(train_by_role.keys())
+    _all_indexed, train_by_role_indexed = _load_decision_groups_with_indices(decision_train_path)
+    roles = sorted(train_by_role_indexed.keys())
+    train_by_role = {
+        role: [[item for _idx, item in group] for group in groups]
+        for role, groups in train_by_role_indexed.items()
+    }
+    stimulus_bank: torch.Tensor | None = None
+    if stimulus_path and (geometry_weight > 0.0 or contrast_weight > 0.0):
+        stimulus_bank = load_file(stimulus_path, device="cpu")["vectors"]
+
     mojo_rows = _load_split_jsonl(mojo_train_path, tokenizer) if mojo_train_path.exists() else []
     mojo_by_lang: dict[str, list[TokenizedTaskExample]] = defaultdict(list)
     for lang, _axis, example in mojo_rows:
@@ -147,18 +362,8 @@ def run_stage3(
 
     min_length = 256 if use_bf16 else 0
     ood_items = load_decision_jsonl(decision_ood_path)
-    ood_by_role: dict[str, list[dict[str, object]]] = defaultdict(list)
-    for item in ood_items:
-        ood_by_role[str(item["role"])].append(item)
-    quick_ood_items: list[dict[str, object]] = []
-    for role in sorted(ood_by_role.keys()):
-        seen_groups: set[str] = set()
-        for item in ood_by_role[role]:
-            gid = str(item["group_id"])
-            if gid not in seen_groups and len(seen_groups) >= 4:
-                continue
-            seen_groups.add(gid)
-            quick_ood_items.append(item)
+    quick_ood_items = _select_quick_ood_items(ood_items)
+    curve: list[dict[str, object]] = []
     start_time = time.monotonic()
 
     for step_index in range(steps):
@@ -166,22 +371,63 @@ def run_stage3(
         for group, multiplier in zip(optimizer.param_groups, rate_multipliers):
             group["lr"] = base_rate * multiplier
 
-        batch = _sample_decision_batch(
-            train_by_role, roles, decision_count, thought_mix, tokenizer, rng
-        )
-        batch.extend(sample_rc_thought_train_example(rng, tokenizer) for _ in range(replay_count))
-        batch.extend(
+        other_examples = [sample_rc_thought_train_example(rng, tokenizer) for _ in range(replay_count)]
+        other_examples.extend(
             _sample_balanced_by_lang(mojo_by_lang, mojo_langs, rng) for _ in range(mojo_count)
         )
-        loss_value = _train_accum_step(
-            model, optimizer, batch, device, micro_batch_size, min_length, use_bf16
-        )
+        geom_value = 0.0
+        contrast_value = 0.0
+        if stimulus_bank is not None:
+            decision_chunks = _sample_decision_chunks_with_meta(
+                train_by_role_indexed,
+                roles,
+                decision_count,
+                max(8, micro_batch_size),
+                thought_mix,
+                tokenizer,
+                rng,
+            )
+            loss_value, geom_value, contrast_value = _train_stimulus_step(
+                model,
+                optimizer,
+                decision_chunks,
+                other_examples,
+                stimulus_bank,
+                geometry_weight,
+                contrast_weight,
+                device,
+                micro_batch_size,
+                min_length,
+                use_bf16,
+            )
+        else:
+            batch = _sample_decision_batch(
+                train_by_role, roles, decision_count, thought_mix, tokenizer, rng
+            )
+            batch.extend(other_examples)
+            loss_value = _train_accum_step(
+                model, optimizer, batch, device, micro_batch_size, min_length, use_bf16
+            )
+
         if (step_index + 1) % 200 == 0 or (step_index + 1) == steps:
             quick_ood = evaluate_model_on_suite(
                 model, tokenizer, quick_ood_items, device=device
             )["overall"]
+            curve.append(
+                {
+                    "step": step_index + 1,
+                    "ce": round(loss_value, 4),
+                    "geom": round(geom_value, 4),
+                    "contrast": round(contrast_value, 4),
+                    "quick_acc": quick_ood["accuracy"],
+                    "quick_grp": quick_ood["group_consistency"],
+                    "quick_brier": quick_ood["brier_score"],
+                    "mass": quick_ood["option_mass_mean"],
+                }
+            )
             print(
                 f"[stage3 {arm_name}] step={step_index+1}/{steps} loss={loss_value:.4f} "
+                f"geom={geom_value:.4f} ctr={contrast_value:.4f} "
                 f"quick_acc={quick_ood['accuracy']} quick_grp={quick_ood['group_consistency']} "
                 f"quick_brier={quick_ood['brier_score']} mass={quick_ood['option_mass_mean']} "
                 f"elapsed={time.monotonic()-start_time:.1f}s",
@@ -205,15 +451,19 @@ def run_stage3(
         swe_report = evaluate_model_on_suite(model, tokenizer, swe_items, device=device)
 
     result: dict[str, object] = {
-        "experiment": "decision_stage3_v1",
+        "experiment": "decision_stage3_stimulus_v1" if stimulus_bank is not None else "decision_stage3_v1",
         "arm": arm_name,
         "seed": seed,
         "params": model.parameter_count(),
         "init_checkpoint": str(state_path),
+        "stimulus_path": stimulus_path,
+        "geometry_weight": geometry_weight,
+        "contrast_weight": contrast_weight,
         "steps": steps,
         "train_seconds": train_seconds,
         "thought_mix": thought_mix,
         "escalate_threshold": escalate_threshold,
+        "curve": curve,
         "rc_gates": rc_gates,
         "ood_system1": ood_sys1,
         "ood_system2_escalated": ood_sys2,
@@ -244,6 +494,9 @@ def main() -> None:
     parser.add_argument("--replay-fraction", type=float, default=0.40)
     parser.add_argument("--thought-mix", type=float, default=0.25)
     parser.add_argument("--escalate-threshold", type=float, default=0.80)
+    parser.add_argument("--stimulus-path", default="")
+    parser.add_argument("--geometry-weight", type=float, default=0.0)
+    parser.add_argument("--contrast-weight", type=float, default=0.0)
     parser.add_argument("--eval-count", type=int, default=64)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--checkpoint-dir", default="")
@@ -276,6 +529,9 @@ def main() -> None:
         seed=args.seed,
         checkpoint_dir=args.checkpoint_dir,
         device=device,
+        stimulus_path=args.stimulus_path,
+        geometry_weight=args.geometry_weight,
+        contrast_weight=args.contrast_weight,
     )
     print(json.dumps(row, ensure_ascii=False), flush=True)
 

@@ -626,6 +626,39 @@ def run_l4_decision_eval(
 
 @app.function(
     image=triton_image,
+    gpu="A100",
+    timeout=1800,
+    volumes={"/checkpoints": checkpoint_volume},
+)
+def run_l4_extract_stimulus(
+    train_jsonl_text: str,
+    model_id: str = "Qwen/Qwen3.5-9B-Base",
+    out_path: str = "/checkpoints/stimulus_v1/qwen35_9b_base_l20.safetensors",
+    layer_fraction: float = 0.625,
+    batch_size: int = 32,
+) -> str:
+    from pathlib import Path
+    import sys
+
+    input_path = Path("/tmp/decision_train_for_stimulus.jsonl")
+    input_path.write_text(train_jsonl_text, encoding="utf-8")
+    command = [
+        sys.executable,
+        "/app/scripts/extract_llm_stimulus.py",
+        "--model-id", model_id,
+        "--train-jsonl", str(input_path),
+        "--out", out_path,
+        "--layer-fraction", str(layer_fraction),
+        "--batch-size", str(batch_size),
+        "--device", "cuda",
+    ]
+    output = _stream_command(command)
+    checkpoint_volume.commit()
+    return output
+
+
+@app.function(
+    image=triton_image,
     gpu="L4",
     timeout=3600,
     volumes={"/checkpoints": checkpoint_volume},
@@ -645,7 +678,10 @@ def run_l4_decision_stage3(
     micro_batch_size: int = 8,
     learning_rate: float = 4e-4,
     thought_mix: float = 0.25,
-    escalate_threshold: float = 0.80,
+    escalate_threshold: float = 0.0,
+    stimulus_path: str = "",
+    geometry_weight: float = 0.0,
+    contrast_weight: float = 0.0,
     eval_count: int = 64,
     seed: int = 42,
 ) -> str:
@@ -684,6 +720,12 @@ def run_l4_decision_stage3(
         "--checkpoint-dir", checkpoint_dir,
         "--device", "cuda",
     ]
+    if stimulus_path:
+        command.extend([
+            "--stimulus-path", stimulus_path,
+            "--geometry-weight", str(geometry_weight),
+            "--contrast-weight", str(contrast_weight),
+        ])
     output = _stream_command(command)
     checkpoint_volume.commit()
     return output
@@ -740,6 +782,10 @@ def main(
     graduate_extra_steps: int = 0,
     include_mojo_corpus: bool = False,
     escalate_threshold: float = 0.0,
+    stimulus_path: str = "",
+    geometry_weight: float = 0.0,
+    contrast_weight: float = 0.0,
+    host_model_id: str = "Qwen/Qwen3.5-9B-Base",
     seed: int = 42,
 ) -> None:
     # Modal CLI initializes its active profile before importing this script,
@@ -882,6 +928,16 @@ def main(
         out_path = Path(proposals_out)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_text(payload["proposals"], encoding="utf-8")
+    elif task == "extract-stimulus":
+        from pathlib import Path
+
+        print(
+            run_l4_extract_stimulus.remote(
+                train_jsonl_text=Path(suite or "data/decision/train.jsonl").read_text(encoding="utf-8"),
+                model_id=host_model_id,
+                out_path=checkpoint_dir or "/checkpoints/stimulus_v1/qwen35_9b_base_l20.safetensors",
+            )
+        )
     elif task == "decision-stage3":
         from pathlib import Path
 
@@ -900,6 +956,9 @@ def main(
                 micro_batch_size=micro_batch_size,
                 learning_rate=stage1_lr,
                 escalate_threshold=escalate_threshold,
+                stimulus_path=stimulus_path,
+                geometry_weight=geometry_weight,
+                contrast_weight=contrast_weight,
                 eval_count=eval_count,
                 seed=seed,
             )
