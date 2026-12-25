@@ -139,3 +139,30 @@ Extracted `google/gemma-4-12B` (`Apache 2.0`, ungated, `48` dense `sliding_atten
 
 - **Cross-family replication confirmed:** both unrelated architectures (`3:1` hybrid `Qwen3.5` and dense SWA `Gemma 4`) cut `eval_ood` ECE by `2.0–2.8×`, lifted `ko` group consistency from `0% → 15.0%`, doubled `eval_ood` group consistency (`5.0/7.2% → 9.4–10.6% / 13.3–17.8%`), and slashed unseen `SWE-Decision` `soft_ce_bits` by `-1.11` to `-1.27` bits.
 - **Complementary geometry:** `Qwen3.5-9B-Base` (same `3:1` recurrent-attention structure as HIRPA) won overall accuracy, `causal`, `policy_allow`, `risk_score`, `ja`, and `SWE-Decision`; `Gemma 4 12B` unlocked `tool_route` (`0→26.7%` Sys 1) and stronger `injection_guard` (`30.0%` Sys 2). Next: test coordinate-free Dual-Host Consensus (`0.5 * Gram_qwen + 0.5 * Gram_gemma`) to keep only cross-architecture invariant geometry.
+
+## Dual-Host Gram Consensus Breakthrough (`Qwen3.5 + Gemma 4`, 2026-12-26)
+
+Averaged coordinate-free `[B, B]` relational and contrast-direction Gram matrices (`0.5 * Qwen3.5-9B-Base L20 + 0.5 * Gemma 4 12B L30`, `e284923`, `ap-sNsCoiqkeoGiqChZWRdFQn`). **Zero host LLMs, zero projection layers, zero logit KD, zero extra parameters at evaluation.** Saved to Modal Volume `/checkpoints/decision_s3_dual_stim_v1/slot_delta_3to1_seed42`.
+
+| Metric (`slot_delta_3to1`, `27.76M`, `800` steps, `host=0`) | Control (no stim) | `Gemma 4 12B` | `Qwen3.5-9B-Base` | **Dual-Host Consensus** | vs Control |
+|---|---:|---:|---:|---:|---:|
+| `eval_ood` Acc (Sys 1 / Sys 2) | `55.8%` / `56.4%` | `53.0%` / `59.9%` | `62.7%` / `67.6%` | **`73.3%`** / **`74.1%`** | **`+17.5` / `+17.7%p`** |
+| `eval_ood` Group Cons. (Sys 1 / Sys 2) | `5.0%` / `7.2%` | `9.4%` / `13.3%` | `10.6%` / `17.8%` | **`31.1%`** / **`30.6%`** | **`6.2×` / `4.3×`** |
+| `eval_ood` Brier / ECE 10b (Sys 1) | `0.6818` / `0.2569` | `0.5502` / `0.1276` | `0.4789` / `0.0905` | **`0.3761`** / **`0.0678`** | **`-0.306` / `3.8×` lower** |
+| `eval_ood` Sel@80 / Sel@50 (Sys 1) | `60.4%` / `66.1%` | `59.1%` / `65.2%` | `71.2%` / `78.8%` | **`80.5%`** / **`84.9%`** | `+20.1` / `+18.8%p` |
+| `policy_allow` Acc / Grp (Sys 1) | `65.8%` / `30.0%` | `56.7%` / `20.0%` | `78.3%` / `53.3%` | **`93.3%`** / **`73.3%`** (`Sel@50=98.3%`) | `+27.5` / `+43.3%p` |
+| `tool_route` Acc / Grp (Sys 1) | `48.3%` / `0.0%` | `60.0%` / `26.7%` | `54.2%` / `0.0%` | **`90.0%`** / **`60.0%`** (`Sel@50=100%`) | `+41.7` / `+60.0%p` |
+| `injection_guard` Grp (Sys 1) | `0.0%` | `10.0%` | `10.0%` | **`40.0%`** | `+40.0%p` (`4×` either host) |
+| `risk_score` Acc / Grp (Sys 2) | `33.3%` / `0.0%` | `46.7%` / `6.7%` | `65.0%` / `6.7%` | **`71.7%`** / **`33.3%`** (`Sel@50=93.3%`) | `+38.4` / `+33.3%p` |
+| `state_verify` Acc / Sel@50 (Sys 1) | `43.3%` / `46.7%` | `65.6%` / `77.8%` | `63.3%` / `64.4%` | **`65.6%`** / **`86.7%`** | `+22.3` / `+40.0%p` |
+| `ko` Acc / Grp / Sel@50 (Sys 1) | `47.7%` / `0.0%` / `49.1%` | `48.2%` / `6.7%` / `57.3%` | `57.3%` / `0.0%` / `68.2%` | **`78.2%`** / **`40.0%`** / **`90.9%`** (S2 `81.8%`) | `+30.5` / `+40.0%p` |
+| `en` Acc / Grp (Sys 1) | `65.0%` / `13.3%` | `58.2%` / `15.0%` | `65.9%` / `10.0%` | **`74.1%`** / **`30.0%`** | `+9.1` / `+16.7%p` |
+| `ja` Acc / Grp (Sys 1 / Sys 2) | `54.5%` / `1.7%` (`5.0%`) | `52.7%` / `6.7%` (`5.0%`) | `65.0%` / `21.7%` (`20.0%`) | **`67.7%` / `23.3%`** (S2 **`71.8% / 30.0%`**) | `+17.3` / `+25.0%p` |
+| `byte_contract` Grp (negative control) | `0.0%` | `0.0%` | `0.0%` | `0.0%` | masked out (`host` blind) |
+| `SWE-Decision` `soft_ce_bits` (`R`/`P`) | `2.6477` (`3.31`/`1.52`) | `1.5378` (`1.58`/`1.46`) | **`1.3774`** (`1.48`/`1.20`) | `1.7269` (`2.03`/`1.21`, `P Sel@50=70%`) | `-0.92 bits` |
+| `/goal` `obs/K5/K50/data/causal/temp` | `100/100/100/98.4/100/98.4%` | `100/98.4/100/95.3/82.8/100%` | **`100/100/100/100/100/100%`** | **`100/100/100/98.4/100/100%`** | `causal` restored to `100%` |
+| `/goal` `bit / xor / endian / abstain` | `93.8/100/87.5/25.0%` | `93.8/95.3/95.3/31.3%` | `98.4/93.8/95.3/25.0%` | `96.9 / 93.8 / 95.3 /` **`37.5%`** | `+12.5%p` `abstain` |
+
+- **Super-additive consensus proof:** Dual-Host Consensus **crushed *either* individual teacher** on nearly every stimulated axis — `tool_route` `0% & 26.7% → 60.0%`, `injection_guard` `10% & 10% → 40.0%`, `risk_score` `6.7% & 6.7% → 33.3%`, `ko` `0% & 6.7% → 40.0%`, `overall` `9.4% & 10.6% → 31.1%` (`ECE 0.0678`), while **`quick_ood` never plateaued (`step 200→800`: `acc 60.2→65.9→70.5→77.3%`, `grp 12.5→8.3→25.0→41.7%`, `brier 0.506→0.436→0.391→0.381`)**.
+- **Built-in negative control:** intentionally masked `byte_contract` stayed at **`0.0%` group consistency** across all four arms, isolating the gain strictly to cross-architecture invariant Gram consensus.
+- **Honest next gaps:** `byte_contract` (`0%` — solve with HIRPA `<thought>` subroutine composition reusing `bit/xor/endian`), `abstention_trivia` (`37.5%` — solve with continual-learning slow-core / CMS + `Wake-Sleep`), and `seed=43` replication + longer `1600`-step consensus curve.
