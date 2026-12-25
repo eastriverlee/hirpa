@@ -43,31 +43,38 @@ from src.torch_hirpa.cognitive_core.thought_tasks import (
 
 def compute_relational_geometry_loss(
     hirpa_hidden: torch.Tensor,
-    stimulus_vectors: torch.Tensor,
+    stimulus_vectors: torch.Tensor | list[torch.Tensor],
 ) -> torch.Tensor:
     if hirpa_hidden.shape[0] < 2:
         return hirpa_hidden.new_tensor(0.0)
     h_norm = F.normalize(hirpa_hidden.float(), dim=-1)
-    s_norm = F.normalize(stimulus_vectors.float(), dim=-1)
     h_gram = h_norm @ h_norm.T
-    s_gram = s_norm @ s_norm.T
+    banks = stimulus_vectors if isinstance(stimulus_vectors, list) else [stimulus_vectors]
+    s_gram = torch.stack(
+        [
+            F.normalize(bank.float(), dim=-1) @ F.normalize(bank.float(), dim=-1).T
+            for bank in banks
+        ],
+        dim=0,
+    ).mean(dim=0)
     mask = ~torch.eye(h_gram.shape[0], dtype=torch.bool, device=h_gram.device)
     return F.smooth_l1_loss(h_gram[mask], s_gram[mask])
 
 
 def compute_contrast_direction_loss(
     hirpa_hidden: torch.Tensor,
-    stimulus_vectors: torch.Tensor,
+    stimulus_vectors: torch.Tensor | list[torch.Tensor],
     group_ids: list[str],
 ) -> torch.Tensor:
     buckets: dict[str, list[int]] = defaultdict(list)
     for index, gid in enumerate(group_ids):
         buckets[gid].append(index)
 
+    banks = stimulus_vectors if isinstance(stimulus_vectors, list) else [stimulus_vectors]
     h_float = hirpa_hidden.float()
-    s_float = stimulus_vectors.float()
+    s_floats = [bank.float() for bank in banks]
     h_deltas: list[torch.Tensor] = []
-    s_deltas: list[torch.Tensor] = []
+    s_delta_lists: list[list[torch.Tensor]] = [[] for _ in s_floats]
     for indices in buckets.values():
         if len(indices) < 2:
             continue
@@ -75,16 +82,25 @@ def compute_contrast_direction_loss(
             for right_pos in range(left_pos + 1, len(indices)):
                 left = indices[left_pos]
                 right = indices[right_pos]
-                s_diff = s_float[left] - s_float[right]
-                if float(s_diff.norm().item()) < 1e-6:
+                diffs = [s_bank[left] - s_bank[right] for s_bank in s_floats]
+                if any(float(diff.norm().item()) < 1e-6 for diff in diffs):
                     continue
                 h_deltas.append(h_float[left] - h_float[right])
-                s_deltas.append(s_diff)
+                for bank_index, diff in enumerate(diffs):
+                    s_delta_lists[bank_index].append(diff)
     if len(h_deltas) < 2:
         return hirpa_hidden.new_tensor(0.0)
     h_dirs = F.normalize(torch.stack(h_deltas, dim=0), dim=-1)
-    s_dirs = F.normalize(torch.stack(s_deltas, dim=0), dim=-1)
-    return F.mse_loss(h_dirs @ h_dirs.T, s_dirs @ s_dirs.T)
+    # Average coordinate-free contrast Grams across teachers without mixing hidden axes.
+    s_gram = torch.stack(
+        [
+            F.normalize(torch.stack(deltas, dim=0), dim=-1)
+            @ F.normalize(torch.stack(deltas, dim=0), dim=-1).T
+            for deltas in s_delta_lists
+        ],
+        dim=0,
+    ).mean(dim=0)
+    return F.mse_loss(h_dirs @ h_dirs.T, s_gram)
 
 
 def _load_decision_groups_with_indices(
@@ -194,7 +210,7 @@ def _train_stimulus_step(
     optimizer: torch.optim.Optimizer,
     decision_chunks: list[list[tuple[int, str, str, TokenizedTaskExample]]],
     other_examples: list[TokenizedTaskExample],
-    stimulus_bank: torch.Tensor,
+    stimulus_banks: list[torch.Tensor],
     geometry_weight: float,
     contrast_weight: float,
     skip_stimulus_roles: set[str],
@@ -252,10 +268,10 @@ def _train_stimulus_step(
                 kept_rows = [row_indices[pos] for pos in keep_positions]
                 kept_groups = [group_ids[pos] for pos in keep_positions]
                 kept_hidden = last_hidden[keep_positions]
-                stimulus_slice = stimulus_bank[kept_rows].to(device)
-                geom_loss = compute_relational_geometry_loss(kept_hidden, stimulus_slice)
+                stimulus_slices = [bank[kept_rows].to(device) for bank in stimulus_banks]
+                geom_loss = compute_relational_geometry_loss(kept_hidden, stimulus_slices)
                 contrast_loss = compute_contrast_direction_loss(
-                    kept_hidden, stimulus_slice, kept_groups
+                    kept_hidden, stimulus_slices, kept_groups
                 )
             else:
                 geom_loss = last_hidden.new_tensor(0.0)
@@ -357,9 +373,12 @@ def run_stage3(
         role: [[item for _idx, item in group] for group in groups]
         for role, groups in train_by_role_indexed.items()
     }
-    stimulus_bank: torch.Tensor | None = None
+    stimulus_banks: list[torch.Tensor] = []
     if stimulus_path and (geometry_weight > 0.0 or contrast_weight > 0.0):
-        stimulus_bank = load_file(stimulus_path, device="cpu")["vectors"]
+        for path_item in stimulus_path.split(","):
+            cleaned = path_item.strip()
+            if cleaned:
+                stimulus_banks.append(load_file(cleaned, device="cpu")["vectors"])
 
     mojo_rows = _load_split_jsonl(mojo_train_path, tokenizer) if mojo_train_path.exists() else []
     mojo_by_lang: dict[str, list[TokenizedTaskExample]] = defaultdict(list)
@@ -391,7 +410,7 @@ def run_stage3(
         )
         geom_value = 0.0
         contrast_value = 0.0
-        if stimulus_bank is not None:
+        if stimulus_banks:
             decision_chunks = _sample_decision_chunks_with_meta(
                 train_by_role_indexed,
                 roles,
@@ -406,7 +425,7 @@ def run_stage3(
                 optimizer,
                 decision_chunks,
                 other_examples,
-                stimulus_bank,
+                stimulus_banks,
                 geometry_weight,
                 contrast_weight,
                 skip_roles_set,
@@ -466,7 +485,7 @@ def run_stage3(
         swe_report = evaluate_model_on_suite(model, tokenizer, swe_items, device=device)
 
     result: dict[str, object] = {
-        "experiment": "decision_stage3_stimulus_v1" if stimulus_bank is not None else "decision_stage3_v1",
+        "experiment": "decision_stage3_stimulus_v1" if stimulus_banks else "decision_stage3_v1",
         "arm": arm_name,
         "seed": seed,
         "params": model.parameter_count(),

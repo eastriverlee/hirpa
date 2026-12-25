@@ -44,3 +44,18 @@ def test_clean_prompt_for_host_strips_hirpa_role_tags() -> None:
     assert "<obs>" not in cleaned
     assert "<answer>" not in cleaned
     assert "[OBS]" in cleaned and "[DATA]" in cleaned and "[QUERY]" in cleaned
+
+
+def test_dual_teacher_gram_consensus_accepts_mismatched_dims() -> None:
+    torch.manual_seed(2)
+    teacher_a = torch.randn(5, 16)
+    teacher_b = torch.randn(5, 24)
+    rotation_a, _ = torch.linalg.qr(torch.randn(16, 16))
+    hirpa_a = teacher_a @ rotation_a
+    loss_same = compute_relational_geometry_loss(hirpa_a, [teacher_a, teacher_a])
+    assert math.isclose(float(loss_same.item()), 0.0, abs_tol=1e-5)
+    loss_dual = compute_relational_geometry_loss(hirpa_a, [teacher_a, teacher_b])
+    ctr_dual = compute_contrast_direction_loss(
+        hirpa_a, [teacher_a, teacher_b], ["g0", "g0", "g1", "g1", "solo"]
+    )
+    assert math.isfinite(float(loss_dual.item())) and math.isfinite(float(ctr_dual.item()))
