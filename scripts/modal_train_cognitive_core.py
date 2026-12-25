@@ -35,7 +35,7 @@ muse_image = (
 
 triton_image = (
     modal.Image.debian_slim(python_version="3.12")
-    .pip_install("torch>=2.5", "einops", "packaging", "ninja", "flash-linear-attention", "numpy")
+    .pip_install("torch>=2.5", "einops", "packaging", "ninja", "flash-linear-attention", "safetensors", "numpy")
     .add_local_dir("src", remote_path="/app/src", ignore=["**/__pycache__/**"])
     .add_local_dir("scripts", remote_path="/app/scripts", ignore=["**/__pycache__/**"])
 )
@@ -45,7 +45,12 @@ def _stream_command(command: list[str]) -> str:
     import os
     import subprocess
 
-    environment = {**os.environ, "PYTHONPATH": "/app", "PYTHONUNBUFFERED": "1"}
+    environment = {
+        **os.environ,
+        "PYTHONPATH": "/app",
+        "PYTHONUNBUFFERED": "1",
+        "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+    }
     lines: list[str] = []
     with subprocess.Popen(
         command,
@@ -286,6 +291,65 @@ def run_l4_byte_lm_showdown(
         command.extend(["--arms", arms])
     output = _stream_command(command)
     checkpoint_volume.commit()
+    return output
+
+
+@app.function(
+    image=triton_image,
+    gpu="L4",
+    timeout=5400,
+    volumes={"/checkpoints": checkpoint_volume},
+)
+def run_l4_pure_25m(
+    train_anchors_text: str,
+    train_mutations_text: str,
+    heldout_text: str,
+    arm: str = "slot_delta_3to1",
+    dimension: int = 512,
+    hirpa_layers: int = 8,
+    stage1_steps: int = 2400,
+    stage2_steps: int = 800,
+    batch_size: int = 32,
+    micro_batch_size: int = 8,
+    eval_count: int = 64,
+    seed: int = 42,
+    stage1_lr: float = 1.0e-3,
+    stage2_lr: float = 4e-4,
+    checkpoint_dir: str = "",
+    resume_stage1_dir: str = "",
+) -> str:
+    from pathlib import Path
+    import sys
+
+    split_dir = Path("/tmp/pure_split")
+    split_dir.mkdir(parents=True, exist_ok=True)
+    (split_dir / "pure_train_anchors.jsonl").write_text(train_anchors_text, encoding="utf-8")
+    (split_dir / "pure_train_mutations.jsonl").write_text(train_mutations_text, encoding="utf-8")
+    (split_dir / "pure_heldout.jsonl").write_text(heldout_text, encoding="utf-8")
+    command = [
+        sys.executable,
+        "/app/scripts/run_25m_pure_pilot.py",
+        "--arm", arm,
+        "--split-dir", str(split_dir),
+        "--dimension", str(dimension),
+        "--hirpa-layers", str(hirpa_layers),
+        "--stage1-steps", str(stage1_steps),
+        "--stage2-steps", str(stage2_steps),
+        "--batch-size", str(batch_size),
+        "--micro-batch-size", str(micro_batch_size),
+        "--eval-count", str(eval_count),
+        "--seed", str(seed),
+        "--stage1-lr", str(stage1_lr),
+        "--stage2-lr", str(stage2_lr),
+        "--device", "cuda",
+    ]
+    if checkpoint_dir:
+        command.extend(["--checkpoint-dir", checkpoint_dir])
+    if resume_stage1_dir:
+        command.extend(["--resume-stage1-dir", resume_stage1_dir])
+    output = _stream_command(command)
+    if checkpoint_dir:
+        checkpoint_volume.commit()
     return output
 
 
@@ -559,6 +623,9 @@ def main(
     proposals_out: str = "data/loop/proposals.jsonl",
     mojo_mix_fraction: float = 0.35,
     gate_lr_multiplier: float = 0.0,
+    stage1_lr: float = 1.0e-3,
+    micro_batch_size: int = 8,
+    resume_stage1_dir: str = "",
     seed: int = 42,
 ) -> None:
     # Modal CLI initializes its active profile before importing this script,
@@ -645,6 +712,28 @@ def main(
                 seeds=seeds,
                 arms=arms,
                 checkpoint_dir=checkpoint_dir or "/checkpoints/real_byte_showdown",
+            )
+        )
+    elif task == "pure-25m":
+        from pathlib import Path
+
+        split_dir = Path("data/loop")
+        print(
+            run_l4_pure_25m.remote(
+                train_anchors_text=(split_dir / "pure_train_anchors.jsonl").read_text(encoding="utf-8"),
+                train_mutations_text=(split_dir / "pure_train_mutations.jsonl").read_text(encoding="utf-8"),
+                heldout_text=(split_dir / "pure_heldout.jsonl").read_text(encoding="utf-8"),
+                arm=arms or "slot_delta_3to1",
+                dimension=dimension,
+                stage1_steps=steps,
+                stage2_steps=mixed_steps,
+                batch_size=batch_size,
+                micro_batch_size=micro_batch_size,
+                eval_count=eval_count,
+                seed=seed,
+                stage1_lr=stage1_lr,
+                checkpoint_dir=checkpoint_dir,
+                resume_stage1_dir=resume_stage1_dir,
             )
         )
     elif task == "loop-pilot":

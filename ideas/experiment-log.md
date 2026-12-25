@@ -22,3 +22,16 @@ Baseline (`main` @ `0496c9f`, 2-seed `42, 43` mean, `eval_count=64`):
 - `scripts/export_loop_batch.mojo` generated `2,400` balanced rows across `11/11` languages (`448` anchors + `690` verified mutations, `486` duplicates/low-entropy rejected).
 - `slot_delta_3to1` (`3.62M`, `1200 steps, B=16, mojo_mix=0.35`): held-out mean **`2.3377 BPB`** (`hi 1.46`, `ar 1.75`, `ru 1.81`, `sw 1.88`, `es 2.29`, `ko 2.46`, `fr 2.55`, `ja 2.57`, `de 2.63`, `en 2.94`, `zh 3.39` — structural seed compression, not fluent prose). Undertrained `/goal` gates at `1200` steps (`obs 53.1%`, `K50 15.6%`, `abstain 68.8%`, `causal 59.4%`, `bitfield 56.3%`, `xor/end/temp 0%`).
 - Live sample audit caught hallucinated arithmetic inside `open_reasoning` model proposals (`prop_0000..0004`); tightened `export_loop_batch.mojo` to quarantine non-executable model proposals (`model_accepted: 0, model_rejected: 11`).
+
+## Pure 25M-30M 2-Stage Multilingual Pilot (`0%` external corpus)
+
+Leak-free Mojo split (`scripts/export_pure_split.mojo`): `402` train anchors, `910` Mojo verified mutations (`710` rejected), `46` strictly held-out unseen seeds across `11` languages. Both models trained with `bf16` autocast (`T >= 256`, `B=32`, `d=512`, untied `lm_head`).
+
+| Model | Params | Steps (S1+S2) | `obs` | `K5` | `K50` | `data` | `abstain` | `causal` | `temporal` | `bit` | `xor` | `endian` | Best held-out BPB |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `full_attn_rope` (`ap-06LHU81ZcLNMobhRPoZdc7`) | `29.78M` | `2400+800` | `98.4%` | `26.6%` | `0.0%` | `0.0%` | `93.8%` | `92.2%` | **`95.3%`** | **`87.5%`** | **`75.0%`** | **`56.3%`** | `3.4021` (@400, overfit `4.43` @800) |
+| **`slot_delta_3to1`** (`ap-BUBcCzHE8aF9pzMhWTmyhS` + `ap-LyipAM02W7ORE35nZgJ5mP`) | **`27.76M`** | `1600+300` | **`100%`** | **`100%`** | **`98.4%`** | **`93.8%`** | **`93.8%`** | **`100%`** | `70.3%` | `51.6%` | `0.0%` | `0.0%` | **`3.3854`** (@300, still dropping) |
+
+- **What scaled:** `slot_delta_3to1` kept near-perfect epistemic defense (`K50=98.4%`, `data=93.8%`, `causal=100%`, `obs=100%`) after Stage 2 multilingual adaptation, while `29.8M` RoPE TF stayed at `K50=0.0%`, `data=0.0%`.
+- **9/9 confirmation of `<data>` door law:** stopping Stage 1 at `1600` steps left `write_data=0.0282`, `trust_data=0.0332` (`<data>` unopened), explaining `xor/endian=0%` while `temporal` jumped `6.3% -> 70.3%` in Stage 2.
+- **Honest data wall:** `402` seeds (~36 sentences/lang) cannot teach fluent 11-language prose to either `27.8M` or `29.8M` — both emitted gibberish/repetition and leaked `bit_ops` mutation syntax into natural causal prompts (`ko` HIRPA, `ja` RoPE TF).
