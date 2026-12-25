@@ -336,17 +336,26 @@ class GatedDeltaNetLayer(nn.Module):
         if write_modulation is not None:
             beta = beta * write_modulation
 
+        fla_dtype = (
+            query.dtype
+            if query.dtype in (torch.bfloat16, torch.float16)
+            else (
+                torch.get_autocast_dtype("cuda")
+                if hidden.is_cuda and torch.is_autocast_enabled("cuda")
+                else None
+            )
+        )
         if (
-            sequence_length >= 256
+            sequence_length >= 16
             and hidden.is_cuda
-            and query.dtype in (torch.bfloat16, torch.float16)
+            and fla_dtype in (torch.bfloat16, torch.float16)
             and _FLA_CHUNK_GATED_DELTA_RULE is not None
         ):
-            # Match post-decay write convention: S_t = alpha_t * (S_{t-1} + beta_t k_t (v_t - S_{t-1}^T k_t)^T).
-            scaled_value = value * alpha.unsqueeze(-1).to(value.dtype)
+            # Cast after RMSNorm/conv/normalize so autocast never drops FLA to Python fallback.
+            scaled_value = (value * alpha.unsqueeze(-1)).to(fla_dtype)
             stacked, state = _FLA_CHUNK_GATED_DELTA_RULE(
-                query,
-                key,
+                query.to(fla_dtype),
+                key.to(fla_dtype),
                 scaled_value,
                 log_alpha.float(),
                 beta.float(),
