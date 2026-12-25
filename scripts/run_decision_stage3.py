@@ -169,9 +169,9 @@ def _sample_decision_chunks_with_meta(
     thought_mix: float,
     tokenizer: ProtectedByteSubwordTokenizer,
     rng: random.Random,
-) -> list[list[tuple[int, str, TokenizedTaskExample]]]:
-    chunks: list[list[tuple[int, str, TokenizedTaskExample]]] = []
-    current: list[tuple[int, str, TokenizedTaskExample]] = []
+) -> list[list[tuple[int, str, str, TokenizedTaskExample]]]:
+    chunks: list[list[tuple[int, str, str, TokenizedTaskExample]]] = []
+    current: list[tuple[int, str, str, TokenizedTaskExample]] = []
     total = 0
     while total < target_count:
         role = rng.choice(roles)
@@ -182,7 +182,7 @@ def _sample_decision_chunks_with_meta(
         for row_index, item in group:
             use_thought = rng.random() < thought_mix
             example = _decision_item_to_example(item, tokenizer, use_thought)
-            current.append((row_index, str(item["group_id"]), example))
+            current.append((row_index, str(item["group_id"]), str(item["role"]), example))
             total += 1
     if current:
         chunks.append(current)
@@ -192,18 +192,19 @@ def _sample_decision_chunks_with_meta(
 def _train_stimulus_step(
     model: torch.nn.Module,
     optimizer: torch.optim.Optimizer,
-    decision_chunks: list[list[tuple[int, str, TokenizedTaskExample]]],
+    decision_chunks: list[list[tuple[int, str, str, TokenizedTaskExample]]],
     other_examples: list[TokenizedTaskExample],
     stimulus_bank: torch.Tensor,
     geometry_weight: float,
     contrast_weight: float,
+    skip_stimulus_roles: set[str],
     device: torch.device,
     micro_batch_size: int,
     min_length: int,
     use_bf16: bool,
 ) -> tuple[float, float, float]:
     optimizer.zero_grad(set_to_none=True)
-    decision_examples = [ex for chunk in decision_chunks for _idx, _gid, ex in chunk]
+    decision_examples = [ex for chunk in decision_chunks for _idx, _gid, _role, ex in chunk]
     total_target_tokens = float(
         sum(len(ex.target_ids) for ex in decision_examples)
         + sum(len(ex.target_ids) for ex in other_examples)
@@ -214,9 +215,10 @@ def _train_stimulus_step(
     chunk_count = max(1, len(decision_chunks))
 
     for chunk in decision_chunks:
-        row_indices = [row_idx for row_idx, _gid, _ex in chunk]
-        group_ids = [gid for _row_idx, gid, _ex in chunk]
-        examples = [ex for _row_idx, _gid, ex in chunk]
+        row_indices = [row_idx for row_idx, _gid, _role, _ex in chunk]
+        group_ids = [gid for _row_idx, gid, _role, _ex in chunk]
+        chunk_roles = [role for _row_idx, _gid, role, _ex in chunk]
+        examples = [ex for _row_idx, _gid, _role, ex in chunk]
         input_ids, target_ids, loss_mask = _pad_batch_min_length(
             examples, device, min_length=min_length
         )
@@ -224,7 +226,9 @@ def _train_stimulus_step(
             [len(ex.prompt_ids) - 1 for ex in examples], dtype=torch.long, device=device
         )
         row_positions = torch.arange(len(examples), device=device)
-        stimulus_slice = stimulus_bank[row_indices].to(device)
+        keep_positions = [
+            pos for pos, role in enumerate(chunk_roles) if role not in skip_stimulus_roles
+        ]
 
         with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
             hidden, _aux = model.forward_hidden(input_ids)
@@ -244,10 +248,18 @@ def _train_stimulus_step(
                 1.0, total_target_tokens
             )
             last_hidden = hidden[row_positions, prompt_last]
-            geom_loss = compute_relational_geometry_loss(last_hidden, stimulus_slice)
-            contrast_loss = compute_contrast_direction_loss(
-                last_hidden, stimulus_slice, group_ids
-            )
+            if len(keep_positions) >= 2:
+                kept_rows = [row_indices[pos] for pos in keep_positions]
+                kept_groups = [group_ids[pos] for pos in keep_positions]
+                kept_hidden = last_hidden[keep_positions]
+                stimulus_slice = stimulus_bank[kept_rows].to(device)
+                geom_loss = compute_relational_geometry_loss(kept_hidden, stimulus_slice)
+                contrast_loss = compute_contrast_direction_loss(
+                    kept_hidden, stimulus_slice, kept_groups
+                )
+            else:
+                geom_loss = last_hidden.new_tensor(0.0)
+                contrast_loss = last_hidden.new_tensor(0.0)
             scaled = (
                 ce_loss
                 + (geometry_weight / chunk_count) * geom_loss
@@ -327,6 +339,7 @@ def run_stage3(
     stimulus_path: str = "",
     geometry_weight: float = 0.0,
     contrast_weight: float = 0.0,
+    skip_stimulus_roles: str = "byte_contract",
 ) -> dict[str, object]:
     torch.manual_seed(seed)
     rng = random.Random(seed)
@@ -366,6 +379,7 @@ def run_stage3(
     curve: list[dict[str, object]] = []
     start_time = time.monotonic()
 
+    skip_roles_set = {name.strip() for name in skip_stimulus_roles.split(",") if name.strip()}
     for step_index in range(steps):
         base_rate = _learning_rate_for_step(step_index, steps, learning_rate, "cosine")
         for group, multiplier in zip(optimizer.param_groups, rate_multipliers):
@@ -395,6 +409,7 @@ def run_stage3(
                 stimulus_bank,
                 geometry_weight,
                 contrast_weight,
+                skip_roles_set,
                 device,
                 micro_batch_size,
                 min_length,
@@ -497,6 +512,7 @@ def main() -> None:
     parser.add_argument("--stimulus-path", default="")
     parser.add_argument("--geometry-weight", type=float, default=0.0)
     parser.add_argument("--contrast-weight", type=float, default=0.0)
+    parser.add_argument("--skip-stimulus-roles", default="byte_contract")
     parser.add_argument("--eval-count", type=int, default=64)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--checkpoint-dir", default="")
@@ -532,6 +548,7 @@ def main() -> None:
         stimulus_path=args.stimulus_path,
         geometry_weight=args.geometry_weight,
         contrast_weight=args.contrast_weight,
+        skip_stimulus_roles=args.skip_stimulus_roles,
     )
     print(json.dumps(row, ensure_ascii=False), flush=True)
 
