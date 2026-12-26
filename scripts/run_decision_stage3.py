@@ -41,6 +41,74 @@ from src.torch_hirpa.cognitive_core.thought_tasks import (
 )
 
 
+def capture_slow_core_anchor(model: torch.nn.Module) -> dict[str, torch.Tensor]:
+    anchor: dict[str, torch.Tensor] = {}
+    for name, parameter in model.named_parameters():
+        if _is_slow_core_parameter(name):
+            anchor[name] = parameter.detach().clone()
+    return anchor
+
+
+def _is_slow_core_parameter(name: str) -> bool:
+    return (
+        name.startswith("write_gate_logits")
+        or name.startswith("trust_logits")
+        or name.startswith("trust_alpha_logit")
+        or "decay_step_raw" in name
+        or name.startswith("blocks.0.")
+        or name.startswith("blocks.1.")
+        or name.startswith("blocks.2.")
+        or name.startswith("blocks.3.")
+    )
+
+
+def compute_synaptic_anchor_loss(
+    model: torch.nn.Module,
+    anchor: dict[str, torch.Tensor],
+) -> torch.Tensor:
+    terms: list[torch.Tensor] = []
+    for name, parameter in model.named_parameters():
+        if name in anchor:
+            diff = parameter.float() - anchor[name].float()
+            terms.append(diff.pow(2).mean())
+    if not terms:
+        return next(model.parameters()).new_tensor(0.0)
+    return torch.stack(terms).mean()
+
+
+def _build_cms_optimizer(
+    model: torch.nn.Module,
+    kind: str,
+    learning_rate: float,
+    slow_scale: float,
+) -> tuple[torch.optim.Optimizer, list[float]]:
+    if slow_scale >= 1.0:
+        return _build_optimizer(model, kind, learning_rate)
+    slow_params: list[torch.nn.Parameter] = []
+    fast_params: list[torch.nn.Parameter] = []
+    gate_params: list[torch.nn.Parameter] = []
+    for name, parameter in model.named_parameters():
+        if not parameter.requires_grad:
+            continue
+        if (
+            name.startswith("write_gate_logits")
+            or name.startswith("trust_logits")
+            or name.startswith("trust_alpha_logit")
+        ):
+            gate_params.append(parameter)
+        elif _is_slow_core_parameter(name):
+            slow_params.append(parameter)
+        else:
+            fast_params.append(parameter)
+    groups = [
+        {"params": fast_params, "lr": learning_rate, "weight_decay": 0.01},
+        {"params": slow_params, "lr": learning_rate * slow_scale, "weight_decay": 0.01},
+        {"params": gate_params, "lr": learning_rate * slow_scale, "weight_decay": 0.0},
+    ]
+    multipliers = [1.0, slow_scale, slow_scale]
+    return torch.optim.AdamW(groups, betas=(0.9, 0.95)), multipliers
+
+
 def compute_relational_geometry_loss(
     hirpa_hidden: torch.Tensor,
     stimulus_vectors: torch.Tensor | list[torch.Tensor],
@@ -183,6 +251,7 @@ def _sample_decision_chunks_with_meta(
     target_count: int,
     chunk_limit: int,
     thought_mix: float,
+    byte_thought_mix: float,
     tokenizer: ProtectedByteSubwordTokenizer,
     rng: random.Random,
 ) -> list[list[tuple[int, str, str, TokenizedTaskExample]]]:
@@ -196,9 +265,11 @@ def _sample_decision_chunks_with_meta(
             chunks.append(current)
             current = []
         for row_index, item in group:
-            use_thought = rng.random() < thought_mix
+            item_role = str(item["role"])
+            active_mix = byte_thought_mix if item_role == "byte_contract" else thought_mix
+            use_thought = rng.random() < active_mix
             example = _decision_item_to_example(item, tokenizer, use_thought)
-            current.append((row_index, str(item["group_id"]), str(item["role"]), example))
+            current.append((row_index, str(item["group_id"]), item_role, example))
             total += 1
     if current:
         chunks.append(current)
@@ -214,6 +285,8 @@ def _train_stimulus_step(
     geometry_weight: float,
     contrast_weight: float,
     skip_stimulus_roles: set[str],
+    anchor_params: dict[str, torch.Tensor] | None,
+    anchor_l2_weight: float,
     device: torch.device,
     micro_batch_size: int,
     min_length: int,
@@ -310,6 +383,10 @@ def _train_stimulus_step(
         total_ce += float(ce_loss.detach().item())
         index += len(candidate)
 
+    if anchor_params is not None and anchor_l2_weight > 0.0:
+        anchor_loss = anchor_l2_weight * compute_synaptic_anchor_loss(model, anchor_params)
+        anchor_loss.backward()
+
     torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
     optimizer.step()
     return total_ce, total_geom, total_contrast
@@ -356,6 +433,10 @@ def run_stage3(
     geometry_weight: float = 0.0,
     contrast_weight: float = 0.0,
     skip_stimulus_roles: str = "byte_contract",
+    cms_slow_lr_scale: float = 1.0,
+    anchor_l2_weight: float = 0.0,
+    byte_thought_mix: float = 0.25,
+    max_thought_tokens: int = 32,
 ) -> dict[str, object]:
     torch.manual_seed(seed)
     rng = random.Random(seed)
@@ -365,7 +446,10 @@ def run_stage3(
     model, kind = _build_scaled_arm(arm_name, tokenizer.vocab_size, dimension, hirpa_layers, device)
     state_path = Path(init_checkpoint_dir) / "model.safetensors"
     model.load_state_dict(load_file(str(state_path), device=str(device)), strict=True)
-    optimizer, rate_multipliers = _build_optimizer(model, kind, learning_rate)
+    optimizer, rate_multipliers = _build_cms_optimizer(
+        model, kind, learning_rate, cms_slow_lr_scale
+    )
+    anchor_params = capture_slow_core_anchor(model) if anchor_l2_weight > 0.0 else None
 
     _all_indexed, train_by_role_indexed = _load_decision_groups_with_indices(decision_train_path)
     roles = sorted(train_by_role_indexed.keys())
@@ -417,6 +501,7 @@ def run_stage3(
                 decision_count,
                 max(8, micro_batch_size),
                 thought_mix,
+                byte_thought_mix,
                 tokenizer,
                 rng,
             )
@@ -429,6 +514,8 @@ def run_stage3(
                 geometry_weight,
                 contrast_weight,
                 skip_roles_set,
+                anchor_params,
+                anchor_l2_weight,
                 device,
                 micro_batch_size,
                 min_length,
@@ -477,7 +564,7 @@ def run_stage3(
         ood_items,
         device=device,
         escalate_threshold=escalate_threshold,
-        max_thought_tokens=32,
+        max_thought_tokens=max_thought_tokens,
     )
     rc_gates = _eval_rc_gates(model, tokenizer, eval_count, seed, device)
     swe_report: dict[str, object] = {}
@@ -533,6 +620,10 @@ def main() -> None:
     parser.add_argument("--geometry-weight", type=float, default=0.0)
     parser.add_argument("--contrast-weight", type=float, default=0.0)
     parser.add_argument("--skip-stimulus-roles", default="byte_contract")
+    parser.add_argument("--cms-slow-lr-scale", type=float, default=1.0)
+    parser.add_argument("--anchor-l2-weight", type=float, default=0.0)
+    parser.add_argument("--byte-thought-mix", type=float, default=0.25)
+    parser.add_argument("--max-thought-tokens", type=int, default=32)
     parser.add_argument("--eval-count", type=int, default=64)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--checkpoint-dir", default="")
@@ -569,6 +660,10 @@ def main() -> None:
         geometry_weight=args.geometry_weight,
         contrast_weight=args.contrast_weight,
         skip_stimulus_roles=args.skip_stimulus_roles,
+        cms_slow_lr_scale=args.cms_slow_lr_scale,
+        anchor_l2_weight=args.anchor_l2_weight,
+        byte_thought_mix=args.byte_thought_mix,
+        max_thought_tokens=args.max_thought_tokens,
     )
     print(json.dumps(row, ensure_ascii=False), flush=True)
 

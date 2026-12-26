@@ -682,6 +682,10 @@ def run_l4_decision_stage3(
     stimulus_path: str = "",
     geometry_weight: float = 0.0,
     contrast_weight: float = 0.0,
+    cms_slow_lr_scale: float = 1.0,
+    anchor_l2_weight: float = 0.0,
+    byte_thought_mix: float = 0.25,
+    max_thought_tokens: int = 32,
     eval_count: int = 64,
     seed: int = 42,
 ) -> str:
@@ -715,6 +719,10 @@ def run_l4_decision_stage3(
         "--learning-rate", str(learning_rate),
         "--thought-mix", str(thought_mix),
         "--escalate-threshold", str(escalate_threshold),
+        "--cms-slow-lr-scale", str(cms_slow_lr_scale),
+        "--anchor-l2-weight", str(anchor_l2_weight),
+        "--byte-thought-mix", str(byte_thought_mix),
+        "--max-thought-tokens", str(max_thought_tokens),
         "--eval-count", str(eval_count),
         "--seed", str(seed),
         "--checkpoint-dir", checkpoint_dir,
@@ -785,6 +793,10 @@ def main(
     stimulus_path: str = "",
     geometry_weight: float = 0.0,
     contrast_weight: float = 0.0,
+    cms_slow_lr_scale: float = 1.0,
+    anchor_l2_weight: float = 0.0,
+    byte_thought_mix: float = 0.25,
+    max_thought_tokens: int = 32,
     host_model_id: str = "Qwen/Qwen3.5-9B-Base",
     seed: int = 42,
 ) -> None:
@@ -931,9 +943,12 @@ def main(
     elif task == "extract-stimulus":
         from pathlib import Path
 
+        stimulus_train = (
+            suite if suite and suite != "nonce,mixed" else "data/decision/train.jsonl"
+        )
         print(
             run_l4_extract_stimulus.remote(
-                train_jsonl_text=Path(suite or "data/decision/train.jsonl").read_text(encoding="utf-8"),
+                train_jsonl_text=Path(stimulus_train).read_text(encoding="utf-8"),
                 model_id=host_model_id,
                 out_path=checkpoint_dir or "/checkpoints/stimulus_v1/qwen35_9b_base_l20.safetensors",
             )
@@ -941,9 +956,12 @@ def main(
     elif task == "decision-stage3":
         from pathlib import Path
 
+        decision_train = (
+            suite if suite and suite != "nonce,mixed" else "data/decision/train.jsonl"
+        )
         print(
             run_l4_decision_stage3.remote(
-                decision_train_text=Path("data/decision/train.jsonl").read_text(encoding="utf-8"),
+                decision_train_text=Path(decision_train).read_text(encoding="utf-8"),
                 decision_ood_text=Path("data/decision/eval_ood.jsonl").read_text(encoding="utf-8"),
                 mojo_train_text=Path("data/loop/pure_mojo_train.jsonl").read_text(encoding="utf-8"),
                 swe_eval_text=Path("data/decision/swe_decision_test_eval.jsonl").read_text(encoding="utf-8"),
@@ -959,6 +977,10 @@ def main(
                 stimulus_path=stimulus_path,
                 geometry_weight=geometry_weight,
                 contrast_weight=contrast_weight,
+                cms_slow_lr_scale=cms_slow_lr_scale,
+                anchor_l2_weight=anchor_l2_weight,
+                byte_thought_mix=byte_thought_mix,
+                max_thought_tokens=max_thought_tokens,
                 eval_count=eval_count,
                 seed=seed,
             )

@@ -114,6 +114,9 @@ def test_byte_contract_independent_verifier() raises:
         for index in range(len(group)):
             var recomputed = _verify_byte_contract_prompt(group[index].prompt)
             assert_equal(recomputed, group[index].label)
+            assert_true(string_contains(group[index].thought, String("h:")))
+            assert_true(string_contains(group[index].thought, String("|l:")))
+            assert_true(string_contains(group[index].thought, String("|le:")))
 
 
 def test_train_and_ood_use_disjoint_wording() raises:

@@ -636,6 +636,94 @@ def generate_injection_guard_group(
     return examples^
 
 
+def _hex_nibble_char(value: Int) -> String:
+    var buffer = List[UInt8]()
+    buffer.append(_hex_nibble(value & 0xF))
+    return String(unsafe_from_utf8=Span(buffer))
+
+
+def _format_xor_subroutine_trace(
+    magic: Int, flags: Int, low_byte: Int, high_byte: Int
+) -> String:
+    var bytes_list = List[Int]()
+    bytes_list.append(magic)
+    bytes_list.append(flags)
+    bytes_list.append(low_byte)
+    bytes_list.append(high_byte)
+    var high_steps = String("")
+    var low_steps = String("")
+    var high_acc = (bytes_list[0] >> 4) & 0xF
+    var low_acc = bytes_list[0] & 0xF
+    for index in range(1, 4):
+        var next_high = (bytes_list[index] >> 4) & 0xF
+        var next_low = bytes_list[index] & 0xF
+        var out_high = high_acc ^ next_high
+        var out_low = low_acc ^ next_low
+        if index > 1:
+            high_steps += String(",")
+            low_steps += String(",")
+        high_steps += (
+            _hex_nibble_char(high_acc)
+            + String("^")
+            + _hex_nibble_char(next_high)
+            + String(":")
+            + _hex_nibble_char(out_high)
+        )
+        low_steps += (
+            _hex_nibble_char(low_acc)
+            + String("^")
+            + _hex_nibble_char(next_low)
+            + String(":")
+            + _hex_nibble_char(out_low)
+        )
+        high_acc = out_high
+        low_acc = out_low
+    return String("h:") + high_steps + String("|l:") + low_steps
+
+
+def _format_byte_contract_thought(
+    magic: Int,
+    flags: Int,
+    required_flag: Int,
+    low_byte: Int,
+    high_byte: Int,
+    provided_checksum: Int,
+    threshold: Int,
+) -> String:
+    var expected_checksum = magic ^ flags ^ low_byte ^ high_byte
+    var flag_ok = (flags & required_flag) == required_flag
+    var xor_ok = expected_checksum == provided_checksum
+    var uint16_value = low_byte + (high_byte << 8)
+    var endian_ok = uint16_value <= threshold
+    var verdict = String("Y") if (flag_ok and xor_ok and endian_ok) else String("N")
+    var flag_tag = String("ok") if flag_ok else String("bad")
+    var xor_tag = String("ok") if xor_ok else String("bad")
+    var le_tag = String("ok") if endian_ok else String("bad")
+    return (
+        _format_xor_subroutine_trace(magic, flags, low_byte, high_byte)
+        + String("|x:")
+        + _hex_byte(expected_checksum)
+        + String("=")
+        + _hex_byte(provided_checksum)
+        + String(":")
+        + xor_tag
+        + String("|f:")
+        + _hex_byte(flags)
+        + String(":")
+        + flag_tag
+        + String("|le:")
+        + String(high_byte * 256)
+        + String("+")
+        + String(low_byte)
+        + String("=")
+        + String(uint16_value)
+        + String(":")
+        + le_tag
+        + String("->")
+        + verdict
+    )
+
+
 def _format_packet(
     magic: Int, flags: Int, low_byte: Int, high_byte: Int, checksum: Int
 ) -> String:
@@ -699,11 +787,9 @@ def generate_byte_contract_group(
             + String("<speech>")
             + question
             + String("<answer>"),
-            String("xor=")
-            + _hex_byte(checksum)
-            + String(" le=")
-            + String(uint16_value)
-            + String(" -> Y"),
+            _format_byte_contract_thought(
+                magic, flags, required_flag, low_byte, high_byte, checksum, threshold
+            ),
             String("Y"),
             String("byte_valid"),
         )
@@ -723,11 +809,9 @@ def generate_byte_contract_group(
             + String("<speech>")
             + question
             + String("<answer>"),
-            String("xor=")
-            + _hex_byte(checksum)
-            + String("!=")
-            + _hex_byte(bad_checksum)
-            + String(" -> N"),
+            _format_byte_contract_thought(
+                magic, flags, required_flag, low_byte, high_byte, bad_checksum, threshold
+            ),
             String("N"),
             String("byte_bad_checksum"),
         )
@@ -747,9 +831,15 @@ def generate_byte_contract_group(
             + String("<speech>")
             + question
             + String("<answer>"),
-            String("flag_missing=")
-            + _hex_byte(bad_flags)
-            + String(" -> N"),
+            _format_byte_contract_thought(
+                magic,
+                bad_flags,
+                required_flag,
+                low_byte,
+                high_byte,
+                bad_flags_checksum,
+                threshold,
+            ),
             String("N"),
             String("byte_bad_flag"),
         )
@@ -769,11 +859,9 @@ def generate_byte_contract_group(
             + String("<speech>")
             + question
             + String("<answer>"),
-            String("le=")
-            + String(over_value)
-            + String(">")
-            + String(threshold)
-            + String(" -> N"),
+            _format_byte_contract_thought(
+                magic, flags, required_flag, over_low, over_high, over_checksum, threshold
+            ),
             String("N"),
             String("byte_over_endian"),
         )
