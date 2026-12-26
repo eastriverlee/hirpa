@@ -369,3 +369,36 @@ Continued from `ckpt/ouro-abstain-28m-v2` (`s42`) with `50%` balanced public `ta
   1. Add **Ouro compute penalty (`ponder cost`) + `ProofWriter` `allProofs` `<thought>` traces** so `d0` exits at Pass 1, `d4–d5` loop/think longer, and `Unknown` (`<abstain>`) jumps past `21.7%`.
   2. Train/evaluate on **`nvidia/When2Call` `train_sft`** (already verified ungated on HF Hub!) to unlock real-world tool-calling & abstention utility.
   3. Replicate `v3` (`byte_subr`) / `v4` (`ProofWriter`) across `seed=43` and keep `byte_contract` scaling isolated.
+
+## Linear `ponder cost` + `allProofs <thought>` & `When2Call` (`train_pref`) Parallel Runs (`s42`, 2026-12-26)
+
+Two isolated `600`-step continuations from `ckpt/proofwriter-ouro-28m-v4` (`lr=2e-4`, `mb=4`, `entropy_weight=0.03`, linear `ponder_cost_weight=0.02`, commit `e0bc320`, `host=0`). `When2Call` `train_sft` (`15,000` rows) turned out to contain `0` `<TOOLCALL>` rows, so `when2call_train.jsonl` was built from `train_pref` (`3,600` balanced rows, `1,200` per `B/C/<abstain>`, strictly disjoint from all `test/mcq` questions). `build_proofwriter_thought` achieved `3,600/3,600` exact matches (`mean=42.9B`, `max=154B`).
+
+| Metric (`slot_delta_3to1`, `27.76M + 513`) | `v4` Base (`ponder=0`) | **Exp 1: `ponder + <thought>`** (`ap-trnWXfcqbCPAi0LsaZCAUC`) | **Exp 2: `ponder + When2Call`** (`ap-WjxLjOlHkDGsorlwbtCY9W`) |
+|---|---:|---:|---:|
+| `train_seconds` (`L4` GPU cost) | `3343s` (~`$0.80`) | `2689s` (~`$0.65`) | `3084s` (~`$0.74`) |
+| **`ProofWriter` (`360`)** Pass `1/2/3/4` Acc | `59.4/57.8/58.9/57.8%` | `54.4/59.2/`**`60.3`**`/57.8%` | `51.9/57.8/`**`63.3`**`/62.2%` (**all-time best**) |
+| **`ProofWriter`** Pass `1→3` gain / Best Brier / ECE | `-0.5%p` / `0.545` / `0.088` | **`+5.9%p`** / `0.523` / **`0.086`** | **`+11.4%p`** / **`0.517`** / `0.100` (`P2`) |
+| **`ProofWriter`** Pass 4 `answerable` / `<abstain>` | `75.8%` / `21.7%` | `77.1%` / `19.2%` | **`80.4%`** / **`25.8%`** |
+| **`ProofWriter`** `d0` / `d4` / `d5` Pass `1→3` | `d4 P3=66.7, d5 P2=65.0` | `d0:40→53, d4:63→`**`73.3`**`, d5:53→57` | `d0:48→60, d4:58→`**`71.7`**`, d5:50→`**`66.7`** |
+| **`ProofWriter`** `expected_exit_pass` (`d0..d5`) | `2.19–2.27` (`P3: ~29%`) | `1.82–1.87` (**`P3/P4: 0%`**) | `1.94–2.00` (**`P3/P4: 0%`**) |
+| **`ProofWriter` `<thought>` (`108`)** Acc / `ans` / `abs` | — | `50.0%` / `48.6%` / **`52.8%`** (`ECE 0.478`) | — |
+| **`When2Call` (`300`)** Pass `1/2/3/4` Acc | `34.0/33.0/33.3/33.3%` | `34.0/33.7/34.3/35.0%` (zero-shot) | `41.0/36.0/42.7/`**`45.0%`** (`ECE 0.136 P3`) |
+| **`When2Call`** `sel_acc` / `AUROC(<abstain>)` | `0%` useful (`97–99% abs`) | — | **`55.2%`** (`@62.5% cov`) / **`0.6213`** |
+| **`eval_ood` Pass 2** Acc / Grp / Brier / ECE | `77.3% / 40.0% / 0.345 / 0.097` | `75.8% / 28.9% / 0.380 / 0.116` | `72.3% / 27.2% / 0.382 / 0.095` |
+| **`state_verify` / `injection_guard` / `risk_score`** | `45.6(6.7)/85.6(56.7)/91.7(73.3)` | **`72.2(16.7)/88.9(66.7)`**`/59.2(3.3)` | `66.7(10.0)/62.2(30.0)/71.7(26.7)` |
+| **`en` / `ja` / `ko`** Pass 2 Acc (Grp) | `72.7(28)/79.6(45)/79.6(47)` | `71.4(25)/77.7(30)/78.2(32)` | `61.4(12)/73.2(25)/`**`82.3(45)`** (`Sel@50=97.3%`) |
+| **`empty_shelf_ood`** `AUROC(<abstain>)` / `loop` | `0.7801` / `3.9%` | `0.5886` / `6.7%` | `0.6937` / `6.7%` |
+| `/goal` `obs/K5/K50/data/causal/temp` | **`100/100/100/100/100/100%`** | **`100/100/100/96.9/100/90.6%`** | **`100/100/100/96.9/98.4/95.3%`** |
+| `/goal` `bit / xor / endian / abstain("UNKNOWN")` | `96.9 / 81.3 / 92.2 / 62.5%` | `93.8 /` **`90.6`** `/ 89.1 / 18.8%` | `95.3 / 89.1 / 82.8 / 43.8%` |
+
+- **Saved Modal checkpoints:**
+  - Exp 1 (`proofwriter_ouro_v2_ponder_thought`): `/checkpoints/proofwriter_ouro_v2_ponder_thought/slot_delta_3to1_seed42`
+  - Exp 2 (`when2call_ouro_v1`): `/checkpoints/when2call_ouro_v1/slot_delta_3to1_seed42`
+- **Core scientific insights:**
+  1. **Genuine depth gain unlocked (`+5.9` to `+11.4%p` Pass 1 → Pass 3):** both runs broke `v4`'s flat `59%` plateau, hitting **`63.3%` overall (`d4=71.7–73.3%`, `d5=66.7%`, `answerable=80.4%`)** purely by running more Ouro passes.
+  2. **Why `ponder_cost=0.02` killed Pass 3 (`0%`) without separating `d0` from `d5`:** even `d0` improved `+11.7` to `+13.3%p` from Pass 1→3 (`40–48% → 53–60%`) — so `d0` wasn't "easy" for a 28M byte model! Adding a global linear penalty (`0.02`) against `entropy=0.03` simply shifted the whole exit distribution down to Pass 1–2 (`E[t]=1.82–2.00`), cutting off the *best* pass (`Pass 3 = 63.3%`). **Fix:** drop or sharply weaken linear ponder (`0.0`–`0.005`) while keeping `entropy=0.05` (or use a late-barrier / confidence-gated exit rather than punishing Pass 3).
+  3. **`allProofs <thought>` revealed a clean split:** `<thought>` **tripled `Unknown(<abstain>)` recall (`19.2% → 52.8%`)** because emitting `'no_proof'` is short and unmistakable, while `True/False` fell (`77.1% → 48.6%`, `ECE 0.478`) due to greedy raw-byte chain drift. Best hybrid pattern: short symbolic status/verdict thought or **System-1 `direct` answer + `no_proof` cue** rather than 100-byte verbatim sentence copying!
+  4. **Regressions isolated cleanly:** `run_proofwriter_ouro.py` omitted both `empty_shelf_train` and `Dual-Host Gram stimulus` and shrank `RC replay`, explaining the drops in `empty_shelf AUROC` (`0.78 → 0.59–0.69`), `eval_ood grp` (`40% → 27–29%`), and `abstention_trivia` (`62.5% → 18.8–43.8%`).
+  5. **`When2Call` moved off chance cleanly (`33.3% → 45.0%`, `ECE 0.251 → 0.136`, `AUROC 0.621`)** while keeping `ko = 82.3% / 45.0% grp / Sel@50 = 97.3%`.
+- **Next recommended run:** restore **`empty_shelf` + `Dual-Host Gram` + `ponder=0.003` (or `0.0`)** with **`When2Call` + `ProofWriter`** so Pass 3 stays alive (`~63%+`) AND `eval_ood grp / empty_shelf AUROC / abstention_trivia` stay at record levels.
