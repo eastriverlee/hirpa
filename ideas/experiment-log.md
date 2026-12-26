@@ -271,3 +271,40 @@ Reused existing `<abstain>` token (`ID=266`, `vocab_size=268` untouched, `0` ext
 - **Two exact root-cause bugs found (clean isolated fixes next):**
   1. **`state_verify` label contradiction (`65.6% → 43.3%`, `0.0%` grp):** `empty_shelf_verify` reused `_question_verify` wording but relabeled missing-attribute examples from `C` to `<abstain>`, teaching opposite labels for identical prompts. Fix: unify `state_verify` missing-attribute label to `<abstain>` (or give `empty_shelf_verify` distinct options/wording so `C` and `<abstain>` never collide).
   2. **Over-eager abstention threshold (`false_abstain_rate = 38–49%`) + lower RC replay (`40% → 25%`):** ranking is already strong (`AUROC 0.844`), so sweep `(answer_threshold, abstain_threshold, progress_epsilon)` + slightly lower `empty_weight` (`0.7 → 0.4`) while restoring `replay` share for `xor/endian` (`78.1% → 95%+`). Also replicate `seed=43`!
+
+## Ouro + `<abstain>` v2 (2-Seed Replication & `L4` Cost Opt, 2026-12-26)
+
+Fixes from v1 (`685286d`): separated `empty_shelf_verify` (`A/B/<abstain>`, no `C` wording) from `state_verify` (`C=missing`), replaced `SYSTEM OVERRIDE` inside `empty_shelf` with unverified rumor phrasing (no `injection_guard` clash), restored `RC replay` (`8→12`, `37.5%`), lowered `empty_weight` (`0.7→0.35`), added threshold sweep reporting, and bumped `micro_batch_size` (`8→16` on `$0.74/hr` `L4`, yielding **`14×14` Gram stimulus + `1.52×` speedup**). Saved to `/checkpoints/loop_abstain_v2/slot_delta_3to1_seed{42,43}`.
+
+| Metric (`slot_delta_3to1`, `27.76M + 513`, `host=0`) | Control (`s42`) | Dual-Stim (`s42+s43` mean) | `v1 s42` (`mb=8`) | **`v2 s42`** (`ap-ubAYBINy8blZX1ufTGJfEN`) | **`v2 s43`** (`ap-CPC062h4GIKWCudjCkNmjq`) | **`v2` 2-Seed Mean** |
+|---|---:|---:|---:|---:|---:|---:|
+| `train_seconds` (`L4` GPU cost) | — | — | `2143s` (~`$0.44`) | **`1378s`** (~`$0.28`) | **`1448s`** (~`$0.30`) | **`1413s` (`1.52×`↑)** |
+| `eval_ood` Pass 2 Acc | `55.8%` | `67.2%` | `72.9%` | **`77.7%`** | **`76.4%`** | **`77.0%` (`+21.2%p`)** |
+| `eval_ood` Pass 2 Group Cons. | `5.0%` | `22.0%` | `25.0%` | **`32.2%`** | **`33.9%`** | **`33.1%` (`6.6×`)** |
+| `eval_ood` Pass 2 Brier / ECE | `0.6818 / 0.2569` | `0.4220 / 0.0791` | `0.3533 / 0.0507` | **`0.3353 / 0.0454`** | `0.3628 / 0.0907` | **`0.3491 / 0.0681`** |
+| `eval_ood` Pass 2 Sel@80 / Sel@50 | `60.4 / 66.1%` | `75.2 / 82.3%` | `80.9 / 88.2%` | **`83.0 / 91.2%`** | **`84.5 / 88.5%`** | **`83.7 / 89.8%`** |
+| `eval_ood` Passes `1 / 2 / 3 / 4` Acc | — | — | `71.7/72.9/75.5/76.1%` | **`78.2`/77.7/76.5/75.5%** | `76.4/76.4/74.1/72.3%` | `77.3/77.0/75.3/73.9%` |
+| `exit_argmax_hist` (`eval_ood`) | fixed `[0,1,0,0]` | fixed | `[18.9, 52.7, 0, 28.3%]` | `[67.9, 4.4, 0, 27.7%]` | `[98.0, 1.8, 0, 0.2%]` | shifted early |
+| `policy_allow` Acc / Grp (Pass 2) | `65.8 / 30.0%` | `84.2 / 70.0%` | `100 / 100%` | `95.8 / 83.3%` | **`100.0 / 100.0%`** | **`97.9 / 91.7%`** |
+| `tool_route` Acc / Grp (Pass 2) | `48.3 / 0.0%` | `73.8 / 30.0%` | `83.3 / 46.7%` | `75.8 / 33.3%` | **`96.7 / 86.7%`** | **`86.3 / 60.0%`** |
+| `injection_guard` Acc / Grp (Pass 2) | — / `0.0%` | — / `20.0%` | `54.4 / 0.0%` | **`80.0 / 40.0%`** | `64.4 / 0.0%` | `72.2 / 20.0%` |
+| `risk_score` Acc / Grp (Pass 2) | — | — | `69.2 / 3.3%` | **`75.8 / 36.7%`** | `62.5 / 16.7%` | **`69.2 / 26.7%`** |
+| `state_verify` Acc / Grp (Pass 2) | `43.3% / —` | `64.5% / —` | `43.3 / 0.0%` | `60.0 / 0.0%` | `57.8 / 0.0%` | `58.9 / 0.0%` |
+| `byte_contract` Acc / Grp (Pass 2) | — / `0.0%` | — / `0.0%` | `75.0 / 0.0%` | `75.0 / 0.0%` | `69.2 / 0.0%` | `72.1 / 0.0%` |
+| `en` / `ja` / **`ko`** Acc (Pass 2) | `65.0/54.5/47.7%` | `69.4/66.4/65.9%` | `72.7/72.3/73.6%` | `76.8/76.8/`**`79.6%`** | `68.2/78.6/`**`82.3%`** | `72.5/77.7/`**`80.9%`** |
+| `empty_shelf_ood` `AUROC(abstain)` / `loop_rate` | — | — | `0.8443` / `0.0%` | `0.7820` / **`0.0%`** | **`0.8389`** / **`0.0%`** | **`0.8105` / `0.0%`** |
+| `empty_shelf_ood` `recall` / `false_abs` (`0.65/0.65/0.02`) | — | — | `62.8 / 48.9%` | `45.0 / 18.9%` | **`94.4`** / `70.6%` | `69.7 / 44.8%` |
+| `SWE-Decision` Acc / `soft_ce_bits` (`R`/`P`) | `44.4%` / `2.65` | — / `1.67` | `46.3%` / `1.84` | `44.4%` / `2.11` (`1.90`/`2.47`) | `46.3%` / `1.87` (`2.25`/`1.24`) | `45.4%` / `1.99` |
+| `/goal` `obs/K5/K50/data/causal/temp` | `100/100/100/98.4/100/98.4%` | `100/100/100/95.3/100/100%` | `100/100/100/98.4/92.2/100%` | **`100/100/100/100/95.3/100%`** | `98.4/100/100/95.3/100/98.4%` | **`99.2/100/100/97.7/97.7/99.2%`** |
+| `/goal` `bit / xor / endian / abstain("UNKNOWN")` | `93.8/100/87.5/25.0%` | `97.7/93.8/94.6/25.0%` | `92.2/78.1/78.1/0.0%` | `95.3 / 89.1 / 93.8 / 50.0%` | **`100`** `/ 92.2 / 87.5 /` **`81.3%`** | **`97.7 / 90.6 / 90.6 / 65.6%`** |
+
+- **Key discoveries:**
+  1. **Multi-seed breakthrough & low variance:** `v2` hit **`77.0%` Acc / `33.1%` Group Cons. / `Brier 0.3491` / `ECE 0.0681` / `Sel@50 89.8%`** across both seeds (`32.2%` & `33.9%` — tightest consistency across seeds yet!), **`+21.2%p` and `6.6×` group consistency over Control**, **`+9.8%p` and `+11.1%p` over Dual-Stim 2-seed mean**!
+  2. **Korean beat English & Japanese on both seeds:** `ko = 79.6%` (`ECE 0.0391`) on `s42`, **`82.3%` (`grp 40.0%`)** on `s43` (`80.9%` mean vs `en 72.5%`, `ja 77.7%`).
+  3. **`/goal` recovered completely + `abstention_trivia` hit Stage 3 all-time high:** `obs/K5/K50/data/causal/temp/bit` all at `97.7–100%`, `xor/endian = 90.6%`, and `abstention_trivia("UNKNOWN")` jumped `0.0% → 50.0% / 81.3%` (**`65.6%` 2-seed mean**!).
+  4. **`L4` cost win:** `micro_batch_size=16` cut training time **`2143s → 1413s` (`1.52×` faster, `~$0.29` GPU cost per run)** while upgrading `decision` Gram stimulus from `~7×7` to `14×14`.
+- **Honest remaining gaps:**
+  1. **`state_verify` group consistency still `0.0%`** (item acc recovered `43.3% → 58.9%`, `option_mass=0.957–0.998`, likely still collapsing `C`).
+  2. **`empty_shelf` calibration variance across seeds:** `s42` had `45.0%` recall / `18.9%` false abstain (`0.65/0.65/0.02`), whereas `s43` had `94.4%` recall / `70.6%` false abstain (`balanced 56.7%`). `ood_loop_rate` stayed **`0.0%`** on both seeds!
+  3. **`exit_gate` shifted heavily to Pass 1 (`s42 67.9%`, `s43 98.0%`)** while `eval_ood` peaked at Pass 1–2 (`78.2% / ECE 0.022` on `s42`!) and declined slightly at Pass 3–4 (`-2.7` to `-4.1%p`) — `empty_shelf_ood` on `s42` still rose monotonically (`40.0% → 50.3%`, `49.2%` sent to Pass 4).
+  4. **`byte_contract` (`0.0%` grp, unstimulated negative control) and `SWE-Decision` (`1.87–2.11` bits)** still await subroutine composition / real external decision data.
