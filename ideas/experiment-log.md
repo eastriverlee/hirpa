@@ -308,3 +308,30 @@ Fixes from v1 (`685286d`): separated `empty_shelf_verify` (`A/B/<abstain>`, no `
   2. **`empty_shelf` calibration variance across seeds:** `s42` had `45.0%` recall / `18.9%` false abstain (`0.65/0.65/0.02`), whereas `s43` had `94.4%` recall / `70.6%` false abstain (`balanced 56.7%`). `ood_loop_rate` stayed **`0.0%`** on both seeds!
   3. **`exit_gate` shifted heavily to Pass 1 (`s42 67.9%`, `s43 98.0%`)** while `eval_ood` peaked at Pass 1–2 (`78.2% / ECE 0.022` on `s42`!) and declined slightly at Pass 3–4 (`-2.7` to `-4.1%p`) — `empty_shelf_ood` on `s42` still rose monotonically (`40.0% → 50.3%`, `49.2%` sent to Pass 4).
   4. **`byte_contract` (`0.0%` grp, unstimulated negative control) and `SWE-Decision` (`1.87–2.11` bits)** still await subroutine composition / real external decision data.
+
+## Ouro + `<abstain>` v2 + `byte_contract` Subroutine (`s42`, 2026-12-26)
+
+Fair S2-initialized test of `data/decision/train_subroutine.jsonl` (`byte_thought_mix=1.0`, `max_thought_tokens=96`, `blocks.0..3` undamped, `mb=16`, `empty_weight=0.35`, Dual-Host Gram consensus, `47a8104`). Saved to `/checkpoints/loop_abstain_v2_subr/slot_delta_3to1_seed42` (`ap-qvqtrIlNcWZo2xb8l0Nqsi`, `train_seconds=940.03s`, **`~$0.19` GPU cost on `L4`**).
+
+| Metric (`slot_delta_3to1`, `27.76M + 513`, `host=0`) | `v2 s42` (no subr) | **`v2 + subr s42`** | Delta |
+|---|---:|---:|---:|
+| `train_seconds` (`L4` GPU cost) | `1378s` (~`$0.28`) | **`940s`** (~`$0.19`) | **`1.47×` faster** |
+| `eval_ood` Pass 2 Acc / Group Cons. | **`77.7%`** / `32.2%` | `76.1%` / **`35.6%`** | **`+3.4%p` grp (all-time best)** |
+| `eval_ood` Pass 2 Brier / ECE | `0.3353` / **`0.0454`** | **`0.3117`** / `0.0770` | **`-0.024` Brier (all-time best)** |
+| `eval_ood` Pass 2 **Sel@80 / Sel@50** | `83.0%` / `91.2%` | **`88.5%` / `97.9%`** (`en 96.4, ko 97.3, ja 99.1%`) | **`+5.5 / +6.7%p` (all-time best)** |
+| `policy_allow` Acc / Grp (Pass 2) | `95.8%` / `83.3%` | **`100.0% / 100.0%`** (`brier=0.0019`) | `+16.7%p` grp |
+| `injection_guard` Acc / Grp (Pass 2) | `80.0%` / `40.0%` | **`83.3% / 66.7%`** (`Sel@50=100%`) | **`+26.7%p` grp (all-time best)** |
+| `tool_route` Acc / Grp (Pass 2) | `75.8%` / `33.3%` | **`85.0% / 46.7%`** (`Sel@50=100%`) | `+13.4%p` grp |
+| `risk_score` / `state_verify` Acc (Grp) | **`75.8% (36.7%)`** / `60.0%` | `62.5% (0.0%)` / `44.4% (0.0%)` | regression |
+| `ko` / `ja` / `en` Acc (Grp) | `79.6(33.3)/76.8(28.3)/76.8(35.0)%` | `78.6(`**`48.3`**`)/`**`80.0(41.7)`**`/69.6(16.7)%` | **`ko` `48.3%` grp!** |
+| `ood_byte_thought` (`<thought>` forced, `120`) | — | `52.5%` / **`3.3%` grp** (`ko: 75.0% / 10.0%`, `ja: 55.0%`, `en: 27.5%`) | tiny crack (`ko`), not solved |
+| `empty_shelf_ood` Passes `1→4` Acc (`Brier`) | `40.0→50.3%` | **`59.7 → 61.9 → 64.2 → 65.0%`** (`0.582→0.469`) | **`+5.3%p` depth!** |
+| `empty_shelf_ood` `AUROC(<abstain>)` / `balanced` (`0.55/0.55/0`) | `0.7820` / `40.3%` | **`0.8809`** / **`61.1%`** (`recall 75.0%, false 26.1%, loop 2.8%`) | **`+0.099` AUROC (all-time best)** |
+| `SWE-Decision` Acc / `soft_ce_bits` (`R`/`P`) | `44.4%` / `2.11` (`1.90`/`2.47`) | `44.4%` / **`1.66`** (`1.96`/ **`1.16`**) | **`P=1.155` bits** |
+| `/goal` `obs/K5/K50/data/causal/temp` | `100/100/100/100/95.3/100%` | `98.4/100/100/100/95.3/98.4%` | intact |
+| `/goal` `bit / xor / endian / abstain("UNKNOWN")` | `95.3/89.1/93.8/50.0%` | `93.8/` **`96.9`** `/87.5/` **`68.8%`** | **`xor +7.8, abstain +18.8%p`** |
+
+- **Key takeaways:**
+  1. **New all-time records on selective calibration & epistemic discrimination:** `eval_ood` **`Grp 35.6%` (`7.1×` Control)**, **`Brier 0.3117`**, **`Sel@50 = 97.9%`** (`ja 99.1%`, `ko 97.3%`, `en 96.4%`!), `injection_guard` **`83.3% / 66.7%`**, `policy_allow` **`100% / 100%`**, `ko` **`48.3%` grp**, and `empty_shelf_ood` **`AUROC(<abstain>) = 0.8809`** (`balanced = 61.1%`, `ood_loop_rate = 2.8%` at `0.55/0.55/0.0`!).
+  2. **Honest `byte_contract` verdict:** subroutine traces cracked Korean slightly (`ko 75.0% / 10.0% grp`, overall `3.3% grp` vs `0.0%`), **not yet solved** — `en` collapsed to `27.5%` (`option_mass=0.942`). Likely needs more `byte_contract` exposure and/or direct supervision on the hex→uint16 trace format rather than `~2.3` items/step; mean `eval_ood` latency on this L4 node was `56.9ms` (`940s` total train time).
+  3. **In-flight next stage:** `task-2835` (`ProofWriter QDep 0..5` multi-hop Ouro + `nvidia/When2Call` zero-shot, `mb=4` after `mb=8` OOM'd at `T=1,259 × 4` passes; zero-shot baseline recorded `31.7/28.3/30.0/30.0%`, `ECE 0.55–0.66`).
