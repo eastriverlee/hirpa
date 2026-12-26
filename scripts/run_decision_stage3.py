@@ -443,7 +443,8 @@ def run_stage3(
                 model, optimizer, batch, device, micro_batch_size, min_length, use_bf16
             )
 
-        if (step_index + 1) % 200 == 0 or (step_index + 1) == steps:
+        eval_every = 400 if steps >= 1200 else 200
+        if (step_index + 1) % eval_every == 0 or (step_index + 1) == steps:
             quick_ood = evaluate_model_on_suite(
                 model, tokenizer, quick_ood_items, device=device
             )["overall"]

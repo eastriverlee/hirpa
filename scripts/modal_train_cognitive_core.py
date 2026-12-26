@@ -660,7 +660,7 @@ def run_l4_extract_stimulus(
 @app.function(
     image=triton_image,
     gpu="L4",
-    timeout=3600,
+    timeout=7200,
     volumes={"/checkpoints": checkpoint_volume},
 )
 def run_l4_decision_stage3(
