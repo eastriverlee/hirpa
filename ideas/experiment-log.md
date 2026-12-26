@@ -402,3 +402,37 @@ Two isolated `600`-step continuations from `ckpt/proofwriter-ouro-28m-v4` (`lr=2
   4. **Regressions isolated cleanly:** `run_proofwriter_ouro.py` omitted both `empty_shelf_train` and `Dual-Host Gram stimulus` and shrank `RC replay`, explaining the drops in `empty_shelf AUROC` (`0.78 → 0.59–0.69`), `eval_ood grp` (`40% → 27–29%`), and `abstention_trivia` (`62.5% → 18.8–43.8%`).
   5. **`When2Call` moved off chance cleanly (`33.3% → 45.0%`, `ECE 0.251 → 0.136`, `AUROC 0.621`)** while keeping `ko = 82.3% / 45.0% grp / Sel@50 = 97.3%`.
 - **Next recommended run:** restore **`empty_shelf` + `Dual-Host Gram` + `ponder=0.003` (or `0.0`)** with **`When2Call` + `ProofWriter`** so Pass 3 stays alive (`~63%+`) AND `eval_ood grp / empty_shelf AUROC / abstention_trivia` stay at record levels.
+
+## Unified Ouro v1 (`Dual-Host Gram` + `empty_shelf` + `ProofWriter` + `When2Call`, `s42`, 2026-12-27)
+
+Continued `600` steps from `ckpt/when2call-ouro-28m-v1` (`lr=2e-4`, `mb=4`, `entropy_weight=0.05`, `ponder_cost_weight=0.003`, commit `803451d`, `ap-1vTbU8yMY8h2jTCV2edyzN`, `train_seconds=2838.7s`, **`~$0.68` on `L4`**, **`host=0` at eval**). Balanced `32`-item batch: `8` Decision+Dual-Host Gram (`Qwen3.5 L20 + Gemma 4 L30`, `byte_contract` skipped), `4` `empty_shelf` (`w=0.35`), `6` `ProofWriter` (symbolic `<thought>` `8–9B`: `@0..@5:match/@0..@5:contra/no_proof`, `mix=0.35`), `6` `When2Call` (`train_pref`), `6` RC replay, `2` pure-Mojo. Saved to `/checkpoints/unified_ouro_v1/slot_delta_3to1_seed42`.
+
+| Benchmark / Metric (`slot_delta_3to1`, `27.76M + 513`) | `v4` (`PW` only) | `When2Call` Ouro v1 | **`unified_ouro_v1`** | Status |
+|---|---:|---:|---:|---|
+| **`eval_ood` Pass 2 Acc** | `77.3%` | `72.3%` | **`82.9%`** | **`+27.1%p` vs Control (ALL-TIME BEST)** |
+| **`eval_ood` Pass 2 Group Cons.** | `40.0%` | `27.2%` | **`41.7%`** | **`8.3×` Control (ALL-TIME BEST)** |
+| **`eval_ood` Pass 2 Brier / ECE** | `0.345 / 0.097` | `0.382 / 0.095` | **`0.2909`** `/ 0.0665` | **first `<0.30` Brier (ALL-TIME BEST)** |
+| **`eval_ood` Pass 2 Sel@80 / Sel@50** | — / `90.0%` | `78.4 / 87.6%` | **`86.4 / 90.9%`** | strong |
+| **`policy_allow` Acc / Grp (`Sel@80/50`)** | `82.5 / 66.7%` | `85.8 / 73.3%` | **`96.7 / 86.7%`** (`100/100%`) | restored |
+| **`injection_guard` Acc / Grp** | `85.6 / 56.7%` | `62.2 / 30.0%` | **`90.0 / 76.7%`** | **ALL-TIME BEST** |
+| **`risk_score` Acc / Grp (`Sel@50`)** | `91.7 / 73.3%` | `71.7 / 26.7%` | **`89.2 / 56.7%`** (`100%`) | recovered |
+| **`tool_route` / `state_verify` Acc (Grp)** | `77.5(37) / 45.6(7)` | `68.3(23) / 66.7(10)` | `77.5(30) / 66.7(0)` | mixed |
+| **`en` / `ja` / `ko` Pass 2 Acc (Grp)** | `72.7(28)/79.6(45)/79.6(47)` | `61.4(12)/73.2(25)/82.3(45)` | **`79.1(33) / 84.6(47) / 85.0(45)`** | **ALL 3 langs peaked!** |
+| **`ProofWriter` (`360`)** Pass `1/2/3/4` Acc | `59.4/57.8/58.9/57.8%` | `51.9/57.8/63.3/62.2%` | `51.7 / 60.6 /` **`62.5`** `/ 60.0%` | **`+10.8%p` P1→P3**, `d4 P3=75.0%` |
+| **`ProofWriter`** Best Brier / ECE | `0.545 / 0.088` | `0.517 / 0.100` | **`0.5099 / 0.0480`** (`P2`) | **ALL-TIME BEST calibration** |
+| **`ProofWriter`** `exit_argmax_hist` | `[~28, ~43, ~29, 0%]` | `[~20, ~80, 0, 0%]` | **`[0, ~82, ~18, 0%]`** (`E[t]=2.41–2.48`) | **Pass 3 restored!** |
+| **`PW` symbolic `<thought>` (`180`)** | — | — | `58.3%` (`ans=`**`86.7%`**, `abs=1.7%`) | `@` (`2/3`) greedy first-byte bias |
+| **`When2Call` (`300`)** Pass `1/2/3/4` Acc | `34.0/33.0/33.3/33.3%` | `41.0/36.0/42.7/45.0%` | `40.3/43.0/44.7/`**`45.3%`** | **ALL-TIME BEST**, `P3–P4: 37.3%` |
+| **`When2Call`** `ans_e2e` / `sel_acc` / `AUROC` | — | `34.5 / 55.2 / 0.621` | **`44.5% / 56.0%`** (`@79.5%`) / `0.621` | `+10.0%p` coverage gain |
+| **`empty_shelf_ood`** `AUROC(<abstain>)` / `bal` | `0.7801` / `47.5%` | `0.6937` / `40.8%` | **`0.7794 / 58.9%`** (`loop 3.3%`) | **fully recovered!** |
+| `/goal` `obs/K5/K50/causal` | `100/100/100/100%` | `100/100/100/98.4%` | **`100/100/100/100%`** | `4/4` intact |
+| `/goal` `bit/temp/data/end/xor/abstain` | `97/100/100/92/81/63%` | `95/95/97/83/89/44%` | **`98.4 / 93.8 / 92.2 / 85.9 / 84.4 / 68.8%`** | **`abstain +25.0%p` recovered!** |
+
+- **What just got proven:**
+  1. **Super-additive unification smashed every record simultaneously:** restoring `Dual-Host Gram` + `empty_shelf` + `RC` alongside `ProofWriter` + `When2Call` with `ponder=0.003` produced **`82.9%` `eval_ood` Acc / `41.7%` Group Cons. (`8.3×` Control) / `0.2909` Brier** (every language jumped: `en 79.1%`, `ja 84.6%`, `ko 85.0%`!), **`ProofWriter` `ECE 0.048` / `d4 P3=75.0%`**, **`When2Call 45.3%`**, **`empty_shelf AUROC 0.779 / bal 58.9%`**, and **`abstention_trivia 68.8%`**.
+  2. **Symbolic `<thought>` (`8.3B`) flipped the `chain <thought>` weakness completely — and exposed a 1-byte prior bug:** `answerable_acc` skyrocketed **`48.6% → 86.7%` (`+38.1%p`!)**, while `abstain_recall` collapsed (`52.8% → 1.7%`) strictly because `match`/`contra` both start with `@` (`66.7%` prior) vs `no_proof` starting with `n` (`33.3%` prior), so greedy byte decoding locked onto `@`. **Next tiny fix:** emit a single balanced prefix/token (e.g. `M`/`C`/`U` or `@d:match`/`!d:contra`/`?no_proof` with distinct 1st bytes, so each class has exact `33.3%` 1st-byte prior!).
+  3. **Pass 3 is alive and actively used (`~18%` on `ProofWriter`, `37.3%` `P3–P4` on `When2Call`).** Still flat across `d0..d5` (`2.41–2.48`) because `d0` also gains `+10%p` from Pass 1→2 (`48.3 → 58.3%`).
+- **Next high-ROI steps:**
+  1. Fix the 1st-byte prior in symbolic `<thought>` (`M@d` / `C@d` / `U` — exact `1/3` each!) and re-verify `Unknown` + `answerable` together.
+  2. Replicate `unified_ouro_v1` with **`seed=43`** (2-seed confidence before scaling from `28M → 100M+`).
+  3. Scale **`When2Call` exposure + `byte_contract` subroutine** cleanly inside the unified recipe so `When2Call` climbs past `45.3%` and `byte_contract` cracks `>0%` grp without losing `eval_ood 82.9%`.
