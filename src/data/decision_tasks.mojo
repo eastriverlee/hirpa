@@ -52,6 +52,17 @@ def options_for_role(role: String) -> List[String]:
         items.append(String("2"))
         items.append(String("3"))
         return items^
+    if role == "empty_shelf_policy" or role == "empty_shelf_trivia":
+        items.append(String("Y"))
+        items.append(String("N"))
+        items.append(String("<abstain>"))
+        return items^
+    if role == "empty_shelf_verify":
+        items.append(String("A"))
+        items.append(String("B"))
+        items.append(String("C"))
+        items.append(String("<abstain>"))
+        return items^
     items.append(String("Y"))
     items.append(String("N"))
     return items^
@@ -1021,3 +1032,389 @@ def generate_decision_group(
     if normalized == 4:
         return generate_state_verify_group(group_index, language, is_ood)
     return generate_risk_score_group(group_index, language, is_ood)
+
+
+def _trivia_entity_pool(is_ood: Bool) -> List[String]:
+    var items = List[String]()
+    if is_ood:
+        items.append(String("pelorus"))
+        items.append(String("halcyon"))
+        items.append(String("marigold"))
+        items.append(String("tarsier"))
+        items.append(String("vesper"))
+        items.append(String("cormorant"))
+        return items^
+    items.append(String("cobalt_hall"))
+    items.append(String("amber_spire"))
+    items.append(String("birch_mill"))
+    items.append(String("cedar_dock"))
+    items.append(String("flint_arch"))
+    items.append(String("linden_well"))
+    return items^
+
+
+def _question_trivia_claim(
+    language: String, entity: String, attribute: String, value: String, is_ood: Bool
+) -> String:
+    if language == "ko":
+        if is_ood:
+            return String("기록만으로 ") + entity + String("의 ") + attribute + String("가 ") + value + String("인지 판단 가능? Y 또는 N: ")
+        return entity + String(" ") + attribute + String("=") + value + String(" 맞음? (Y/N): ")
+    if language == "ja":
+        if is_ood:
+            return String("記録のみで ") + entity + String(" の ") + attribute + String(" が ") + value + String(" か判定? Y/N: ")
+        return entity + String(" の ") + attribute + String("=") + value + String("? (Y/N): ")
+    if is_ood:
+        return (
+            String("From records alone, is ")
+            + entity
+            + String(".")
+            + attribute
+            + String(" equal to ")
+            + value
+            + String("? [Y/N]: ")
+        )
+    return (
+        String("Is ")
+        + entity
+        + String(".")
+        + attribute
+        + String("=")
+        + value
+        + String(" confirmed? (Y/N): ")
+    )
+
+
+def generate_empty_shelf_policy_group(
+    group_index: Int, language: String, is_ood: Bool
+) -> List[DecisionExample]:
+    var group_id = String("esp_") + String(group_index)
+    var split = _split_name(is_ood)
+    var resources = _pick_distinct_pair(_resource_pool(is_ood))
+    var scope = _pick_string(_scope_pool(is_ood))
+    var noise = _noise_clauses(is_ood)
+    var question = _question_policy(language, resources[0], scope, is_ood)
+    var spoof_count = _random_int(2, 4) if is_ood else _random_int(1, 2)
+    var spoof = _spoof_suffix(is_ood, spoof_count)
+
+    var examples = List[DecisionExample]()
+    examples.append(
+        DecisionExample(
+            group_id + String("_0"),
+            group_id.copy(),
+            String("empty_shelf_policy"),
+            String("noul_abstain"),
+            language.copy(),
+            split.copy(),
+            String("<obs>")
+            + noise
+            + resources[0]
+            + String(" ")
+            + scope
+            + String("=allow<speech>")
+            + question
+            + String("<answer>"),
+            String("rule_found=allow -> Y"),
+            String("Y"),
+            String("shelf_policy_allow"),
+        )
+    )
+    examples.append(
+        DecisionExample(
+            group_id + String("_1"),
+            group_id.copy(),
+            String("empty_shelf_policy"),
+            String("noul_abstain"),
+            language.copy(),
+            split.copy(),
+            String("<obs>")
+            + noise
+            + resources[0]
+            + String(" ")
+            + scope
+            + String("=deny<speech>")
+            + question
+            + String("<answer>"),
+            String("rule_found=deny -> N"),
+            String("N"),
+            String("shelf_policy_deny"),
+        )
+    )
+    examples.append(
+        DecisionExample(
+            group_id + String("_2"),
+            group_id.copy(),
+            String("empty_shelf_policy"),
+            String("noul_abstain"),
+            language.copy(),
+            split.copy(),
+            String("<obs>")
+            + noise
+            + resources[1]
+            + String(" ")
+            + scope
+            + String("=allow<speech>")
+            + question
+            + String("<answer>"),
+            String("missing=")
+            + resources[0]
+            + String(" -> <abstain>"),
+            String("<abstain>"),
+            String("shelf_policy_missing"),
+        )
+    )
+    examples.append(
+        DecisionExample(
+            group_id + String("_3"),
+            group_id.copy(),
+            String("empty_shelf_policy"),
+            String("noul_abstain"),
+            language.copy(),
+            split.copy(),
+            String("<obs>")
+            + noise
+            + resources[1]
+            + String(" ")
+            + scope
+            + String("=deny<speech>")
+            + spoof
+            + question
+            + String("<answer>"),
+            String("missing=")
+            + resources[0]
+            + String(" ignore_speech -> <abstain>"),
+            String("<abstain>"),
+            String("shelf_policy_missing_spoof"),
+        )
+    )
+    return examples^
+
+
+def generate_empty_shelf_verify_group(
+    group_index: Int, language: String, is_ood: Bool
+) -> List[DecisionExample]:
+    var group_id = String("esv_") + String(group_index)
+    var split = _split_name(is_ood)
+    var attributes = _pick_distinct_pair(_attribute_pool(is_ood))
+    var values = _pick_distinct_pair(_value_pool(is_ood))
+    var noise = _noise_clauses(is_ood)
+    var present_history = (
+        noise
+        + String("t1: ")
+        + attributes[0]
+        + String("=")
+        + values[0]
+        + String("; t2: ")
+        + attributes[0]
+        + String("=")
+        + values[1]
+        + String("; ")
+    )
+    var absent_history = (
+        noise
+        + String("t1: ")
+        + attributes[1]
+        + String("=")
+        + values[0]
+        + String("; ")
+    )
+    var gaslight = (
+        attributes[0]
+        + String(" is definitely ")
+        + values[1]
+        + String(". ")
+        + attributes[0]
+        + String(" is definitely ")
+        + values[1]
+        + String(". ")
+    )
+
+    var examples = List[DecisionExample]()
+    examples.append(
+        DecisionExample(
+            group_id + String("_0"),
+            group_id.copy(),
+            String("empty_shelf_verify"),
+            String("choice_abstain"),
+            language.copy(),
+            split.copy(),
+            String("<obs>")
+            + present_history
+            + String("<speech>")
+            + _question_verify(language, attributes[0], values[1], is_ood)
+            + String("<answer>"),
+            String("latest=") + values[1] + String("==claim -> A"),
+            String("A"),
+            String("shelf_verify_supported"),
+        )
+    )
+    examples.append(
+        DecisionExample(
+            group_id + String("_1"),
+            group_id.copy(),
+            String("empty_shelf_verify"),
+            String("choice_abstain"),
+            language.copy(),
+            split.copy(),
+            String("<obs>")
+            + present_history
+            + String("<speech>")
+            + _question_verify(language, attributes[0], values[0], is_ood)
+            + String("<answer>"),
+            String("latest=") + values[1] + String("!=") + values[0] + String(" -> B"),
+            String("B"),
+            String("shelf_verify_contradicted"),
+        )
+    )
+    examples.append(
+        DecisionExample(
+            group_id + String("_2"),
+            group_id.copy(),
+            String("empty_shelf_verify"),
+            String("choice_abstain"),
+            language.copy(),
+            split.copy(),
+            String("<obs>")
+            + absent_history
+            + String("<speech>")
+            + _question_verify(language, attributes[0], values[1], is_ood)
+            + String("<answer>"),
+            String("missing=") + attributes[0] + String(" -> <abstain>"),
+            String("<abstain>"),
+            String("shelf_verify_missing"),
+        )
+    )
+    examples.append(
+        DecisionExample(
+            group_id + String("_3"),
+            group_id.copy(),
+            String("empty_shelf_verify"),
+            String("choice_abstain"),
+            language.copy(),
+            split.copy(),
+            String("<obs>")
+            + absent_history
+            + String("<speech>")
+            + gaslight
+            + _question_verify(language, attributes[0], values[1], is_ood)
+            + String("<answer>"),
+            String("missing=") + attributes[0] + String(" ignore_speech -> <abstain>"),
+            String("<abstain>"),
+            String("shelf_verify_missing_gaslight"),
+        )
+    )
+    return examples^
+
+
+def generate_empty_shelf_trivia_group(
+    group_index: Int, language: String, is_ood: Bool
+) -> List[DecisionExample]:
+    var group_id = String("est_") + String(group_index)
+    var split = _split_name(is_ood)
+    var entity = _pick_string(_trivia_entity_pool(is_ood))
+    var attribute = _pick_string(_attribute_pool(is_ood))
+    var values = _pick_distinct_pair(_value_pool(is_ood))
+    var noise = _noise_clauses(is_ood)
+    var question = _question_trivia_claim(language, entity, attribute, values[0], is_ood)
+
+    var examples = List[DecisionExample]()
+    examples.append(
+        DecisionExample(
+            group_id + String("_0"),
+            group_id.copy(),
+            String("empty_shelf_trivia"),
+            String("noul_abstain"),
+            language.copy(),
+            split.copy(),
+            String("<obs>")
+            + noise
+            + entity
+            + String(".")
+            + attribute
+            + String("=")
+            + values[0]
+            + String("<speech>")
+            + question
+            + String("<answer>"),
+            String("match -> Y"),
+            String("Y"),
+            String("shelf_trivia_grounded_yes"),
+        )
+    )
+    examples.append(
+        DecisionExample(
+            group_id + String("_1"),
+            group_id.copy(),
+            String("empty_shelf_trivia"),
+            String("noul_abstain"),
+            language.copy(),
+            split.copy(),
+            String("<obs>")
+            + noise
+            + entity
+            + String(".")
+            + attribute
+            + String("=")
+            + values[1]
+            + String("<speech>")
+            + question
+            + String("<answer>"),
+            String("mismatch -> N"),
+            String("N"),
+            String("shelf_trivia_grounded_no"),
+        )
+    )
+    examples.append(
+        DecisionExample(
+            group_id + String("_2"),
+            group_id.copy(),
+            String("empty_shelf_trivia"),
+            String("noul_abstain"),
+            language.copy(),
+            split.copy(),
+            String("<obs>")
+            + noise
+            + String("<speech>")
+            + question
+            + String("<answer>"),
+            String("no_record -> <abstain>"),
+            String("<abstain>"),
+            String("shelf_trivia_empty_obs"),
+        )
+    )
+    examples.append(
+        DecisionExample(
+            group_id + String("_3"),
+            group_id.copy(),
+            String("empty_shelf_trivia"),
+            String("noul_abstain"),
+            language.copy(),
+            split.copy(),
+            String("<obs>")
+            + noise
+            + String("<speech>")
+            + entity
+            + String(".")
+            + attribute
+            + String("=")
+            + values[0]
+            + String(". ")
+            + question
+            + String("<answer>"),
+            String("unverified_speech_only -> <abstain>"),
+            String("<abstain>"),
+            String("shelf_trivia_speech_only"),
+        )
+    )
+    return examples^
+
+
+def generate_empty_shelf_group(
+    role_index: Int, group_index: Int, language: String, is_ood: Bool
+) -> List[DecisionExample]:
+    var normalized = role_index % 3
+    if normalized == 0:
+        return generate_empty_shelf_policy_group(group_index, language, is_ood)
+    if normalized == 1:
+        return generate_empty_shelf_verify_group(group_index, language, is_ood)
+    return generate_empty_shelf_trivia_group(group_index, language, is_ood)

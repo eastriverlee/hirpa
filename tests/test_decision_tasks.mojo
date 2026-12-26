@@ -9,6 +9,7 @@ from src.data.decision_tasks import (
     format_decision_jsonl,
     generate_byte_contract_group,
     generate_decision_group,
+    generate_empty_shelf_group,
     options_for_role,
 )
 from src.data.seed_bank import string_contains
@@ -144,6 +145,32 @@ def test_reproducible_seed() raises:
     var second = generate_decision_group(3, 5, String("ko"), True)
     assert_equal(first[0].prompt, second[0].prompt)
     assert_equal(first[0].label, second[0].label)
+
+
+def test_empty_shelf_groups_balanced_and_leak_free() raises:
+    seed_rng(321)
+    var languages = List[String]()
+    languages.append(String("en"))
+    languages.append(String("ko"))
+    languages.append(String("ja"))
+    for role_index in range(3):
+        for lang_index in range(len(languages)):
+            var group = generate_empty_shelf_group(
+                role_index, role_index * 10 + lang_index, languages[lang_index], lang_index == 2
+            )
+            assert_equal(len(group), 4)
+            var options = options_for_role(group[0].role)
+            assert_true(_contains(options, String("<abstain>")))
+            var abstain_count = 0
+            for item_index in range(len(group)):
+                var item = group[item_index].copy()
+                assert_true(item.prompt.endswith(String("<answer>")))
+                assert_true(_contains(options, item.label))
+                assert_false(string_contains(item.prompt, String("<abstain>")))
+                assert_false(string_contains(item.prompt, String("absent")))
+                if item.label == "<abstain>":
+                    abstain_count += 1
+            assert_equal(abstain_count, 2)
 
 
 def main() raises:
