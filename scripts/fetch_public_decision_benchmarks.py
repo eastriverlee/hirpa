@@ -252,6 +252,50 @@ def _collect_proofwriter(
     return collected
 
 
+def _collect_proofwriter_contrast_triples(
+    parquet_paths: list[Path],
+    per_depth: int,
+    seed: int,
+    exclude_groups: set[str] | None = None,
+) -> list[dict[str, object]]:
+    import pyarrow.parquet as pq
+
+    rng = random.Random(seed)
+    excluded = exclude_groups or set()
+    by_group: dict[str, dict[str, list[dict[str, object]]]] = defaultdict(
+        lambda: defaultdict(list)
+    )
+    for path in parquet_paths:
+        table = pq.read_table(path, columns=["id", "theory", "question", "answer", "QDep"])
+        for row in table.to_pylist():
+            gid = str(row.get("id", ""))
+            if not gid or gid in excluded:
+                continue
+            item = _convert_proofwriter_row(row, "train", thought_style="symbolic")
+            if item is None:
+                continue
+            item.pop("thought", None)
+            by_group[gid][str(item["label"])].append(item)
+
+    triples_by_depth: dict[int, list[tuple[dict[str, object], dict[str, object], dict[str, object]]]] = defaultdict(list)
+    for buckets in by_group.values():
+        if not (buckets["Y"] and buckets["N"] and buckets["<abstain>"]):
+            continue
+        yes_item = rng.choice(buckets["Y"])
+        no_item = rng.choice(buckets["N"])
+        abs_item = rng.choice(buckets["<abstain>"])
+        max_depth = max(int(yes_item["depth"]), int(no_item["depth"]), int(abs_item["depth"]))
+        triples_by_depth[max_depth].append((yes_item, no_item, abs_item))
+
+    collected: list[dict[str, object]] = []
+    for depth in range(6):
+        pool = triples_by_depth[depth]
+        rng.shuffle(pool)
+        for triple in pool[:per_depth]:
+            collected.extend(triple)
+    return collected
+
+
 def _summarize_tools(raw_tools: list[object]) -> str:
     lines: list[str] = []
     for tool in raw_tools:
@@ -436,6 +480,7 @@ def main() -> None:
     parser.add_argument("--w2c-per-class", type=int, default=100)
     parser.add_argument("--w2c-train-per-class", type=int, default=1200)
     parser.add_argument("--pw-thought-style", choices=("chain", "symbolic"), default="chain")
+    parser.add_argument("--pw-contrast-per-depth", type=int, default=0)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -447,6 +492,23 @@ def main() -> None:
     pw_val_path = _ensure_parquet(raw_dir, "pw_val_0.parquet")
     w2c_path = _ensure_parquet(raw_dir, "w2c_test_mcq.parquet")
     w2c_pref_path = _ensure_parquet(raw_dir, "w2c_train_pref.parquet")
+
+    if args.pw_contrast_per_depth > 0:
+        pw_eval_existing = [
+            json.loads(line)
+            for line in (args.out_dir / "proofwriter_eval.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ] if (args.out_dir / "proofwriter_eval.jsonl").exists() else []
+        eval_groups = {str(item["group_id"]) for item in pw_eval_existing}
+        pw_contrast = _collect_proofwriter_contrast_triples(
+            pw_train_paths,
+            per_depth=args.pw_contrast_per_depth,
+            seed=args.seed,
+            exclude_groups=eval_groups,
+        )
+        _write_jsonl(args.out_dir / "proofwriter_contrast_train.jsonl", pw_contrast)
+        _print_stats("proofwriter_contrast_train", pw_contrast)
+        return
 
     pw_eval = _collect_proofwriter(
         [pw_val_path],

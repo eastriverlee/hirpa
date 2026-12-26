@@ -662,6 +662,7 @@ def run_l4_proofwriter_ouro(
     stimulus_path: str = "",
     geometry_weight: float = 0.5,
     contrast_weight: float = 0.5,
+    pw_contrast_groups: bool = False,
     eval_count: int = 64,
     seed: int = 42,
 ) -> str:
@@ -730,6 +731,8 @@ def run_l4_proofwriter_ouro(
             "--geometry-weight", str(geometry_weight),
             "--contrast-weight", str(contrast_weight),
         ])
+    if pw_contrast_groups:
+        command.append("--pw-contrast-groups")
     output = _stream_command(command)
     checkpoint_volume.commit()
     return output
@@ -1045,6 +1048,7 @@ def main(
     include_w2c_train: bool = False,
     w2c_count: int = 10,
     include_empty_train: bool = False,
+    pw_contrast_groups: bool = False,
     decision_weight: float = 0.5,
     other_weight: float = 0.5,
     host_model_id: str = "Qwen/Qwen3.5-9B-Base",
@@ -1263,11 +1267,14 @@ def main(
             if include_empty_train and empty_train_path.exists()
             else ""
         )
+        pw_train_file = (
+            Path("data/decision/proofwriter_contrast_train.jsonl")
+            if pw_contrast_groups
+            else Path("data/decision/proofwriter_train.jsonl")
+        )
         print(
             run_l4_proofwriter_ouro.remote(
-                pw_train_text=Path("data/decision/proofwriter_train.jsonl").read_text(
-                    encoding="utf-8"
-                ),
+                pw_train_text=pw_train_file.read_text(encoding="utf-8"),
                 pw_eval_text=Path("data/decision/proofwriter_eval.jsonl").read_text(
                     encoding="utf-8"
                 ),
@@ -1302,6 +1309,7 @@ def main(
                 stimulus_path=stimulus_path,
                 geometry_weight=geometry_weight,
                 contrast_weight=contrast_weight,
+                pw_contrast_groups=pw_contrast_groups,
                 eval_count=eval_count,
                 seed=seed,
             )

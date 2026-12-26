@@ -8,12 +8,30 @@ import torch.nn as nn
 from scripts.fetch_public_decision_benchmarks import build_proofwriter_thought
 from scripts.run_25m_pure_pilot import _build_scaled_arm
 from scripts.run_proofwriter_ouro import (
+    _sample_proofwriter_contrast_chunks,
     _train_step,
     evaluate_proofwriter_by_depth,
     evaluate_proofwriter_thought,
 )
 from src.torch_hirpa.cognitive_core.frontend import ProtectedByteSubwordTokenizer
 from src.torch_hirpa.cognitive_core.thought_tasks import TokenizedTaskExample
+
+
+def test_sample_proofwriter_contrast_chunks_keeps_triples_together() -> None:
+    import random
+
+    tokenizer = ProtectedByteSubwordTokenizer()
+    triple = [
+        {"id": "t_y", "group_id": "g0", "depth": 3, "prompt": "<obs>A.<speech>A?<answer>", "label": "Y"},
+        {"id": "t_n", "group_id": "g0", "depth": 3, "prompt": "<obs>A.<speech>~A?<answer>", "label": "N"},
+        {"id": "t_u", "group_id": "g0", "depth": 3, "prompt": "<obs>A.<speech>B?<answer>", "label": "<abstain>"},
+    ]
+    chunks = _sample_proofwriter_contrast_chunks(
+        {3: [triple]}, [3], target_count=6, chunk_limit=4, tokenizer=tokenizer, rng=random.Random(0)
+    )
+    assert len(chunks) == 2
+    assert all(len(chunk) == 3 for chunk in chunks)
+    assert all(not ex.uses_thought for chunk in chunks for ex in chunk)
 
 
 def test_unified_train_step_with_empty_chunks_and_stimulus() -> None:
@@ -165,6 +183,8 @@ def test_evaluate_proofwriter_by_depth_reports_all_depths_and_passes() -> None:
         model, exit_gate, tokenizer, items, max_passes=4, device=torch.device("cpu")
     )
     assert len(report["passes"]) == 4
+    assert "abstain_recall" in report["passes"][0]
+    assert "answerable_acc" in report["passes"][0]
     assert "d0" in report["by_depth"]
     assert "d3" in report["by_depth"]
     assert len(report["by_depth"]["d3"]["pass_acc"]) == 4
