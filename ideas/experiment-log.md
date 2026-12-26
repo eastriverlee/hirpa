@@ -209,3 +209,30 @@ Follow-up matrix testing (1) `seed=43` replication (`800` steps, `s42` S2 init),
   1. Start from **`slot_delta_3to1_seed42` (S2)** — never `stage1_grad` — and test `abstention` Wake-Sleep logit anchor / balanced `>=12%` `abstention` share targeting upper layers `blocks.4..7` + `lm_head`.
   2. Test `train_subroutine.jsonl` (`--byte-thought-mix 1.0`) from **S2** **without** damping `blocks.0..3`.
   3. Expand beyond the `1,800` static contrast groups (e.g., public `tasksource/proofwriter` / `nvidia/When2Call` / dynamic Mojo variation) so scaling steps/capacity unlocks real generalization instead of plateauing at step `400–800`.
+
+## Read-Only Latent Loop Probe (`repeat_passes = 1..4`, 2026-12-26)
+
+Zero-weight-update probe ([probe_latent_loop.py](../scripts/probe_latent_loop.py), `ap-gks6EJlLZqVzxMJN2O3PtT`) across passes `1..4` (passes `3, 4` reuse `pass_index=1` `PassLoRA`) on `eval_ood.jsonl` (`660` items) and `EVAL_TRIVIA_ABSTENTION_QUESTIONS` (`16` items). Exact trained-pass accuracy matched (`s42: 73.33%`, `s43: 61.06%`, `stage1_grad: 44.39%`; `bfloat16` logit parity diff `0.0625–0.125`).
+
+| Checkpoint | Pass | `eval_ood` Acc | Grp | Brier | ECE (10b) | AUROC(right by `C_t`) | `opt_kl` (`R`/`W`) | `fixed`/`broken` | `hidden_delta` (`ood` / `trivia`) | AUROC(trivia by `hd` / `full_H`) | `trivia` `P(U)` |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `dual_stim s42` | 1 | `71.2%` | `29.4%` | `0.3881` | `0.0720` | **`0.7665`** | — | — | — | — / `0.8330` | `0.3262` |
+| `dual_stim s42` | 2 (trained) | `73.3%` | **`31.1%`** | **`0.3761`** | **`0.0678`** | `0.7177` | `0.024 / 0.043` (`0.690`) | **`31 / 17`** | `0.271 / 0.308` | `0.7872 / 0.8551` | `0.2278` |
+| `dual_stim s42` | 3 (zero-shot) | `73.5%` | `30.6%` | `0.3843` | `0.0839` | `0.6797` | `0.012 / 0.012` | `20 / 19` | `0.126 / 0.185` | **`0.9856` / `0.8695`** | `0.1529` |
+| `dual_stim s42` | 4 (zero-shot) | `73.5%` | `28.3%` | `0.4020` | `0.0989` | `0.6491` | `0.008 / 0.006` | `13 / 13` | `0.083 / 0.126` | `0.9818 / 0.8705` | `0.1049` |
+| `dual_stim s43` | 1 | `60.9%` | **`15.6%`** | `0.4658` | `0.0923` | **`0.7756`** | — | — | — | — / **`0.9695`** | `0.1546` |
+| `dual_stim s43` | 2 (trained) | `61.1%` | `12.8%` | `0.4678` | `0.0904` | `0.7663` | `0.023 / 0.037` (`0.636`) | `32 / 31` | `0.259 / 0.353` | **`0.9998`** / `0.9579` | `0.0821` |
+| `dual_stim s43` | 3 (zero-shot) | `62.7%` | `12.2%` | **`0.4596`** | `0.0776` | `0.7643` | `0.008 / 0.013` | **`24 / 13`** | `0.124 / 0.196` | **`0.9993`** / `0.9112` | `0.0452` |
+| `dual_stim s43` | 4 (zero-shot) | **`63.6%`** | `12.8%` | `0.4628` | **`0.0544`** | `0.7505` | `0.004 / 0.006` | **`11 / 5`** | `0.079 / 0.117` | `0.9861 / 0.8224` | `0.0200` |
+| `stage1_grad` | 1 | `41.2%` | `0.0%` | `0.6985` | `0.1969` | `0.6334` | — | — | — | — / `0.0000` | `0.9998` |
+| `stage1_grad` | 2 (trained) | `44.4%` | `0.0%` | `0.7218` | `0.2314` | `0.6726` | `0.280 / 0.175` | `98 / 77` | `0.444 / 0.241` | `0.0048 / 0.0000` | `0.9999` |
+| `stage1_grad` | 3 (zero-shot) | `44.4%` | `0.0%` | `0.7443` | `0.2510` | `0.6649` | `0.013 / 0.015` | `5 / 5` | `0.259 / 0.123` | `0.0155 / 0.0131` | `0.9997` |
+| `stage1_grad` | 4 (zero-shot) | `44.7%` | `0.6%` | `0.7465` | `0.2509` | `0.6601` | `0.004 / 0.005` | `2 / 0` | `0.172 / 0.086` | `0.0548 / 0.0350` | `0.9964` |
+
+- **Oscillation is nearly zero:** `1↔2↔3` flip-back rate was `0.3%` (`2/660`, `s42`), `0.76%` (`5/660`, `s43`), and `0.45%` (`3/660`, `stage1_grad`).
+- **Adaptive depth is real, even zero-shot:** `s42` gained `+2.1%p` from pass `1→2` (`fixed=31, broken=17`) and then drifted on calibration at pass `3–4` (`ECE 0.068→0.099`, classic overthinking), whereas **`s43` kept improving zero-shot through pass `3–4` (`61.1% → 62.7% → 63.6%`, `ECE 0.090 → 0.054`, `fixed=35 vs broken=18`)**.
+- **2-axis oracle (`pass 2`, `opt_kl < 0.05`) works before any exit-gate training:**
+  - `s42` (`θ=0.60`): `495/660` answered at **`81.8%`** acc vs `122` stalled (`48.4%`) and `43` moving (`46.5%`).
+  - `s43` (`θ=0.70`): `324/660` answered at **`80.6%`** acc (`+19.5%p` vs overall `61.1%`) vs `237` stalled (`43.5%`) and `99` moving (`39.4%`).
+- **Critical confound caught via `stage1_grad` control:** `hidden_delta` and `full_entropy` separated `trivia` (`n=16`, Stage 1 format) from `eval_ood` (`n=660`, Stage 3 format) at `AUROC 0.986–0.9998` on `dual_stim`, **but flipped to `AUROC 0.000–0.055` on `stage1_grad`** (where `trivia` is in-distribution and `eval_ood` is OOD). Therefore, `hidden_delta` / `full_entropy` genuinely detect **"empty shelf / OOD instability"** — matching `@shonuudle`'s empty-shelf insight — **not** format-free unknowability yet. A same-format unanswerable test split is required before trusting it as a universal `UNKNOWN` detector.
+- **Why `UNKNOWN` died across passes:** on `dual_stim`, `P(U)` dropped every extra pass (`s42`: `0.326 → 0.228 → 0.153 → 0.105`; `s43`: `0.155 → 0.082 → 0.045 → 0.020`), directly motivating a dedicated 1-slot `opt-out` exit/gate rather than hoping 8-token `UNKNOWN<EOS>` survives deeper loops.

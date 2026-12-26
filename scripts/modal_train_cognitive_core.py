@@ -626,6 +626,43 @@ def run_l4_decision_eval(
 
 @app.function(
     image=triton_image,
+    gpu="L4",
+    timeout=1800,
+    volumes={"/checkpoints": checkpoint_volume},
+)
+def run_l4_probe_latent_loop(
+    suite_jsonl_text: str,
+    checkpoints: str,
+    arm: str = "slot_delta_3to1",
+    dimension: int = 512,
+    hirpa_layers: int = 8,
+    max_passes: int = 4,
+    limit: int = 0,
+    seed: int = 42,
+) -> str:
+    from pathlib import Path
+    import sys
+
+    suite_path = Path("/tmp/probe_latent_loop_suite.jsonl")
+    suite_path.write_text(suite_jsonl_text, encoding="utf-8")
+    command = [
+        sys.executable,
+        "/app/scripts/probe_latent_loop.py",
+        "--suite", str(suite_path),
+        "--checkpoints", checkpoints,
+        "--arm", arm,
+        "--dimension", str(dimension),
+        "--hirpa-layers", str(hirpa_layers),
+        "--max-passes", str(max_passes),
+        "--limit", str(limit),
+        "--seed", str(seed),
+        "--device", "cuda",
+    ]
+    return _stream_command(command)
+
+
+@app.function(
+    image=triton_image,
     gpu="A100",
     timeout=1800,
     volumes={"/checkpoints": checkpoint_volume},
@@ -996,6 +1033,23 @@ def main(
                 dimension=dimension,
                 escalate_threshold=escalate_threshold,
                 limit=eval_count,
+            )
+        )
+    elif task == "probe-latent-loop":
+        from pathlib import Path
+
+        probe_suite = (
+            suite if suite and suite != "nonce,mixed" else "data/decision/eval_ood.jsonl"
+        )
+        print(
+            run_l4_probe_latent_loop.remote(
+                suite_jsonl_text=Path(probe_suite).read_text(encoding="utf-8"),
+                checkpoints=checkpoint_dir,
+                arm=arms or "slot_delta_3to1",
+                dimension=dimension,
+                max_passes=4,
+                limit=eval_count,
+                seed=seed,
             )
         )
     elif task == "rc-goal":
