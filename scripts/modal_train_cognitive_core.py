@@ -630,6 +630,83 @@ def run_l4_decision_eval(
     timeout=7200,
     volumes={"/checkpoints": checkpoint_volume},
 )
+def run_l4_proofwriter_ouro(
+    pw_train_text: str,
+    pw_eval_text: str,
+    when2call_eval_text: str,
+    decision_train_text: str,
+    decision_ood_text: str,
+    empty_ood_text: str,
+    mojo_train_text: str,
+    arm: str = "slot_delta_3to1",
+    init_checkpoint_dir: str = "",
+    checkpoint_dir: str = "/checkpoints/proofwriter_ouro_v1",
+    dimension: int = 512,
+    hirpa_layers: int = 8,
+    steps: int = 800,
+    batch_size: int = 32,
+    micro_batch_size: int = 8,
+    learning_rate: float = 3e-4,
+    max_passes: int = 4,
+    entropy_weight: float = 0.05,
+    eval_count: int = 64,
+    seed: int = 42,
+) -> str:
+    from pathlib import Path
+    import sys
+
+    work_dir = Path("/tmp/proofwriter_ouro")
+    work_dir.mkdir(parents=True, exist_ok=True)
+    pw_train_path = work_dir / "proofwriter_train.jsonl"
+    pw_eval_path = work_dir / "proofwriter_eval.jsonl"
+    when2call_path = work_dir / "when2call_eval.jsonl"
+    decision_train_path = work_dir / "train.jsonl"
+    decision_ood_path = work_dir / "eval_ood.jsonl"
+    empty_ood_path = work_dir / "empty_shelf_eval_ood.jsonl"
+    mojo_train_path = work_dir / "pure_mojo_train.jsonl"
+    pw_train_path.write_text(pw_train_text, encoding="utf-8")
+    pw_eval_path.write_text(pw_eval_text, encoding="utf-8")
+    when2call_path.write_text(when2call_eval_text, encoding="utf-8")
+    decision_train_path.write_text(decision_train_text, encoding="utf-8")
+    decision_ood_path.write_text(decision_ood_text, encoding="utf-8")
+    empty_ood_path.write_text(empty_ood_text, encoding="utf-8")
+    mojo_train_path.write_text(mojo_train_text, encoding="utf-8")
+    command = [
+        sys.executable,
+        "/app/scripts/run_proofwriter_ouro.py",
+        "--arm", arm,
+        "--init-checkpoint-dir", init_checkpoint_dir,
+        "--pw-train", str(pw_train_path),
+        "--pw-eval", str(pw_eval_path),
+        "--when2call-eval", str(when2call_path),
+        "--decision-train", str(decision_train_path),
+        "--decision-ood", str(decision_ood_path),
+        "--empty-ood", str(empty_ood_path),
+        "--mojo-train", str(mojo_train_path),
+        "--dimension", str(dimension),
+        "--hirpa-layers", str(hirpa_layers),
+        "--steps", str(steps),
+        "--batch-size", str(batch_size),
+        "--micro-batch-size", str(micro_batch_size),
+        "--learning-rate", str(learning_rate),
+        "--max-passes", str(max_passes),
+        "--entropy-weight", str(entropy_weight),
+        "--eval-count", str(eval_count),
+        "--seed", str(seed),
+        "--checkpoint-dir", checkpoint_dir,
+        "--device", "cuda",
+    ]
+    output = _stream_command(command)
+    checkpoint_volume.commit()
+    return output
+
+
+@app.function(
+    image=triton_image,
+    gpu="L4",
+    timeout=7200,
+    volumes={"/checkpoints": checkpoint_volume},
+)
 def run_l4_loop_abstain_stage3(
     decision_train_text: str,
     decision_ood_text: str,
@@ -1126,6 +1203,38 @@ def main(
                 dimension=dimension,
                 escalate_threshold=escalate_threshold,
                 limit=eval_count,
+            )
+        )
+    elif task == "proofwriter-ouro":
+        from pathlib import Path
+
+        print(
+            run_l4_proofwriter_ouro.remote(
+                pw_train_text=Path("data/decision/proofwriter_train.jsonl").read_text(
+                    encoding="utf-8"
+                ),
+                pw_eval_text=Path("data/decision/proofwriter_eval.jsonl").read_text(
+                    encoding="utf-8"
+                ),
+                when2call_eval_text=Path("data/decision/when2call_eval.jsonl").read_text(
+                    encoding="utf-8"
+                ),
+                decision_train_text=Path("data/decision/train.jsonl").read_text(encoding="utf-8"),
+                decision_ood_text=Path("data/decision/eval_ood.jsonl").read_text(encoding="utf-8"),
+                empty_ood_text=Path("data/decision/empty_shelf_eval_ood.jsonl").read_text(
+                    encoding="utf-8"
+                ),
+                mojo_train_text=Path("data/loop/pure_mojo_train.jsonl").read_text(encoding="utf-8"),
+                arm=arms or "slot_delta_3to1",
+                init_checkpoint_dir=resume_stage1_dir,
+                checkpoint_dir=checkpoint_dir or "/checkpoints/proofwriter_ouro_v1",
+                dimension=dimension,
+                steps=steps,
+                batch_size=batch_size,
+                micro_batch_size=micro_batch_size,
+                learning_rate=stage1_lr,
+                eval_count=eval_count,
+                seed=seed,
             )
         )
     elif task == "loop-abstain-stage3":

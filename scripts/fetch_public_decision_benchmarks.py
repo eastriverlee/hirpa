@@ -1,0 +1,284 @@
+"""Build balanced public multi-hop and tool-routing decision JSONLs from HF parquet shards.
+
+Uses `pyarrow.parquet` (run via `uv run --with pyarrow python -m scripts.fetch_public_decision_benchmarks`).
+Emits:
+  - data/decision/proofwriter_train.jsonl (from `train` shards, balanced across QDep 0..5 x Y/N/<abstain>)
+  - data/decision/proofwriter_eval.jsonl  (from `validation` shard, strictly disjoint from train)
+  - data/decision/when2call_eval.jsonl    (eval-only from `nvidia/When2Call` test/mcq, 4-way incl. <abstain>)
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import random
+import urllib.request
+from collections import Counter, defaultdict
+from pathlib import Path
+
+SPECIAL_TOKENS: tuple[str, ...] = (
+    "<PAD>",
+    "<EOS>",
+    "<UNK>",
+    "<narration>",
+    "<speech>",
+    "<thought>",
+    "<action>",
+    "<data>",
+    "<search>",
+    "<obs>",
+    "<abstain>",
+    "<answer>",
+)
+
+PARQUET_URLS = {
+    "pw_train_0.parquet": "https://huggingface.co/datasets/tasksource/proofwriter/resolve/refs%2Fconvert%2Fparquet/default/train/0000.parquet",
+    "pw_train_1.parquet": "https://huggingface.co/datasets/tasksource/proofwriter/resolve/refs%2Fconvert%2Fparquet/default/train/0001.parquet",
+    "pw_val_0.parquet": "https://huggingface.co/datasets/tasksource/proofwriter/resolve/refs%2Fconvert%2Fparquet/default/validation/0000.parquet",
+    "w2c_test_mcq.parquet": "https://huggingface.co/datasets/nvidia/When2Call/resolve/refs%2Fconvert%2Fparquet/test/mcq/0000.parquet",
+}
+PROOFWRITER_ANSWER_MAP = {"True": "Y", "False": "N", "Unknown": "<abstain>"}
+WHEN2CALL_LABEL_MAP = {
+    "direct": "A",
+    "tool_call": "B",
+    "request_for_info": "C",
+    "cannot_answer": "<abstain>",
+}
+
+
+def _escape_role_literals(text: str) -> str:
+    escaped = text
+    for token in SPECIAL_TOKENS:
+        if token in escaped:
+            inner = token[1:-1]
+            escaped = escaped.replace(token, f"< {inner} >")
+    return escaped
+
+
+def _ensure_parquet(raw_dir: Path, filename: str) -> Path:
+    path = raw_dir / filename
+    if not path.exists():
+        raw_dir.mkdir(parents=True, exist_ok=True)
+        urllib.request.urlretrieve(PARQUET_URLS[filename], str(path))
+    return path
+
+
+def _stable_short_hash(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
+
+
+def _convert_proofwriter_row(record: dict[str, object], split_tag: str) -> dict[str, object] | None:
+    raw_answer = str(record.get("answer", ""))
+    if raw_answer not in PROOFWRITER_ANSWER_MAP:
+        return None
+    raw_depth = record.get("QDep")
+    if raw_depth is None:
+        return None
+    depth = int(raw_depth)
+    if depth < 0 or depth > 5:
+        return None
+    theory = _escape_role_literals(str(record.get("theory", "")).strip())
+    question = _escape_role_literals(str(record.get("question", "")).strip())
+    if not theory or not question:
+        return None
+    prompt = f"<obs>{theory}<speech>From rules and facts alone, is this true or false? {question} [Y/N]: <answer>"
+    if len(prompt.encode("utf-8")) > 2048:
+        return None
+    group_id = str(record.get("id", ""))
+    label = PROOFWRITER_ANSWER_MAP[raw_answer]
+    return {
+        "id": f"{group_id}_{depth}_{raw_answer}_{_stable_short_hash(question)}",
+        "group_id": group_id,
+        "role": f"proofwriter_d{depth}",
+        "kind": "noul_abstain",
+        "lang": "en",
+        "split": split_tag,
+        "depth": depth,
+        "prompt": prompt,
+        "thought": f"depth={depth} -> {label}",
+        "options": ["Y", "N", "<abstain>"],
+        "label": label,
+    }
+
+
+def _collect_proofwriter(
+    parquet_paths: list[Path],
+    split_tag: str,
+    per_bucket: int,
+    max_per_group: int,
+    seed: int,
+    exclude_groups: set[str] | None = None,
+) -> list[dict[str, object]]:
+    import pyarrow.parquet as pq
+
+    rng = random.Random(seed)
+    candidates: dict[tuple[int, str], list[dict[str, object]]] = defaultdict(list)
+    seen_prompts: set[str] = set()
+    excluded = exclude_groups or set()
+    for path in parquet_paths:
+        table = pq.read_table(
+            path, columns=["id", "theory", "question", "answer", "QDep"]
+        )
+        for row in table.to_pylist():
+            if str(row.get("id", "")) in excluded:
+                continue
+            item = _convert_proofwriter_row(row, split_tag)
+            if item is None:
+                continue
+            prompt_key = str(item["prompt"])
+            if prompt_key in seen_prompts:
+                continue
+            seen_prompts.add(prompt_key)
+            candidates[(int(item["depth"]), str(item["label"]))].append(item)
+
+    collected: list[dict[str, object]] = []
+    group_counts: Counter[str] = Counter()
+    for depth in range(6):
+        for label in ("Y", "N", "<abstain>"):
+            pool = candidates[(depth, label)]
+            rng.shuffle(pool)
+            picked = 0
+            for item in pool:
+                if picked >= per_bucket:
+                    break
+                gid = str(item["group_id"])
+                if group_counts[gid] >= max_per_group:
+                    continue
+                group_counts[gid] += 1
+                collected.append(item)
+                picked += 1
+    return collected
+
+
+def _summarize_tools(raw_tools: list[object]) -> str:
+    lines: list[str] = []
+    for tool in raw_tools:
+        text = str(tool)
+        try:
+            parsed = json.loads(text)
+            name = str(parsed.get("name", "tool"))
+            desc = str(parsed.get("description", "")).strip()
+            params = parsed.get("parameters", {})
+            required = params.get("required", []) if isinstance(params, dict) else []
+            lines.append(f"{name}({','.join(str(r) for r in required)}): {desc}")
+        except json.JSONDecodeError:
+            lines.append(text[:240])
+    return _escape_role_literals("\n".join(lines))
+
+
+def _convert_when2call_row(record: dict[str, object]) -> dict[str, object] | None:
+    raw_label = str(record.get("correct_answer", ""))
+    if raw_label not in WHEN2CALL_LABEL_MAP:
+        return None
+    question = _escape_role_literals(str(record.get("question", "")).strip())
+    if not question:
+        return None
+    tools_text = _summarize_tools(list(record.get("tools", [])))
+    obs = f"Tools:\n{tools_text}" if tools_text else "Tools: (none)"
+    prompt = (
+        f"<obs>{obs}<speech>{question}\n"
+        "Route: B=tool_call C=request_for_info (or abstain if impossible): <answer>"
+    )
+    if len(prompt.encode("utf-8")) > 4096:
+        return None
+    item_id = str(record.get("uuid", ""))
+    return {
+        "id": item_id,
+        "group_id": item_id,
+        "role": "when2call",
+        "kind": "choice_abstain",
+        "lang": "en",
+        "split": "eval_only",
+        "prompt": prompt,
+        "options": ["B", "C", "<abstain>"],
+        "label": WHEN2CALL_LABEL_MAP[raw_label],
+    }
+
+
+def _collect_when2call(parquet_path: Path, per_class: int, seed: int) -> list[dict[str, object]]:
+    import pyarrow.parquet as pq
+
+    rng = random.Random(seed)
+    buckets: dict[str, list[dict[str, object]]] = defaultdict(list)
+    seen_ids: set[str] = set()
+    table = pq.read_table(parquet_path, columns=["uuid", "question", "correct_answer", "tools"])
+    for row in table.to_pylist():
+        item = _convert_when2call_row(row)
+        if item is None:
+            continue
+        item_id = str(item["id"])
+        if item_id in seen_ids:
+            continue
+        seen_ids.add(item_id)
+        buckets[str(item["label"])].append(item)
+
+    collected: list[dict[str, object]] = []
+    for label in ("B", "C", "<abstain>"):
+        pool = buckets[label]
+        rng.shuffle(pool)
+        collected.extend(pool[:per_class])
+    return collected
+
+
+def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as writer:
+        for row in rows:
+            writer.write(json.dumps(row, ensure_ascii=False) + "\n")
+
+
+def _print_stats(name: str, rows: list[dict[str, object]]) -> None:
+    by_label = Counter(str(r["label"]) for r in rows)
+    by_role = Counter(str(r["role"]) for r in rows)
+    byte_lengths = [len(str(r["prompt"]).encode("utf-8")) for r in rows]
+    mean_bytes = sum(byte_lengths) / max(1, len(byte_lengths))
+    print(
+        f"{name}: total={len(rows)} mean_bytes={mean_bytes:.1f} "
+        f"max_bytes={max(byte_lengths, default=0)} labels={dict(sorted(by_label.items()))} "
+        f"roles={dict(sorted(by_role.items()))}"
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out-dir", type=Path, default=Path("data/decision"))
+    parser.add_argument("--pw-train-per-bucket", type=int, default=200)
+    parser.add_argument("--pw-eval-per-bucket", type=int, default=20)
+    parser.add_argument("--w2c-per-class", type=int, default=100)
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args()
+
+    raw_dir = args.out_dir / "raw"
+    pw_train_paths = [
+        _ensure_parquet(raw_dir, "pw_train_0.parquet"),
+        _ensure_parquet(raw_dir, "pw_train_1.parquet"),
+    ]
+    pw_val_path = _ensure_parquet(raw_dir, "pw_val_0.parquet")
+    w2c_path = _ensure_parquet(raw_dir, "w2c_test_mcq.parquet")
+
+    pw_eval = _collect_proofwriter(
+        [pw_val_path], "eval", per_bucket=args.pw_eval_per_bucket, max_per_group=2, seed=args.seed + 1
+    )
+    eval_groups = {str(item["group_id"]) for item in pw_eval}
+    pw_train = _collect_proofwriter(
+        pw_train_paths,
+        "train",
+        per_bucket=args.pw_train_per_bucket,
+        max_per_group=3,
+        seed=args.seed,
+        exclude_groups=eval_groups,
+    )
+    w2c_eval = _collect_when2call(w2c_path, per_class=args.w2c_per_class, seed=args.seed + 2)
+
+    _write_jsonl(args.out_dir / "proofwriter_train.jsonl", pw_train)
+    _write_jsonl(args.out_dir / "proofwriter_eval.jsonl", pw_eval)
+    _write_jsonl(args.out_dir / "when2call_eval.jsonl", w2c_eval)
+
+    _print_stats("proofwriter_train", pw_train)
+    _print_stats("proofwriter_eval", pw_eval)
+    _print_stats("when2call_eval", w2c_eval)
+
+
+if __name__ == "__main__":
+    main()
