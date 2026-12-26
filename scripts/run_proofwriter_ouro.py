@@ -37,9 +37,12 @@ from scripts.run_25m_pure_pilot import (
 from scripts.run_decision_stage3 import (
     _decision_item_to_example,
     _load_decision_groups_with_indices,
+    compute_contrast_direction_loss,
+    compute_relational_geometry_loss,
 )
 from scripts.run_fortress_showdown import _build_optimizer, _learning_rate_for_step
 from scripts.run_loop_abstain_stage3 import (
+    _sample_group_chunks,
     compute_ouro_example_loss,
     evaluate_loop_suite,
     forward_loop_passes,
@@ -250,26 +253,36 @@ def _train_step(
     exit_gate: nn.Linear,
     optimizer: torch.optim.Optimizer,
     proofwriter_examples: list[TokenizedTaskExample],
-    decision_examples: list[TokenizedTaskExample],
+    decision_chunks: list[list[tuple[int, str, str, TokenizedTaskExample]]],
+    empty_chunks: list[list[tuple[int, str, str, TokenizedTaskExample]]],
     other_examples: list[TokenizedTaskExample],
+    stimulus_banks: list[torch.Tensor],
+    geometry_weight: float,
+    contrast_weight: float,
+    skip_roles_set: set[str],
     max_passes: int,
     entropy_weight: float,
     ponder_cost_weight: float,
     decision_weight: float,
+    empty_weight: float,
     other_weight: float,
     device: torch.device,
     micro_batch_size: int,
     min_length: int,
     use_bf16: bool,
-) -> tuple[float, float, float, float]:
+) -> tuple[float, float, float, float, float, float, float]:
     optimizer.zero_grad(set_to_none=True)
     pw_total = max(1, len(proofwriter_examples))
-    dec_total = max(1, len(decision_examples))
+    dec_total = max(1, sum(len(chunk) for chunk in decision_chunks))
+    empty_total = max(1, sum(len(chunk) for chunk in empty_chunks))
     other_total = max(1, len(other_examples))
     pw_ce_accum = 0.0
     dec_ce_accum = 0.0
+    empty_ce_accum = 0.0
     ent_accum = 0.0
     exit_pass_accum = 0.0
+    geom_accum = 0.0
+    contrast_accum = 0.0
     pass_indices = torch.arange(1, max_passes + 1, dtype=torch.float32, device=device)
 
     for start in range(0, len(proofwriter_examples), micro_batch_size):
@@ -298,10 +311,59 @@ def _train_step(
         exit_pass_accum += mean_pass * scale
         (loss * scale).backward()
 
-    for start in range(0, len(decision_examples), micro_batch_size):
-        chunk = decision_examples[start : start + micro_batch_size]
-        input_ids, target_ids, loss_mask = _pad_batch_min_length(chunk, device, min_length)
+    for chunk in decision_chunks:
+        examples = [entry[3] for entry in chunk]
+        input_ids, target_ids, loss_mask = _pad_batch_min_length(examples, device, min_length)
         scale = len(chunk) / dec_total
+        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
+            pass_hiddens, pass_logits, exit_probs = forward_loop_passes(
+                model, exit_gate, input_ids, max_passes
+            )
+            loss, task_ce, _entropy = compute_ouro_example_loss(
+                pass_logits,
+                exit_probs,
+                target_ids,
+                loss_mask,
+                entropy_weight,
+                ponder_cost_weight=ponder_cost_weight,
+            )
+            stim_indices = [
+                pos
+                for pos, (_row_idx, _gid, role, _ex) in enumerate(chunk)
+                if role not in skip_roles_set
+            ]
+            if stimulus_banks and stim_indices and (geometry_weight > 0.0 or contrast_weight > 0.0):
+                row_tensor = torch.tensor(
+                    [chunk[pos][0] for pos in stim_indices], dtype=torch.long
+                )
+                hidden_rows: list[torch.Tensor] = []
+                for pos in stim_indices:
+                    answer_pos = max(0, len(chunk[pos][3].prompt_ids) - 1)
+                    weights = exit_probs[pos, answer_pos].detach()
+                    stacked = torch.stack(
+                        [hidden[pos, answer_pos].float() for hidden in pass_hiddens], dim=0
+                    )
+                    hidden_rows.append((weights.unsqueeze(-1) * stacked).sum(dim=0))
+                hirpa_vec = torch.stack(hidden_rows, dim=0)
+                bank_slices = [bank[row_tensor].to(device) for bank in stimulus_banks]
+                if geometry_weight > 0.0:
+                    geom_loss = compute_relational_geometry_loss(hirpa_vec, bank_slices)
+                    loss = loss + geometry_weight * geom_loss
+                    geom_accum += float(geom_loss.detach().item()) * scale
+                if contrast_weight > 0.0:
+                    group_ids = [chunk[pos][1] for pos in stim_indices]
+                    ctr_loss = compute_contrast_direction_loss(
+                        hirpa_vec, bank_slices, group_ids
+                    )
+                    loss = loss + contrast_weight * ctr_loss
+                    contrast_accum += float(ctr_loss.detach().item()) * scale
+        dec_ce_accum += float(task_ce.item()) * scale
+        (loss * scale * decision_weight).backward()
+
+    for chunk in empty_chunks:
+        examples = [entry[3] for entry in chunk]
+        input_ids, target_ids, loss_mask = _pad_batch_min_length(examples, device, min_length)
+        scale = len(chunk) / empty_total
         with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=use_bf16):
             _hiddens, pass_logits, exit_probs = forward_loop_passes(
                 model, exit_gate, input_ids, max_passes
@@ -314,8 +376,8 @@ def _train_step(
                 entropy_weight,
                 ponder_cost_weight=ponder_cost_weight,
             )
-        dec_ce_accum += float(task_ce.item()) * scale
-        (loss * scale * decision_weight).backward()
+        empty_ce_accum += float(task_ce.item()) * scale
+        (loss * scale * empty_weight).backward()
 
     for start in range(0, len(other_examples), micro_batch_size):
         chunk = other_examples[start : start + micro_batch_size]
@@ -335,7 +397,15 @@ def _train_step(
     all_params = list(model.parameters()) + list(exit_gate.parameters())
     torch.nn.utils.clip_grad_norm_(all_params, 1.0)
     optimizer.step()
-    return pw_ce_accum, dec_ce_accum, ent_accum, exit_pass_accum
+    return (
+        pw_ce_accum,
+        dec_ce_accum,
+        empty_ce_accum,
+        ent_accum,
+        exit_pass_accum,
+        geom_accum,
+        contrast_accum,
+    )
 
 
 def run_proofwriter_ouro(
@@ -361,7 +431,13 @@ def run_proofwriter_ouro(
     pw_thought_eval_count: int,
     max_thought_tokens: int,
     decision_weight: float,
+    empty_weight: float,
     other_weight: float,
+    empty_train_path: Path | None,
+    stimulus_path: str,
+    geometry_weight: float,
+    contrast_weight: float,
+    skip_stimulus_roles: str,
     w2c_train_path: Path | None,
     w2c_count: int,
     eval_count: int,
@@ -409,6 +485,20 @@ def run_proofwriter_ouro(
     _all_dec, decision_by_role = _load_decision_groups_with_indices(decision_train_path)
     decision_roles = sorted(decision_by_role.keys())
 
+    empty_by_role: dict[str, list[list[tuple[int, dict[str, object]]]]] = {}
+    empty_roles: list[str] = []
+    if empty_train_path is not None and empty_train_path.exists():
+        _all_emp, empty_by_role = _load_decision_groups_with_indices(empty_train_path)
+        empty_roles = sorted(empty_by_role.keys())
+
+    stimulus_banks: list[torch.Tensor] = []
+    if stimulus_path and (geometry_weight > 0.0 or contrast_weight > 0.0):
+        for path_item in stimulus_path.split(","):
+            cleaned = path_item.strip()
+            if cleaned:
+                stimulus_banks.append(load_file(cleaned, device="cpu")["vectors"])
+    skip_roles_set = {name.strip() for name in skip_stimulus_roles.split(",") if name.strip()}
+
     mojo_rows = _load_split_jsonl(mojo_train_path, tokenizer) if mojo_train_path.exists() else []
     mojo_by_lang: dict[str, list[TokenizedTaskExample]] = defaultdict(list)
     for lang, _axis, example in mojo_rows:
@@ -422,7 +512,14 @@ def run_proofwriter_ouro(
     empty_ood_items = load_decision_jsonl(empty_ood_path)
 
     mojo_count = 2 if mojo_langs else 0
-    if active_w2c_count > 0:
+    empty_count = (4 if batch_size >= 32 else max(2, batch_size // 8)) if empty_roles else 0
+    if active_w2c_count > 0 and empty_count > 0:
+        dec_count = 8 if batch_size >= 32 else max(4, batch_size // 4)
+        pw_count = 6 if batch_size >= 32 else max(2, batch_size // 5)
+        replay_count = max(
+            2, batch_size - pw_count - active_w2c_count - dec_count - empty_count - mojo_count
+        )
+    elif active_w2c_count > 0:
         pw_count = 8 if batch_size >= 32 else max(2, batch_size // 4)
         dec_count = 6 if batch_size >= 32 else max(2, batch_size // 5)
         replay_count = max(
@@ -431,7 +528,7 @@ def run_proofwriter_ouro(
     else:
         pw_count = 16 if batch_size >= 32 else max(4, batch_size // 2)
         dec_count = 8 if batch_size >= 32 else max(2, batch_size // 4)
-        replay_count = max(2, batch_size - pw_count - dec_count - mojo_count)
+        replay_count = max(2, batch_size - pw_count - dec_count - empty_count - mojo_count)
     min_length = 256 if use_bf16 else 0
 
     zero_shot_pw = evaluate_proofwriter_by_depth(
@@ -455,30 +552,51 @@ def run_proofwriter_ouro(
                     w2c_by_label, w2c_labels, active_w2c_count, tokenizer, rng
                 )
             )
-        dec_batch: list[TokenizedTaskExample] = []
-        while len(dec_batch) < dec_count:
-            role = rng.choice(decision_roles)
-            group = rng.choice(decision_by_role[role])
-            for _row_idx, item in group:
-                dec_batch.append(_decision_item_to_example(item, tokenizer, use_thought=False))
-                if len(dec_batch) >= dec_count:
-                    break
+        chunk_limit = max(4, micro_batch_size)
+        decision_chunks = _sample_group_chunks(
+            decision_by_role,
+            decision_roles,
+            dec_count,
+            chunk_limit,
+            0.0,
+            tokenizer,
+            rng,
+        )
+        empty_chunks = (
+            _sample_group_chunks(
+                empty_by_role,
+                empty_roles,
+                empty_count,
+                chunk_limit,
+                0.0,
+                tokenizer,
+                rng,
+            )
+            if empty_roles
+            else []
+        )
         other_batch = [sample_rc_thought_train_example(rng, tokenizer) for _ in range(replay_count)]
         other_batch.extend(
             _sample_balanced_by_lang(mojo_by_lang, mojo_langs, rng) for _ in range(mojo_count)
         )
 
-        pw_ce, dec_ce, ent_val, mean_pass = _train_step(
+        pw_ce, dec_ce, emp_ce, ent_val, mean_pass, geom_val, ctr_val = _train_step(
             model,
             exit_gate,
             optimizer,
             pw_batch,
-            dec_batch,
+            decision_chunks,
+            empty_chunks,
             other_batch,
+            stimulus_banks,
+            geometry_weight,
+            contrast_weight,
+            skip_roles_set,
             max_passes,
             entropy_weight,
             ponder_cost_weight,
             decision_weight,
+            empty_weight,
             other_weight,
             device,
             micro_batch_size,
@@ -499,6 +617,9 @@ def run_proofwriter_ouro(
                     "step": step_index + 1,
                     "pw_ce": round(pw_ce, 4),
                     "dec_ce": round(dec_ce, 4),
+                    "emp_ce": round(emp_ce, 4),
+                    "geom": round(geom_val, 4),
+                    "ctr": round(ctr_val, 4),
                     "exit_ent": round(ent_val, 4),
                     "train_mean_pass": round(mean_pass, 3),
                     "pw_quick_pass_acc": pass_accs,
@@ -507,6 +628,7 @@ def run_proofwriter_ouro(
             )
             print(
                 f"[pw-ouro] step={step_index+1}/{steps} pw_ce={pw_ce:.4f} dec_ce={dec_ce:.4f} "
+                f"emp_ce={emp_ce:.4f} geom={geom_val:.4f} ctr={ctr_val:.4f} "
                 f"H_exit={ent_val:.3f} E_pass={mean_pass:.2f} pass_acc={pass_accs} "
                 f"exits={depth_exits} elapsed={time.monotonic()-start_time:.1f}s",
                 flush=True,
@@ -534,7 +656,15 @@ def run_proofwriter_ouro(
     rc_gates = _eval_rc_gates(model, tokenizer, eval_count, seed, device)
 
     result: dict[str, object] = {
-        "experiment": "proofwriter_ouro_v2_ponder_thought" if active_w2c_count == 0 else "proofwriter_when2call_ouro_v1",
+        "experiment": (
+            "unified_ouro_v1"
+            if (active_w2c_count > 0 and empty_roles and stimulus_banks)
+            else (
+                "proofwriter_ouro_v2_ponder_thought"
+                if active_w2c_count == 0
+                else "proofwriter_when2call_ouro_v1"
+            )
+        ),
         "arm": arm_name,
         "seed": seed,
         "params": model.parameter_count(),
@@ -546,6 +676,8 @@ def run_proofwriter_ouro(
         "ponder_cost_weight": ponder_cost_weight,
         "pw_thought_mix": pw_thought_mix,
         "w2c_train_per_step": active_w2c_count,
+        "empty_weight": empty_weight if empty_roles else 0.0,
+        "stimulus_path": stimulus_path,
         "zero_shot_pw_quick": zero_shot_pw,
         "curve": curve,
         "proofwriter_eval": pw_report,
@@ -589,7 +721,13 @@ def main() -> None:
     parser.add_argument("--pw-thought-eval-count", type=int, default=120)
     parser.add_argument("--max-thought-tokens", type=int, default=96)
     parser.add_argument("--decision-weight", type=float, default=0.5)
+    parser.add_argument("--empty-weight", type=float, default=0.35)
     parser.add_argument("--other-weight", type=float, default=0.5)
+    parser.add_argument("--empty-train", type=Path, default=None)
+    parser.add_argument("--stimulus-path", default="")
+    parser.add_argument("--geometry-weight", type=float, default=0.5)
+    parser.add_argument("--contrast-weight", type=float, default=0.5)
+    parser.add_argument("--skip-stimulus-roles", default="byte_contract")
     parser.add_argument("--w2c-train", type=Path, default=None)
     parser.add_argument("--w2c-count", type=int, default=10)
     parser.add_argument("--eval-count", type=int, default=64)
@@ -626,7 +764,13 @@ def main() -> None:
         pw_thought_eval_count=args.pw_thought_eval_count,
         max_thought_tokens=args.max_thought_tokens,
         decision_weight=args.decision_weight,
+        empty_weight=args.empty_weight,
         other_weight=args.other_weight,
+        empty_train_path=args.empty_train,
+        stimulus_path=args.stimulus_path,
+        geometry_weight=args.geometry_weight,
+        contrast_weight=args.contrast_weight,
+        skip_stimulus_roles=args.skip_stimulus_roles,
         w2c_train_path=args.w2c_train,
         w2c_count=args.w2c_count,
         eval_count=args.eval_count,

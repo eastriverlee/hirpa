@@ -123,11 +123,18 @@ def build_proofwriter_thought(
     depth: int,
     all_proofs: str,
     max_bytes: int = 220,
+    thought_style: str = "chain",
 ) -> str:
     entries = _parse_proof_entries(all_proofs)
     forms = _statement_forms(question)
     subject = _subject_prefix(question)
     matched = [entry for entry in entries if _normalize_statement(entry[1]) in forms]
+    if thought_style == "symbolic":
+        if raw_answer == "True":
+            return f"@{matched[0][0]}:match" if matched else f"d={depth}"
+        if raw_answer == "False":
+            return f"@{matched[0][0]}:contra" if matched else "contra"
+        return "no_proof"
     match_depth = matched[0][0] if matched else depth
     prior_derived = [
         f"@{step}:{fact}"
@@ -150,7 +157,11 @@ def build_proofwriter_thought(
     return _escape_role_literals(trace)
 
 
-def _convert_proofwriter_row(record: dict[str, object], split_tag: str) -> dict[str, object] | None:
+def _convert_proofwriter_row(
+    record: dict[str, object],
+    split_tag: str,
+    thought_style: str = "chain",
+) -> dict[str, object] | None:
     raw_answer = str(record.get("answer", ""))
     if raw_answer not in PROOFWRITER_ANSWER_MAP:
         return None
@@ -174,6 +185,7 @@ def _convert_proofwriter_row(record: dict[str, object], split_tag: str) -> dict[
         raw_answer,
         depth,
         str(record.get("allProofs", "") or ""),
+        thought_style=thought_style,
     )
     return {
         "id": f"{group_id}_{depth}_{raw_answer}_{_stable_short_hash(question)}",
@@ -197,6 +209,7 @@ def _collect_proofwriter(
     max_per_group: int,
     seed: int,
     exclude_groups: set[str] | None = None,
+    thought_style: str = "chain",
 ) -> list[dict[str, object]]:
     import pyarrow.parquet as pq
 
@@ -211,7 +224,7 @@ def _collect_proofwriter(
         for row in table.to_pylist():
             if str(row.get("id", "")) in excluded:
                 continue
-            item = _convert_proofwriter_row(row, split_tag)
+            item = _convert_proofwriter_row(row, split_tag, thought_style=thought_style)
             if item is None:
                 continue
             prompt_key = str(item["prompt"])
@@ -422,6 +435,7 @@ def main() -> None:
     parser.add_argument("--pw-eval-per-bucket", type=int, default=20)
     parser.add_argument("--w2c-per-class", type=int, default=100)
     parser.add_argument("--w2c-train-per-class", type=int, default=1200)
+    parser.add_argument("--pw-thought-style", choices=("chain", "symbolic"), default="chain")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -435,7 +449,12 @@ def main() -> None:
     w2c_pref_path = _ensure_parquet(raw_dir, "w2c_train_pref.parquet")
 
     pw_eval = _collect_proofwriter(
-        [pw_val_path], "eval", per_bucket=args.pw_eval_per_bucket, max_per_group=2, seed=args.seed + 1
+        [pw_val_path],
+        "eval",
+        per_bucket=args.pw_eval_per_bucket,
+        max_per_group=2,
+        seed=args.seed + 1,
+        thought_style=args.pw_thought_style,
     )
     eval_groups = {str(item["group_id"]) for item in pw_eval}
     pw_train = _collect_proofwriter(
@@ -445,6 +464,7 @@ def main() -> None:
         max_per_group=3,
         seed=args.seed,
         exclude_groups=eval_groups,
+        thought_style=args.pw_thought_style,
     )
     w2c_eval = _collect_when2call(w2c_path, per_class=args.w2c_per_class, seed=args.seed + 2)
     import pyarrow.parquet as pq

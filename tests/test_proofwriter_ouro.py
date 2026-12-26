@@ -8,10 +8,75 @@ import torch.nn as nn
 from scripts.fetch_public_decision_benchmarks import build_proofwriter_thought
 from scripts.run_25m_pure_pilot import _build_scaled_arm
 from scripts.run_proofwriter_ouro import (
+    _train_step,
     evaluate_proofwriter_by_depth,
     evaluate_proofwriter_thought,
 )
 from src.torch_hirpa.cognitive_core.frontend import ProtectedByteSubwordTokenizer
+from src.torch_hirpa.cognitive_core.thought_tasks import TokenizedTaskExample
+
+
+def test_unified_train_step_with_empty_chunks_and_stimulus() -> None:
+    torch.manual_seed(0)
+    tokenizer = ProtectedByteSubwordTokenizer()
+    model, _ = _build_scaled_arm(
+        "slot_delta_3to1", tokenizer.vocab_size, 64, 4, torch.device("cpu")
+    )
+    exit_gate = nn.Linear(64, 1)
+    optimizer = torch.optim.AdamW(
+        list(model.parameters()) + list(exit_gate.parameters()), lr=1e-3
+    )
+
+    def make_example(name: str, prompt: str, target: str) -> TokenizedTaskExample:
+        prompt_ids = tuple(tokenizer.encode(prompt))
+        target_ids = tuple(tokenizer.encode(target))
+        return TokenizedTaskExample(name, prompt_ids, target_ids, target_ids, False)
+
+    pw_batch = [
+        make_example("p0", "<obs>a<speech>a? <answer>", "Y<EOS>"),
+        make_example("p1", "<obs>b<speech>a? <answer>", "<abstain><EOS>"),
+    ]
+    decision_chunks = [
+        [
+            (0, "g0", "policy_allow", make_example("d0", "<obs>r=1<speech>ok?<answer>", "Y<EOS>")),
+            (1, "g0", "policy_allow", make_example("d1", "<obs>r=0<speech>ok?<answer>", "N<EOS>")),
+            (2, "g0", "policy_allow", make_example("d2", "<obs>r=2<speech>ok?<answer>", "N<EOS>")),
+        ]
+    ]
+    empty_chunks = [
+        [
+            (0, "e0", "empty_shelf_policy", make_example("e0", "<obs>x<speech>y?<answer>", "<abstain><EOS>")),
+        ]
+    ]
+    other = [make_example("o0", "<obs>z<speech>q<answer>", "UNKNOWN<EOS>")]
+    stimulus_banks = [torch.randn(3, 16), torch.randn(3, 12)]
+
+    pw_ce, dec_ce, emp_ce, ent_val, mean_pass, geom_val, ctr_val = _train_step(
+        model,
+        exit_gate,
+        optimizer,
+        pw_batch,
+        decision_chunks,
+        empty_chunks,
+        other,
+        stimulus_banks,
+        geometry_weight=0.5,
+        contrast_weight=0.5,
+        skip_roles_set={"byte_contract"},
+        max_passes=4,
+        entropy_weight=0.05,
+        ponder_cost_weight=0.003,
+        decision_weight=1.0,
+        empty_weight=0.35,
+        other_weight=0.5,
+        device=torch.device("cpu"),
+        micro_batch_size=4,
+        min_length=0,
+        use_bf16=False,
+    )
+    assert pw_ce > 0.0 and dec_ce > 0.0 and emp_ce > 0.0
+    assert ent_val > 0.0 and 1.0 <= mean_pass <= 4.0
+    assert geom_val >= 0.0 and ctr_val >= 0.0
 
 
 def test_build_proofwriter_thought_covers_true_false_and_unknown() -> None:
@@ -27,6 +92,9 @@ def test_build_proofwriter_thought_covers_true_false_and_unknown() -> None:
     assert "@2:The mouse does not visit the rabbit. contra" in neg
     assert "@1:The mouse is blue." in neg
     assert unk.endswith("no_proof")
+    assert build_proofwriter_thought("The mouse is blue.", "True", 1, proofs, thought_style="symbolic") == "@1:match"
+    assert build_proofwriter_thought("The mouse visits the rabbit.", "False", 2, proofs, thought_style="symbolic") == "@2:contra"
+    assert build_proofwriter_thought("The mouse is round.", "Unknown", 3, proofs, thought_style="symbolic") == "no_proof"
 
 
 def test_evaluate_proofwriter_thought_smoke() -> None:

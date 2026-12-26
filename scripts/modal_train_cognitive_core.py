@@ -655,6 +655,13 @@ def run_l4_proofwriter_ouro(
     max_thought_tokens: int = 96,
     w2c_train_text: str = "",
     w2c_count: int = 10,
+    empty_train_text: str = "",
+    empty_weight: float = 0.35,
+    decision_weight: float = 0.5,
+    other_weight: float = 0.5,
+    stimulus_path: str = "",
+    geometry_weight: float = 0.5,
+    contrast_weight: float = 0.5,
     eval_count: int = 64,
     seed: int = 42,
 ) -> str:
@@ -701,6 +708,9 @@ def run_l4_proofwriter_ouro(
         "--pw-thought-mix", str(pw_thought_mix),
         "--pw-thought-eval-count", str(pw_thought_eval_count),
         "--max-thought-tokens", str(max_thought_tokens),
+        "--decision-weight", str(decision_weight),
+        "--empty-weight", str(empty_weight),
+        "--other-weight", str(other_weight),
         "--eval-count", str(eval_count),
         "--seed", str(seed),
         "--checkpoint-dir", checkpoint_dir,
@@ -710,6 +720,16 @@ def run_l4_proofwriter_ouro(
         w2c_train_path = work_dir / "when2call_train.jsonl"
         w2c_train_path.write_text(w2c_train_text, encoding="utf-8")
         command.extend(["--w2c-train", str(w2c_train_path), "--w2c-count", str(w2c_count)])
+    if empty_train_text:
+        empty_train_path = work_dir / "empty_shelf_train.jsonl"
+        empty_train_path.write_text(empty_train_text, encoding="utf-8")
+        command.extend(["--empty-train", str(empty_train_path)])
+    if stimulus_path:
+        command.extend([
+            "--stimulus-path", stimulus_path,
+            "--geometry-weight", str(geometry_weight),
+            "--contrast-weight", str(contrast_weight),
+        ])
     output = _stream_command(command)
     checkpoint_volume.commit()
     return output
@@ -1024,6 +1044,9 @@ def main(
     pw_thought_eval_count: int = 120,
     include_w2c_train: bool = False,
     w2c_count: int = 10,
+    include_empty_train: bool = False,
+    decision_weight: float = 0.5,
+    other_weight: float = 0.5,
     host_model_id: str = "Qwen/Qwen3.5-9B-Base",
     seed: int = 42,
 ) -> None:
@@ -1234,6 +1257,12 @@ def main(
             if include_w2c_train and w2c_train_path.exists()
             else ""
         )
+        empty_train_path = Path("data/decision/empty_shelf_train.jsonl")
+        empty_train_text = (
+            empty_train_path.read_text(encoding="utf-8")
+            if include_empty_train and empty_train_path.exists()
+            else ""
+        )
         print(
             run_l4_proofwriter_ouro.remote(
                 pw_train_text=Path("data/decision/proofwriter_train.jsonl").read_text(
@@ -1266,6 +1295,13 @@ def main(
                 max_thought_tokens=max_thought_tokens,
                 w2c_train_text=w2c_train_text,
                 w2c_count=w2c_count,
+                empty_train_text=empty_train_text,
+                empty_weight=empty_weight,
+                decision_weight=decision_weight,
+                other_weight=other_weight,
+                stimulus_path=stimulus_path,
+                geometry_weight=geometry_weight,
+                contrast_weight=contrast_weight,
                 eval_count=eval_count,
                 seed=seed,
             )
