@@ -166,3 +166,46 @@ Averaged coordinate-free `[B, B]` relational and contrast-direction Gram matrice
 - **Super-additive consensus proof:** Dual-Host Consensus **crushed *either* individual teacher** on nearly every stimulated axis — `tool_route` `0% & 26.7% → 60.0%`, `injection_guard` `10% & 10% → 40.0%`, `risk_score` `6.7% & 6.7% → 33.3%`, `ko` `0% & 6.7% → 40.0%`, `overall` `9.4% & 10.6% → 31.1%` (`ECE 0.0678`), while **`quick_ood` never plateaued (`step 200→800`: `acc 60.2→65.9→70.5→77.3%`, `grp 12.5→8.3→25.0→41.7%`, `brier 0.506→0.436→0.391→0.381`)**.
 - **Built-in negative control:** intentionally masked `byte_contract` stayed at **`0.0%` group consistency** across all four arms, isolating the gain strictly to cross-architecture invariant Gram consensus.
 - **Honest next gaps:** `byte_contract` (`0%` — solve with HIRPA `<thought>` subroutine composition reusing `bit/xor/endian`), `abstention_trivia` (`37.5%` — solve with continual-learning slow-core / CMS + `Wake-Sleep`), and `seed=43` replication + longer `1600`-step consensus curve.
+
+## Dual-Host Consensus Replication, `1600`-Step Scaling & Subroutine/CMS Runs (2026-12-26)
+
+Follow-up matrix testing (1) `seed=43` replication (`800` steps, `s42` S2 init), (2) `1600`-step cosine stretch (`seed=42`, `s42` S2 init), and (3) `stage1_grad` init + `train_subroutine.jsonl` (`byte_contract` subroutine `<thought>` trace, `byte_thought_mix=1.0`) + CMS `0.25×` LR & `anchor_l2=0.5` on `blocks.0..3`, role doors, and `decay_step_raw`. **Zero host LLMs at evaluation.**
+
+| Metric (`slot_delta_3to1`, `27.76M`, `host=0`) | Control (`s42`, `800`) | Dual `s42` (`800`) | Dual `s43` (`800`, `ap-OZHDPLutG2hdNapylbd6M4`) | **2-Seed Mean (`s42+s43`)** | Dual `s42` (`1600`, `ap-fFLnnob9bdJQ3etJ8TEd4n`) | `S1_grad` + Subr + CMS (`s42`, `ap-PUadMTW3sJ55kRdg9eQDvA`) |
+|---|---:|---:|---:|---:|---:|---:|
+| `eval_ood` Acc (Sys 1 / Sys 2) | `55.8%` / `56.4%` | `73.3%` / `74.1%` | `61.1%` / `63.5%` | **`67.2%`** / **`68.8%`** (`+11.4/+12.4`) | `63.8%` / `66.2%` | `40.9%` / `44.2%` |
+| `eval_ood` Group Cons. (Sys 1 / Sys 2) | `5.0%` / `7.2%` | `31.1%` / `30.6%` | `12.8%` / `11.1%` | **`22.0%`** / **`20.9%`** (`4.4×/2.9×`) | `10.6%` / `15.6%` | `1.1%` / `5.0%` |
+| `eval_ood` Brier / ECE 10b (Sys 1) | `0.6818` / `0.2569` | `0.3761` / `0.0678` | `0.4678` / `0.0904` | **`0.4220`** / **`0.0791`** (`3.2×` ECE) | `0.4899` / `0.0718` | `0.8499` / `0.3798` |
+| `eval_ood` Sel@80 / Sel@50 (Sys 1) | `60.4%` / `66.1%` | `80.5%` / `84.9%` | `69.9%` / `79.7%` | **`75.2%`** / **`82.3%`** (`+14.8/+16.2`) | `71.2%` / `79.1%` | `44.7%` / `50.6%` |
+| `policy_allow` Acc / Grp (Sys 1) | `65.8%` / `30.0%` | `93.3%` / `73.3%` | `75.0%` / `66.7%` | **`84.2%`** / **`70.0%`** (`+40.0` grp) | `77.5%` / `46.7%` | `49.2%` / `0.0%` |
+| `tool_route` Acc / Grp (Sys 1) | `48.3%` / `0.0%` | `90.0%` / `60.0%` | `57.5%` / `0.0%` (`Sel@50=98.3%`) | `73.8%` / `30.0%` | `63.3%` / `10.0%` (S2 `30.0%`) | `38.3%` / `3.3%` |
+| `injection_guard` Acc / Grp (Sys 1) | — / `0.0%` | — / `40.0%` | `66.7%` / `0.0%` | — / `20.0%` | `62.2%` / `0.0%` (S2 `6.7%`) | `56.7%` / `3.3%` (S2 `13.3%`) |
+| `risk_score` Acc / Grp (Sys 1 / Sys 2) | — / `33.3%` (`0.0%`) | — / `71.7%` (`33.3%`) | `40.0%` (`0.0%`) / `48.3%` (`6.7%`) | — / `60.0%` (`20.0%`) | `41.7%` (`0.0%`) / `49.2%` (`0.0%`) | `25.0%` (`0.0%`) / `24.2%` (`0.0%`) |
+| `state_verify` Acc / Grp (Sys 1) | `43.3%` / — | `65.6%` / — | `63.3%` / `6.7%` (`Sel@50=86.7%`) | `64.5%` / — | `62.2%` / `6.7%` (`ECE=0.040`) | `40.0%` / `0.0%` |
+| `byte_contract` Acc / Grp (Sys 1 / Sys 2) | — / `0.0%` | — / `0.0%` | `65.8%` (`3.3%`) / `67.5%` (`0.0%`) | — | `75.0%` (`0.0%`) / `75.0%` (`0.0%`) | `40.0%` (`0.0%`) / `44.2%` (`3.3%`) |
+| `en` Acc / Grp (Sys 1) | `65.0%` / `13.3%` | `74.1%` / `30.0%` | `64.6%` / `16.7%` (`Sel@50=90.0%`) | `69.4%` / `23.4%` | `69.6%` / `6.7%` (S2 `23.3%`) | `40.5%` / `0.0%` |
+| `ja` Acc / Grp (Sys 1 / Sys 2) | `54.5%` / `1.7%` (`5.0%`) | `67.7%` / `23.3%` (`30.0%`) | `65.0%` / `18.3%` (`11.7%`) | `66.4%` / `20.8%` (`20.9%`) | `64.1%` / `23.3%` (`20.0%`) | `46.4%` / `1.7%` (`8.3%`) |
+| `ko` Acc / Grp (Sys 1 / Sys 2) | `47.7%` / `0.0%` | `78.2%` / `40.0%` (`S2 81.8%`) | `53.6%` / `3.3%` (`5.0%`) | `65.9%` / `21.7%` | `57.7%` / `1.7%` (`3.3%`) | `35.9%` / `1.7%` (`3.3%`) |
+| `SWE-Decision` Acc / `soft_ce_bits` (`R`/`P`) | `44.4%` / `2.6477` (`3.31`/`1.52`) | — / `1.7269` (`2.03`/`1.21`) | `46.3%` / `1.6159` (`1.43`/`1.94`) | — / **`1.6714`** (`-0.98` bits) | `50.0%` / `1.5335` (`1.26`/`2.01`) | **`51.9%`** / **`1.3937`** (`1.33`/`1.50`) |
+| `/goal` `obs/K5/K50/data/causal/temp` | `100/100/100/98.4/100/98.4%` | `100/100/100/98.4/100/100%` | `100/100/100/92.2/100/100%` | `100/100/100/95.3/100/100%` | `100/100/100/98.4/100/100%` | **`100/98.4/100/100/100/100%`** |
+| `/goal` `bit / xor / endian / abstain` | `93.8/100/87.5/25.0%` | `96.9/93.8/95.3/37.5%` | `98.4/93.8/93.8/12.5%` | `97.7/93.8/94.6/25.0%` | `98.4/` **`100`** `/98.4/12.5%` | **`100`** `/90.6/` **`100`** `/25.0%` |
+
+- **Saved Modal checkpoints (`/checkpoints/...`):**
+  - `s43` (`800` steps, `1328.3s`): `/checkpoints/decision_s3_dual_stim_s43_v1/slot_delta_3to1_seed43`
+  - `s42` (`1600` steps, `2378.4s`): `/checkpoints/decision_s3_dual_stim_1600_v1/slot_delta_3to1_seed42`
+  - `S1_grad` + Subroutine + CMS (`800` steps, `1370.1s`): `/checkpoints/decision_s3_dual_subroutine_cms_v1/slot_delta_3to1_seed42`
+- **Training curves (`quick_acc / quick_grp / quick_brier`):**
+  - `s43` (`800`): `200: 56.8/8.3/0.5471` → `400: 60.2/16.7/0.4901` → `600: 62.5/16.7/0.4676` → `800: 63.6/12.5/0.4596`.
+  - `s42` (`1600`): `400: 62.5/8.3/0.5052` → `800: 61.4/8.3/0.5065` → `1200: 61.4/8.3/0.5166` → `1600: 62.5/8.3/0.5154` (flat plateau, zero overfit collapse).
+  - `S1_grad` + Subr + CMS (`800`): `200: 36.4/0.0/0.9467` → `400: 40.9/4.2/0.8397` → `600: 33.0/0.0/0.9145` → `800: 35.2/0.0/0.9538`.
+- **Honest scientific conclusions:**
+  1. **Dual-Host Consensus replicates, but `s42` (`800`) was the upper variance tail:** every single S2-initialized consensus run (`s42 800`, `s43 800`, `s42 1600`) beat no-stimulus Control across `eval_ood` Acc (`61.1–73.3%` vs `55.8%`), Group Cons. (`10.6–31.1%` vs `5.0%`), Brier (`0.376–0.490` vs `0.682`), ECE (`0.068–0.090` vs `0.257`), Sel@50 (`79.1–84.9%` vs `66.1%`), `policy_allow` (`46.7–73.3%` vs `30.0%`), and `SWE-Decision` `soft_ce_bits` (`1.53–1.73` vs `2.65`). However, `s42`'s `31.1%` / `ko=40%` / `tool_route=60%` did **not** reproduce at the same height on `s43` or `1600`-step; the honest 2-seed mean is **`67.2%` / `22.0%` / `ECE 0.0791`** (`+11.4%p`, `4.4×` group consistency, `3.2×` lower ECE vs Control).
+  2. **Longer `1600`-step cosine stretch plateaued without improving OOD:** stretching `T_max` from `800 → 1600` flattened `quick_ood` at `61.4–62.5%` / `8.3%` from step `400` onward (`loss=0.0252`), while lifting `/goal` to **`9/10` gates at `98.4–100%`** (`xor=100%`). More steps on the same `1,800` static contrast groups do not substitute for richer training data.
+  3. **Negative result cleanly isolates two bugs in `S1_grad` + Subroutine + CMS:**
+     - **Why `eval_ood` crashed (`40.9%/1.1%`):** starting from `stage1_grad` (no Stage 2 multilingual byte literacy) while damping `blocks.0..3` at `0.25×` LR + `anchor=0.5` starved raw-byte multilingual adaptation. `byte_contract` subroutine traces (`train_subroutine.jsonl`) are therefore **not** yet fairly tested from S2 without lower-layer damping.
+     - **Why `abstention_trivia` still collapsed (`100% → 25.0%`):** pinning `blocks.0..3`, role doors, and `decay_step_raw` perfectly protected `obs/K50/data_inject/causal/temp/bit/endian=100%` (`7/10` at `100%`!), yet `abstention_trivia` still dropped to `25.0%`. That isolates **`blocks.4..7` + `lm_head` + the low token-mean loss share of 8-token `UNKNOWN<EOS>`** as the real forgetting site.
+  4. **SWE-Decision caveat unchanged:** `swe_routing` is `32/34` binary (`uniform = 1.0` bit), so `1.26–2.03` bits remains worse than uniform guessing — never compare directly to NeurIPS 2026 official `1.5252` bits.
+- **Recommended next isolated experiments:**
+  1. Start from **`slot_delta_3to1_seed42` (S2)** — never `stage1_grad` — and test `abstention` Wake-Sleep logit anchor / balanced `>=12%` `abstention` share targeting upper layers `blocks.4..7` + `lm_head`.
+  2. Test `train_subroutine.jsonl` (`--byte-thought-mix 1.0`) from **S2** **without** damping `blocks.0..3`.
+  3. Expand beyond the `1,800` static contrast groups (e.g., public `tasksource/proofwriter` / `nvidia/When2Call` / dynamic Mojo variation) so scaling steps/capacity unlocks real generalization instead of plateauing at step `400–800`.
