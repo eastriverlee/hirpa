@@ -64,6 +64,22 @@ def test_forward_loop_passes_and_loss_backward_work() -> None:
     assert float(exit_gate.weight.grad.abs().sum().item()) > 0.0
 
 
+def test_linear_ponder_cost_penalizes_later_exits() -> None:
+    equal_logits = [torch.zeros(1, 2, 16) for _ in range(4)]
+    target_ids = torch.zeros(1, 2, dtype=torch.long)
+    loss_mask = torch.tensor([[False, True]])
+    early_probs = torch.tensor([[[0.7, 0.2, 0.08, 0.02], [0.7, 0.2, 0.08, 0.02]]])
+    late_probs = torch.tensor([[[0.02, 0.08, 0.2, 0.7], [0.02, 0.08, 0.2, 0.7]]])
+
+    early_loss, _ce_e, _ent_e = compute_ouro_example_loss(
+        equal_logits, early_probs, target_ids, loss_mask, entropy_weight=0.05, ponder_cost_weight=0.05
+    )
+    late_loss, _ce_l, _ent_l = compute_ouro_example_loss(
+        equal_logits, late_probs, target_ids, loss_mask, entropy_weight=0.05, ponder_cost_weight=0.05
+    )
+    assert float(late_loss.item()) > float(early_loss.item()) + 0.1
+
+
 def test_evaluate_loop_suite_tracks_empty_shelf_and_loop_rate() -> None:
     torch.manual_seed(1)
     tokenizer = ProtectedByteSubwordTokenizer()

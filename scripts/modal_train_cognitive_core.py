@@ -649,6 +649,12 @@ def run_l4_proofwriter_ouro(
     learning_rate: float = 3e-4,
     max_passes: int = 4,
     entropy_weight: float = 0.05,
+    ponder_cost_weight: float = 0.0,
+    pw_thought_mix: float = 0.0,
+    pw_thought_eval_count: int = 120,
+    max_thought_tokens: int = 96,
+    w2c_train_text: str = "",
+    w2c_count: int = 10,
     eval_count: int = 64,
     seed: int = 42,
 ) -> str:
@@ -691,11 +697,19 @@ def run_l4_proofwriter_ouro(
         "--learning-rate", str(learning_rate),
         "--max-passes", str(max_passes),
         "--entropy-weight", str(entropy_weight),
+        "--ponder-cost-weight", str(ponder_cost_weight),
+        "--pw-thought-mix", str(pw_thought_mix),
+        "--pw-thought-eval-count", str(pw_thought_eval_count),
+        "--max-thought-tokens", str(max_thought_tokens),
         "--eval-count", str(eval_count),
         "--seed", str(seed),
         "--checkpoint-dir", checkpoint_dir,
         "--device", "cuda",
     ]
+    if w2c_train_text:
+        w2c_train_path = work_dir / "when2call_train.jsonl"
+        w2c_train_path.write_text(w2c_train_text, encoding="utf-8")
+        command.extend(["--w2c-train", str(w2c_train_path), "--w2c-count", str(w2c_count)])
     output = _stream_command(command)
     checkpoint_volume.commit()
     return output
@@ -1004,6 +1018,12 @@ def main(
     byte_thought_mix: float = 0.25,
     max_thought_tokens: int = 32,
     empty_weight: float = 0.7,
+    entropy_weight: float = 0.05,
+    ponder_cost_weight: float = 0.0,
+    pw_thought_mix: float = 0.0,
+    pw_thought_eval_count: int = 120,
+    include_w2c_train: bool = False,
+    w2c_count: int = 10,
     host_model_id: str = "Qwen/Qwen3.5-9B-Base",
     seed: int = 42,
 ) -> None:
@@ -1208,6 +1228,12 @@ def main(
     elif task == "proofwriter-ouro":
         from pathlib import Path
 
+        w2c_train_path = Path("data/decision/when2call_train.jsonl")
+        w2c_train_text = (
+            w2c_train_path.read_text(encoding="utf-8")
+            if include_w2c_train and w2c_train_path.exists()
+            else ""
+        )
         print(
             run_l4_proofwriter_ouro.remote(
                 pw_train_text=Path("data/decision/proofwriter_train.jsonl").read_text(
@@ -1233,6 +1259,13 @@ def main(
                 batch_size=batch_size,
                 micro_batch_size=micro_batch_size,
                 learning_rate=stage1_lr,
+                entropy_weight=entropy_weight,
+                ponder_cost_weight=ponder_cost_weight,
+                pw_thought_mix=pw_thought_mix,
+                pw_thought_eval_count=pw_thought_eval_count,
+                max_thought_tokens=max_thought_tokens,
+                w2c_train_text=w2c_train_text,
+                w2c_count=w2c_count,
                 eval_count=eval_count,
                 seed=seed,
             )

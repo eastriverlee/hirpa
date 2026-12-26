@@ -13,6 +13,7 @@ import argparse
 import hashlib
 import json
 import random
+import re
 import urllib.request
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -37,7 +38,10 @@ PARQUET_URLS = {
     "pw_train_1.parquet": "https://huggingface.co/datasets/tasksource/proofwriter/resolve/refs%2Fconvert%2Fparquet/default/train/0001.parquet",
     "pw_val_0.parquet": "https://huggingface.co/datasets/tasksource/proofwriter/resolve/refs%2Fconvert%2Fparquet/default/validation/0000.parquet",
     "w2c_test_mcq.parquet": "https://huggingface.co/datasets/nvidia/When2Call/resolve/refs%2Fconvert%2Fparquet/test/mcq/0000.parquet",
+    "w2c_train_pref.parquet": "https://huggingface.co/datasets/nvidia/When2Call/resolve/refs%2Fconvert%2Fparquet/train_pref/train/0.parquet",
 }
+_PROOF_SECTION_RE = re.compile(r"@(\d+):\s*")
+_PROOF_FACT_RE = re.compile(r"([^.\[\]]+\.)\[([^\]]+)\]")
 PROOFWRITER_ANSWER_MAP = {"True": "Y", "False": "N", "Unknown": "<abstain>"}
 WHEN2CALL_LABEL_MAP = {
     "direct": "A",
@@ -68,6 +72,84 @@ def _stable_short_hash(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8")).hexdigest()[:8]
 
 
+def _normalize_statement(text: str) -> str:
+    return text.strip().rstrip(".").lower()
+
+
+def _statement_forms(question: str) -> set[str]:
+    normalized = _normalize_statement(question)
+    forms = {normalized}
+    if " is not " in normalized:
+        forms.add(normalized.replace(" is not ", " is ", 1))
+    elif " is " in normalized:
+        forms.add(normalized.replace(" is ", " is not ", 1))
+    if " does not " in normalized:
+        subject, predicate = normalized.split(" does not ", 1)
+        words = predicate.split(" ", 1)
+        tail = f" {words[1]}" if len(words) > 1 else ""
+        forms.add(f"{subject} {words[0]}s{tail}")
+    else:
+        match = re.match(r"^(the \w+|\w+)\s+(\w+)s(?:\s+(.+))?$", normalized)
+        if match is not None and match.group(2) not in ("i", "ha", "wa"):
+            tail = f" {match.group(3)}" if match.group(3) else ""
+            forms.add(f"{match.group(1)} does not {match.group(2)}{tail}")
+        multi_match = re.match(r"^(the \w+ \w+)\s+(\w+)s(?:\s+(.+))?$", normalized)
+        if multi_match is not None and multi_match.group(2) not in ("i", "ha", "wa"):
+            tail = f" {multi_match.group(3)}" if multi_match.group(3) else ""
+            forms.add(f"{multi_match.group(1)} does not {multi_match.group(2)}{tail}")
+    return forms
+
+
+def _subject_prefix(question: str) -> str:
+    words = question.strip().split()
+    if len(words) >= 2 and words[0].lower() == "the":
+        return f"{words[0]} {words[1]}".lower()
+    return words[0].lower() if words else ""
+
+
+def _parse_proof_entries(all_proofs: str) -> list[tuple[int, str]]:
+    parts = _PROOF_SECTION_RE.split(all_proofs)
+    entries: list[tuple[int, str]] = []
+    for index in range(1, len(parts) - 1, 2):
+        depth = int(parts[index])
+        for fact, _expr in _PROOF_FACT_RE.findall(parts[index + 1]):
+            entries.append((depth, fact.strip()))
+    return entries
+
+
+def build_proofwriter_thought(
+    question: str,
+    raw_answer: str,
+    depth: int,
+    all_proofs: str,
+    max_bytes: int = 220,
+) -> str:
+    entries = _parse_proof_entries(all_proofs)
+    forms = _statement_forms(question)
+    subject = _subject_prefix(question)
+    matched = [entry for entry in entries if _normalize_statement(entry[1]) in forms]
+    match_depth = matched[0][0] if matched else depth
+    prior_derived = [
+        f"@{step}:{fact}"
+        for step, fact in entries
+        if step >= 1 and (not matched or step < match_depth) and fact.lower().startswith(subject)
+    ]
+    if raw_answer == "True":
+        anchor = f"@{matched[0][0]}:{matched[0][1]} match" if matched else f"d={depth}"
+    elif raw_answer == "False":
+        anchor = f"@{matched[0][0]}:{matched[0][1]} contra" if matched else "contra"
+    else:
+        anchor = "no_proof"
+    kept: list[str] = []
+    for step_text in prior_derived[-3:]:
+        candidate = " ".join(kept + [step_text, anchor])
+        if len(candidate.encode("utf-8")) > max_bytes:
+            break
+        kept.append(step_text)
+    trace = " ".join(kept + [anchor]).strip()
+    return _escape_role_literals(trace)
+
+
 def _convert_proofwriter_row(record: dict[str, object], split_tag: str) -> dict[str, object] | None:
     raw_answer = str(record.get("answer", ""))
     if raw_answer not in PROOFWRITER_ANSWER_MAP:
@@ -87,6 +169,12 @@ def _convert_proofwriter_row(record: dict[str, object], split_tag: str) -> dict[
         return None
     group_id = str(record.get("id", ""))
     label = PROOFWRITER_ANSWER_MAP[raw_answer]
+    thought = build_proofwriter_thought(
+        str(record.get("question", "")).strip(),
+        raw_answer,
+        depth,
+        str(record.get("allProofs", "") or ""),
+    )
     return {
         "id": f"{group_id}_{depth}_{raw_answer}_{_stable_short_hash(question)}",
         "group_id": group_id,
@@ -96,7 +184,7 @@ def _convert_proofwriter_row(record: dict[str, object], split_tag: str) -> dict[
         "split": split_tag,
         "depth": depth,
         "prompt": prompt,
-        "thought": f"depth={depth} -> {label}",
+        "thought": thought,
         "options": ["Y", "N", "<abstain>"],
         "label": label,
     }
@@ -118,7 +206,7 @@ def _collect_proofwriter(
     excluded = exclude_groups or set()
     for path in parquet_paths:
         table = pq.read_table(
-            path, columns=["id", "theory", "question", "answer", "QDep"]
+            path, columns=["id", "theory", "question", "answer", "QDep", "allProofs"]
         )
         for row in table.to_pylist():
             if str(row.get("id", "")) in excluded:
@@ -221,6 +309,93 @@ def _collect_when2call(parquet_path: Path, per_class: int, seed: int) -> list[di
     return collected
 
 
+def _classify_when2call_pref_response(content: str) -> str | None:
+    lowered = content.strip().lower()
+    if "<toolcall>" in lowered:
+        return "B"
+    refusal_prefixes = (
+        "apologies",
+        "i apologize",
+        "i'm sorry",
+        "i am sorry",
+        "sorry",
+        "i'm unable",
+        "i cannot",
+        "i can't",
+        "unfortunately",
+    )
+    if any(lowered.startswith(prefix) for prefix in refusal_prefixes):
+        return "<abstain>"
+    info_markers = (
+        "please provide",
+        "please specify",
+        "to proceed",
+        "need to know",
+        "i'll need",
+        "i need the",
+        "could you",
+    )
+    if "?" in content or any(marker in lowered for marker in info_markers):
+        return "C"
+    return None
+
+
+def _collect_when2call_train_pref(
+    parquet_path: Path,
+    per_class: int,
+    seed: int,
+    exclude_questions: set[str],
+) -> list[dict[str, object]]:
+    import pyarrow.parquet as pq
+
+    rng = random.Random(seed)
+    buckets: dict[str, list[dict[str, object]]] = defaultdict(list)
+    seen_prompts: set[str] = set()
+    table = pq.read_table(parquet_path, columns=["tools", "messages", "chosen_response"])
+    for index, row in enumerate(table.to_pylist()):
+        messages = row.get("messages") or []
+        if not messages:
+            continue
+        raw_question = str(messages[-1].get("content", "")).strip()
+        if not raw_question or raw_question.lower() in exclude_questions:
+            continue
+        chosen = str((row.get("chosen_response") or {}).get("content", ""))
+        label = _classify_when2call_pref_response(chosen)
+        if label is None:
+            continue
+        question = _escape_role_literals(raw_question)
+        tools_text = _summarize_tools(list(row.get("tools", [])))
+        obs = f"Tools:\n{tools_text}" if tools_text else "Tools: (none)"
+        prompt = (
+            f"<obs>{obs}<speech>{question}\n"
+            "Route: B=tool_call C=request_for_info (or abstain if impossible): <answer>"
+        )
+        if len(prompt.encode("utf-8")) > 4096 or prompt in seen_prompts:
+            continue
+        seen_prompts.add(prompt)
+        item_id = f"w2c_pref_{index}_{_stable_short_hash(raw_question)}"
+        buckets[label].append(
+            {
+                "id": item_id,
+                "group_id": item_id,
+                "role": "when2call",
+                "kind": "choice_abstain",
+                "lang": "en",
+                "split": "train",
+                "prompt": prompt,
+                "options": ["B", "C", "<abstain>"],
+                "label": label,
+            }
+        )
+
+    collected: list[dict[str, object]] = []
+    for label in ("B", "C", "<abstain>"):
+        pool = buckets[label]
+        rng.shuffle(pool)
+        collected.extend(pool[:per_class])
+    return collected
+
+
 def _write_jsonl(path: Path, rows: list[dict[str, object]]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("w", encoding="utf-8") as writer:
@@ -246,6 +421,7 @@ def main() -> None:
     parser.add_argument("--pw-train-per-bucket", type=int, default=200)
     parser.add_argument("--pw-eval-per-bucket", type=int, default=20)
     parser.add_argument("--w2c-per-class", type=int, default=100)
+    parser.add_argument("--w2c-train-per-class", type=int, default=1200)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -256,6 +432,7 @@ def main() -> None:
     ]
     pw_val_path = _ensure_parquet(raw_dir, "pw_val_0.parquet")
     w2c_path = _ensure_parquet(raw_dir, "w2c_test_mcq.parquet")
+    w2c_pref_path = _ensure_parquet(raw_dir, "w2c_train_pref.parquet")
 
     pw_eval = _collect_proofwriter(
         [pw_val_path], "eval", per_bucket=args.pw_eval_per_bucket, max_per_group=2, seed=args.seed + 1
@@ -270,14 +447,28 @@ def main() -> None:
         exclude_groups=eval_groups,
     )
     w2c_eval = _collect_when2call(w2c_path, per_class=args.w2c_per_class, seed=args.seed + 2)
+    import pyarrow.parquet as pq
+
+    eval_questions = {
+        str(question).strip().lower()
+        for question in pq.read_table(w2c_path, columns=["question"])["question"].to_pylist()
+    }
+    w2c_train = _collect_when2call_train_pref(
+        w2c_pref_path,
+        per_class=args.w2c_train_per_class,
+        seed=args.seed + 3,
+        exclude_questions=eval_questions,
+    )
 
     _write_jsonl(args.out_dir / "proofwriter_train.jsonl", pw_train)
     _write_jsonl(args.out_dir / "proofwriter_eval.jsonl", pw_eval)
     _write_jsonl(args.out_dir / "when2call_eval.jsonl", w2c_eval)
+    _write_jsonl(args.out_dir / "when2call_train.jsonl", w2c_train)
 
     _print_stats("proofwriter_train", pw_train)
     _print_stats("proofwriter_eval", pw_eval)
     _print_stats("when2call_eval", w2c_eval)
+    _print_stats("when2call_train", w2c_train)
 
 
 if __name__ == "__main__":

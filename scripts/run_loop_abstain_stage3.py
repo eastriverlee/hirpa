@@ -166,6 +166,7 @@ def compute_ouro_example_loss(
     target_ids: torch.Tensor,
     loss_mask: torch.Tensor,
     entropy_weight: float,
+    ponder_cost_weight: float = 0.0,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     pass_count = len(pass_logits)
     mask_float = loss_mask.float()
@@ -185,6 +186,12 @@ def compute_ouro_example_loss(
     task_loss = (blended_weights * stacked_ce).sum(dim=-1).mean()
     entropy = -(q_safe * q_safe.log()).sum(dim=-1).mean()
     total_loss = task_loss - entropy_weight * entropy
+    if ponder_cost_weight > 0.0:
+        extra_pass_indices = torch.arange(
+            pass_count, dtype=q_safe.dtype, device=q_safe.device
+        )
+        expected_extra_passes = (q_safe * extra_pass_indices).sum(dim=-1).mean()
+        total_loss = total_loss + ponder_cost_weight * expected_extra_passes
     return total_loss, task_loss.detach(), entropy.detach()
 
 

@@ -141,10 +141,27 @@ def evaluate_proofwriter_by_depth(
     }
 
 
+def _select_balanced_proofwriter_subset(
+    items: list[dict[str, object]],
+    target_count: int,
+) -> list[dict[str, object]]:
+    if target_count <= 0 or target_count >= len(items):
+        return list(items)
+    buckets: dict[tuple[int, str], list[dict[str, object]]] = defaultdict(list)
+    for item in items:
+        buckets[(int(item["depth"]), str(item["label"]))].append(item)
+    per_bucket = max(1, target_count // max(1, len(buckets)))
+    selected: list[dict[str, object]] = []
+    for key in sorted(buckets.keys()):
+        selected.extend(buckets[key][:per_bucket])
+    return selected[:target_count]
+
+
 def _sample_proofwriter_batch(
     by_depth_label: dict[tuple[int, str], list[dict[str, object]]],
     keys: list[tuple[int, str]],
     target_count: int,
+    thought_mix: float,
     tokenizer: ProtectedByteSubwordTokenizer,
     rng: random.Random,
 ) -> list[TokenizedTaskExample]:
@@ -152,8 +169,80 @@ def _sample_proofwriter_batch(
     for _ in range(target_count):
         key = rng.choice(keys)
         item = rng.choice(by_depth_label[key])
+        use_thought = rng.random() < thought_mix
+        examples.append(_decision_item_to_example(item, tokenizer, use_thought=use_thought))
+    return examples
+
+
+def _sample_label_balanced_items(
+    by_label: dict[str, list[dict[str, object]]],
+    labels: list[str],
+    target_count: int,
+    tokenizer: ProtectedByteSubwordTokenizer,
+    rng: random.Random,
+) -> list[TokenizedTaskExample]:
+    examples: list[TokenizedTaskExample] = []
+    for _ in range(target_count):
+        label = rng.choice(labels)
+        item = rng.choice(by_label[label])
         examples.append(_decision_item_to_example(item, tokenizer, use_thought=False))
     return examples
+
+
+def evaluate_proofwriter_thought(
+    model: torch.nn.Module,
+    tokenizer: ProtectedByteSubwordTokenizer,
+    items: list[dict[str, object]],
+    max_thought_tokens: int,
+    device: torch.device,
+) -> dict[str, object]:
+    from scripts.eval_decision_suite import _greedy_thought_prefix
+
+    model.eval()
+    correctness: list[int] = []
+    probs_all: list[list[float]] = []
+    confs_all: list[float] = []
+    targets_all: list[int] = []
+    abstain_hits: list[int] = []
+    answerable_hits: list[int] = []
+    by_depth: dict[str, list[int]] = defaultdict(list)
+    with torch.no_grad():
+        for item in items:
+            options = [str(opt) for opt in list(item["options"])]
+            option_ids = [_option_token_id(tokenizer, opt) for opt in options]
+            label = str(item["label"])
+            target_index = options.index(label)
+            prompt_ids = list(tokenizer.encode(str(item["prompt"])))
+            thought_ids = _greedy_thought_prefix(
+                model, prompt_ids, max_thought_tokens, device
+            )
+            tensor = torch.tensor([thought_ids], dtype=torch.long, device=device)
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+                logits = model(tensor)[0, -1].float()
+            opt_probs = F.softmax(logits[option_ids], dim=-1)
+            pred_index = int(opt_probs.argmax().item())
+            is_right = int(pred_index == target_index)
+            correctness.append(is_right)
+            probs_all.append(opt_probs.tolist())
+            confs_all.append(float(opt_probs.max().item()))
+            targets_all.append(target_index)
+            by_depth[f"d{int(item['depth'])}"].append(is_right)
+            if label == "<abstain>":
+                abstain_hits.append(is_right)
+            else:
+                answerable_hits.append(is_right)
+    return {
+        "item_count": len(items),
+        "accuracy": round(_mean([float(x) for x in correctness]), 4),
+        "brier": round(compute_brier_score(probs_all, targets_all), 4),
+        "ece_10bin": round(compute_ece(confs_all, correctness), 4),
+        "abstain_recall": round(_mean([float(x) for x in abstain_hits]), 4),
+        "answerable_acc": round(_mean([float(x) for x in answerable_hits]), 4),
+        "by_depth_acc": {
+            key: round(_mean([float(x) for x in flags]), 4)
+            for key, flags in sorted(by_depth.items())
+        },
+    }
 
 
 def _train_step(
@@ -165,13 +254,14 @@ def _train_step(
     other_examples: list[TokenizedTaskExample],
     max_passes: int,
     entropy_weight: float,
+    ponder_cost_weight: float,
     decision_weight: float,
     other_weight: float,
     device: torch.device,
     micro_batch_size: int,
     min_length: int,
     use_bf16: bool,
-) -> tuple[float, float, float]:
+) -> tuple[float, float, float, float]:
     optimizer.zero_grad(set_to_none=True)
     pw_total = max(1, len(proofwriter_examples))
     dec_total = max(1, len(decision_examples))
@@ -179,6 +269,8 @@ def _train_step(
     pw_ce_accum = 0.0
     dec_ce_accum = 0.0
     ent_accum = 0.0
+    exit_pass_accum = 0.0
+    pass_indices = torch.arange(1, max_passes + 1, dtype=torch.float32, device=device)
 
     for start in range(0, len(proofwriter_examples), micro_batch_size):
         chunk = proofwriter_examples[start : start + micro_batch_size]
@@ -189,10 +281,21 @@ def _train_step(
                 model, exit_gate, input_ids, max_passes
             )
             loss, task_ce, entropy = compute_ouro_example_loss(
-                pass_logits, exit_probs, target_ids, loss_mask, entropy_weight
+                pass_logits,
+                exit_probs,
+                target_ids,
+                loss_mask,
+                entropy_weight,
+                ponder_cost_weight=ponder_cost_weight,
             )
+        mask_float = loss_mask.float()
+        q_mean = (exit_probs.detach() * mask_float.unsqueeze(-1)).sum(dim=1) / mask_float.sum(
+            dim=1, keepdim=True
+        ).clamp_min(1.0)
+        mean_pass = float((q_mean * pass_indices).sum(dim=-1).mean().item())
         pw_ce_accum += float(task_ce.item()) * scale
         ent_accum += float(entropy.item()) * scale
+        exit_pass_accum += mean_pass * scale
         (loss * scale).backward()
 
     for start in range(0, len(decision_examples), micro_batch_size):
@@ -204,7 +307,12 @@ def _train_step(
                 model, exit_gate, input_ids, max_passes
             )
             loss, task_ce, _entropy = compute_ouro_example_loss(
-                pass_logits, exit_probs, target_ids, loss_mask, entropy_weight
+                pass_logits,
+                exit_probs,
+                target_ids,
+                loss_mask,
+                entropy_weight,
+                ponder_cost_weight=ponder_cost_weight,
             )
         dec_ce_accum += float(task_ce.item()) * scale
         (loss * scale * decision_weight).backward()
@@ -227,7 +335,7 @@ def _train_step(
     all_params = list(model.parameters()) + list(exit_gate.parameters())
     torch.nn.utils.clip_grad_norm_(all_params, 1.0)
     optimizer.step()
-    return pw_ce_accum, dec_ce_accum, ent_accum
+    return pw_ce_accum, dec_ce_accum, ent_accum, exit_pass_accum
 
 
 def run_proofwriter_ouro(
@@ -248,8 +356,14 @@ def run_proofwriter_ouro(
     learning_rate: float,
     max_passes: int,
     entropy_weight: float,
+    ponder_cost_weight: float,
+    pw_thought_mix: float,
+    pw_thought_eval_count: int,
+    max_thought_tokens: int,
     decision_weight: float,
     other_weight: float,
+    w2c_train_path: Path | None,
+    w2c_count: int,
     eval_count: int,
     seed: int,
     checkpoint_dir: str,
@@ -285,6 +399,13 @@ def run_proofwriter_ouro(
         pw_by_depth_label[(int(item["depth"]), str(item["label"]))].append(item)
     pw_keys = sorted(pw_by_depth_label.keys())
 
+    w2c_by_label: dict[str, list[dict[str, object]]] = defaultdict(list)
+    if w2c_train_path is not None and w2c_train_path.exists():
+        for item in load_decision_jsonl(w2c_train_path):
+            w2c_by_label[str(item["label"])].append(item)
+    w2c_labels = sorted(w2c_by_label.keys())
+    active_w2c_count = w2c_count if w2c_labels else 0
+
     _all_dec, decision_by_role = _load_decision_groups_with_indices(decision_train_path)
     decision_roles = sorted(decision_by_role.keys())
 
@@ -300,10 +421,17 @@ def run_proofwriter_ouro(
     ood_items = load_decision_jsonl(decision_ood_path)
     empty_ood_items = load_decision_jsonl(empty_ood_path)
 
-    pw_count = 16 if batch_size >= 32 else max(4, batch_size // 2)
-    dec_count = 8 if batch_size >= 32 else max(2, batch_size // 4)
     mojo_count = 2 if mojo_langs else 0
-    replay_count = max(2, batch_size - pw_count - dec_count - mojo_count)
+    if active_w2c_count > 0:
+        pw_count = 8 if batch_size >= 32 else max(2, batch_size // 4)
+        dec_count = 6 if batch_size >= 32 else max(2, batch_size // 5)
+        replay_count = max(
+            2, batch_size - pw_count - active_w2c_count - dec_count - mojo_count
+        )
+    else:
+        pw_count = 16 if batch_size >= 32 else max(4, batch_size // 2)
+        dec_count = 8 if batch_size >= 32 else max(2, batch_size // 4)
+        replay_count = max(2, batch_size - pw_count - dec_count - mojo_count)
     min_length = 256 if use_bf16 else 0
 
     zero_shot_pw = evaluate_proofwriter_by_depth(
@@ -318,7 +446,15 @@ def run_proofwriter_ouro(
         for group, multiplier in zip(optimizer.param_groups, rate_multipliers):
             group["lr"] = base_rate * multiplier
 
-        pw_batch = _sample_proofwriter_batch(pw_by_depth_label, pw_keys, pw_count, tokenizer, rng)
+        pw_batch = _sample_proofwriter_batch(
+            pw_by_depth_label, pw_keys, pw_count, pw_thought_mix, tokenizer, rng
+        )
+        if active_w2c_count > 0:
+            pw_batch.extend(
+                _sample_label_balanced_items(
+                    w2c_by_label, w2c_labels, active_w2c_count, tokenizer, rng
+                )
+            )
         dec_batch: list[TokenizedTaskExample] = []
         while len(dec_batch) < dec_count:
             role = rng.choice(decision_roles)
@@ -332,7 +468,7 @@ def run_proofwriter_ouro(
             _sample_balanced_by_lang(mojo_by_lang, mojo_langs, rng) for _ in range(mojo_count)
         )
 
-        pw_ce, dec_ce, ent_val = _train_step(
+        pw_ce, dec_ce, ent_val, mean_pass = _train_step(
             model,
             exit_gate,
             optimizer,
@@ -341,6 +477,7 @@ def run_proofwriter_ouro(
             other_batch,
             max_passes,
             entropy_weight,
+            ponder_cost_weight,
             decision_weight,
             other_weight,
             device,
@@ -353,18 +490,25 @@ def run_proofwriter_ouro(
                 model, exit_gate, tokenizer, quick_pw, max_passes, device
             )
             pass_accs = [p["accuracy"] for p in quick_report["passes"]]
+            depth_exits = {
+                depth: info["expected_exit_pass"]
+                for depth, info in quick_report["by_depth"].items()
+            }
             curve.append(
                 {
                     "step": step_index + 1,
                     "pw_ce": round(pw_ce, 4),
                     "dec_ce": round(dec_ce, 4),
                     "exit_ent": round(ent_val, 4),
+                    "train_mean_pass": round(mean_pass, 3),
                     "pw_quick_pass_acc": pass_accs,
+                    "pw_quick_depth_exits": depth_exits,
                 }
             )
             print(
                 f"[pw-ouro] step={step_index+1}/{steps} pw_ce={pw_ce:.4f} dec_ce={dec_ce:.4f} "
-                f"H_exit={ent_val:.3f} pass_acc={pass_accs} elapsed={time.monotonic()-start_time:.1f}s",
+                f"H_exit={ent_val:.3f} E_pass={mean_pass:.2f} pass_acc={pass_accs} "
+                f"exits={depth_exits} elapsed={time.monotonic()-start_time:.1f}s",
                 flush=True,
             )
 
@@ -372,6 +516,14 @@ def run_proofwriter_ouro(
     pw_report = evaluate_proofwriter_by_depth(
         model, exit_gate, tokenizer, pw_eval_items, max_passes, device
     )
+    pw_thought_report: dict[str, object] = {}
+    if pw_thought_mix > 0.0 and pw_thought_eval_count > 0:
+        thought_items = _select_balanced_proofwriter_subset(
+            pw_eval_items, pw_thought_eval_count
+        )
+        pw_thought_report = evaluate_proofwriter_thought(
+            model, tokenizer, thought_items, max_thought_tokens, device
+        )
     w2c_report = (
         evaluate_loop_suite(model, exit_gate, tokenizer, w2c_items, max_passes, device)
         if w2c_items
@@ -382,7 +534,7 @@ def run_proofwriter_ouro(
     rc_gates = _eval_rc_gates(model, tokenizer, eval_count, seed, device)
 
     result: dict[str, object] = {
-        "experiment": "proofwriter_ouro_v1",
+        "experiment": "proofwriter_ouro_v2_ponder_thought" if active_w2c_count == 0 else "proofwriter_when2call_ouro_v1",
         "arm": arm_name,
         "seed": seed,
         "params": model.parameter_count(),
@@ -391,10 +543,14 @@ def run_proofwriter_ouro(
         "train_seconds": train_seconds,
         "max_passes": max_passes,
         "entropy_weight": entropy_weight,
+        "ponder_cost_weight": ponder_cost_weight,
+        "pw_thought_mix": pw_thought_mix,
+        "w2c_train_per_step": active_w2c_count,
         "zero_shot_pw_quick": zero_shot_pw,
         "curve": curve,
         "proofwriter_eval": pw_report,
-        "when2call_eval_zero_shot": w2c_report,
+        "proofwriter_thought_eval": pw_thought_report,
+        "when2call_eval": w2c_report,
         "ood_system1_pass2": ood_sys1,
         "empty_shelf_ood_loop": empty_loop,
         "rc_gates": rc_gates,
@@ -428,8 +584,14 @@ def main() -> None:
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--max-passes", type=int, default=4)
     parser.add_argument("--entropy-weight", type=float, default=0.05)
+    parser.add_argument("--ponder-cost-weight", type=float, default=0.0)
+    parser.add_argument("--pw-thought-mix", type=float, default=0.0)
+    parser.add_argument("--pw-thought-eval-count", type=int, default=120)
+    parser.add_argument("--max-thought-tokens", type=int, default=96)
     parser.add_argument("--decision-weight", type=float, default=0.5)
     parser.add_argument("--other-weight", type=float, default=0.5)
+    parser.add_argument("--w2c-train", type=Path, default=None)
+    parser.add_argument("--w2c-count", type=int, default=10)
     parser.add_argument("--eval-count", type=int, default=64)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--checkpoint-dir", default="")
@@ -459,8 +621,14 @@ def main() -> None:
         learning_rate=args.learning_rate,
         max_passes=args.max_passes,
         entropy_weight=args.entropy_weight,
+        ponder_cost_weight=args.ponder_cost_weight,
+        pw_thought_mix=args.pw_thought_mix,
+        pw_thought_eval_count=args.pw_thought_eval_count,
+        max_thought_tokens=args.max_thought_tokens,
         decision_weight=args.decision_weight,
         other_weight=args.other_weight,
+        w2c_train_path=args.w2c_train,
+        w2c_count=args.w2c_count,
         eval_count=args.eval_count,
         seed=args.seed,
         checkpoint_dir=args.checkpoint_dir,
