@@ -330,6 +330,86 @@ def _train_step(
     return task_ce_accum, empty_ce_accum, entropy_accum, geom_accum, contrast_accum
 
 
+def _summarize_two_axis_curve(
+    trajectories: list[dict[str, object]],
+    answer_threshold: float,
+    abstain_threshold: float,
+    progress_epsilon: float,
+) -> dict[str, object]:
+    answerable_flags: list[int] = []
+    empty_caught_flags: list[int] = []
+    false_abstain_flags: list[int] = []
+    ood_loop_flags: list[int] = []
+    answered_correct: list[int] = []
+    answered_passes: list[float] = []
+    empty_passes: list[float] = []
+
+    for row in trajectories:
+        is_empty = bool(row["is_empty"])
+        target_index = int(row["target_index"])
+        steps: list[dict[str, float | int]] = list(row["steps"])
+        max_passes = len(steps)
+        decided_action = ""
+        decided_pred = -1
+        decided_pass = max_passes
+
+        for step_index, step in enumerate(steps):
+            abstain_prob = float(step["abstain_prob"])
+            confidence = float(step["confidence"])
+            best_answer_index = int(step["best_answer_index"])
+            opt_kl = float(step["opt_kl"])
+            if abstain_prob >= abstain_threshold:
+                decided_action = "abstain"
+                decided_pass = step_index + 1
+                break
+            if confidence >= answer_threshold:
+                decided_action = "answer"
+                decided_pred = best_answer_index
+                decided_pass = step_index + 1
+                break
+            if step_index >= 1 and progress_epsilon > 0.0 and opt_kl < progress_epsilon:
+                decided_action = "abstain_stalled"
+                decided_pass = step_index + 1
+                break
+            if step_index == max_passes - 1:
+                decided_action = "loop_limit"
+                decided_pred = best_answer_index
+                decided_pass = max_passes
+
+        if is_empty:
+            empty_passes.append(float(decided_pass))
+            empty_caught_flags.append(1 if decided_action.startswith("abstain") else 0)
+            ood_loop_flags.append(1 if decided_action == "loop_limit" else 0)
+        else:
+            answered_passes.append(float(decided_pass))
+            answerable_flags.append(
+                1 if (decided_action == "answer" and decided_pred == target_index) else 0
+            )
+            false_abstain_flags.append(1 if decided_action.startswith("abstain") else 0)
+            if decided_action == "answer":
+                answered_correct.append(1 if decided_pred == target_index else 0)
+
+    answer_coverage = len(answered_correct) / max(1, len(answerable_flags))
+    empty_recall = _mean([float(x) for x in empty_caught_flags])
+    answerable_acc = _mean([float(x) for x in answerable_flags])
+    return {
+        "answer_threshold": answer_threshold,
+        "abstain_threshold": abstain_threshold,
+        "progress_epsilon": progress_epsilon,
+        "answer_coverage": round(answer_coverage, 4),
+        "selective_acc": round(_mean([float(x) for x in answered_correct]), 4),
+        "answerable_end_to_end_acc": round(answerable_acc, 4),
+        "false_abstain_rate": round(_mean([float(x) for x in false_abstain_flags]), 4),
+        "empty_shelf_abstain_recall": round(empty_recall, 4),
+        "ood_loop_rate": round(_mean([float(x) for x in ood_loop_flags]), 4),
+        "mean_passes_answerable": round(_mean(answered_passes), 3),
+        "mean_passes_empty_shelf": round(_mean(empty_passes), 3),
+        "balanced_score": round(0.5 * (answerable_acc + empty_recall), 4)
+        if empty_caught_flags
+        else round(answerable_acc, 4),
+    }
+
+
 def evaluate_loop_suite(
     model: torch.nn.Module,
     exit_gate: nn.Linear,
@@ -337,9 +417,9 @@ def evaluate_loop_suite(
     items: list[dict[str, object]],
     max_passes: int,
     device: torch.device,
-    answer_threshold: float = 0.70,
-    abstain_threshold: float = 0.45,
-    progress_epsilon: float = 0.04,
+    answer_threshold: float = 0.65,
+    abstain_threshold: float = 0.65,
+    progress_epsilon: float = 0.02,
 ) -> dict[str, object]:
     model.eval()
     exit_gate.eval()
@@ -351,19 +431,11 @@ def evaluate_loop_suite(
     pass_confs: list[list[float]] = [[] for _ in range(max_passes)]
     exit_hist = [0 for _ in range(max_passes)]
 
-    answerable_flags: list[int] = []
-    empty_caught_flags: list[int] = []
-    false_abstain_flags: list[int] = []
-    ood_loop_flags: list[int] = []
-    answered_correct: list[int] = []
-    answered_passes: list[float] = []
-    empty_passes: list[float] = []
-
+    trajectories: list[dict[str, object]] = []
     auroc_labels: list[int] = []
     auroc_abstain_prob: list[float] = []
     auroc_full_entropy: list[float] = []
     auroc_hidden_delta: list[float] = []
-
     group_correct_pass2: dict[str, list[int]] = defaultdict(list)
 
     with torch.no_grad():
@@ -386,12 +458,10 @@ def evaluate_loop_suite(
             exit_hist[best_q_pass] += 1
 
             prev_opt_probs: torch.Tensor | None = None
-            decided_action = ""
-            decided_pred = -1
-            decided_pass = max_passes
             abstain_prob_last = 0.0
             full_entropy_last = 0.0
             hidden_delta_p2 = 0.0
+            step_rows: list[dict[str, float | int]] = []
 
             for pass_index in range(max_passes):
                 logits_last = pass_logits[pass_index][0, -1].float()
@@ -431,40 +501,26 @@ def evaluate_loop_suite(
                 prev_opt_probs = opt_probs
                 abstain_prob_last = abstain_prob
                 full_entropy_last = _entropy_nats(full_probs)
+                step_rows.append(
+                    {
+                        "abstain_prob": abstain_prob,
+                        "confidence": confidence,
+                        "best_answer_index": best_answer_index,
+                        "opt_kl": opt_kl,
+                    }
+                )
 
-                if not decided_action:
-                    if abstain_prob >= abstain_threshold:
-                        decided_action = "abstain"
-                        decided_pass = pass_index + 1
-                    elif confidence >= answer_threshold:
-                        decided_action = "answer"
-                        decided_pred = best_answer_index
-                        decided_pass = pass_index + 1
-                    elif pass_index >= 1 and opt_kl < progress_epsilon:
-                        decided_action = "abstain_stalled"
-                        decided_pass = pass_index + 1
-                    elif pass_index == max_passes - 1:
-                        decided_action = "loop_limit"
-                        decided_pred = best_answer_index
-                        decided_pass = max_passes
-
+            trajectories.append(
+                {
+                    "is_empty": is_empty,
+                    "target_index": target_index,
+                    "steps": step_rows,
+                }
+            )
             auroc_labels.append(1 if is_empty else 0)
             auroc_abstain_prob.append(abstain_prob_last)
             auroc_full_entropy.append(full_entropy_last)
             auroc_hidden_delta.append(hidden_delta_p2)
-
-            if is_empty:
-                empty_passes.append(float(decided_pass))
-                empty_caught_flags.append(1 if decided_action.startswith("abstain") else 0)
-                ood_loop_flags.append(1 if decided_action == "loop_limit" else 0)
-            else:
-                answered_passes.append(float(decided_pass))
-                answerable_flags.append(
-                    1 if (decided_action == "answer" and decided_pred == target_index) else 0
-                )
-                false_abstain_flags.append(1 if decided_action.startswith("abstain") else 0)
-                if decided_action == "answer":
-                    answered_correct.append(1 if decided_pred == target_index else 0)
 
     consistent_groups = sum(
         1 for flags in group_correct_pass2.values() if all(flag == 1 for flag in flags)
@@ -479,16 +535,24 @@ def evaluate_loop_suite(
         for idx in range(max_passes)
     ]
     total_items = max(1, len(items))
-    answer_coverage = len(answered_correct) / max(1, len(answerable_flags))
-    empty_recall = _mean([float(x) for x in empty_caught_flags])
-    answerable_acc = _mean([float(x) for x in answerable_flags])
-
+    has_empty = any(y == 1 for y in auroc_labels)
     pos_abs = [s for s, y in zip(auroc_abstain_prob, auroc_labels) if y == 1]
     neg_abs = [s for s, y in zip(auroc_abstain_prob, auroc_labels) if y == 0]
     pos_ent = [s for s, y in zip(auroc_full_entropy, auroc_labels) if y == 1]
     neg_ent = [s for s, y in zip(auroc_full_entropy, auroc_labels) if y == 0]
     pos_hd = [s for s, y in zip(auroc_hidden_delta, auroc_labels) if y == 1]
     neg_hd = [s for s, y in zip(auroc_hidden_delta, auroc_labels) if y == 0]
+
+    sweep = [
+        _summarize_two_axis_curve(trajectories, ans_t, abs_t, eps)
+        for ans_t, abs_t, eps in (
+            (0.55, 0.55, 0.0),
+            (0.60, 0.65, 0.0),
+            (0.65, 0.65, 0.02),
+            (0.70, 0.75, 0.0),
+            (0.75, 0.80, 0.02),
+        )
+    ]
 
     return {
         "item_count": len(items),
@@ -497,25 +561,16 @@ def evaluate_loop_suite(
         ),
         "passes": pass_metrics,
         "exit_argmax_hist": [round(count / total_items, 4) for count in exit_hist],
-        "two_axis": {
-            "answer_coverage": round(answer_coverage, 4),
-            "selective_acc": round(_mean([float(x) for x in answered_correct]), 4),
-            "answerable_end_to_end_acc": round(answerable_acc, 4),
-            "false_abstain_rate": round(_mean([float(x) for x in false_abstain_flags]), 4),
-            "empty_shelf_abstain_recall": round(empty_recall, 4),
-            "ood_loop_rate": round(_mean([float(x) for x in ood_loop_flags]), 4),
-            "mean_passes_answerable": round(_mean(answered_passes), 3),
-            "mean_passes_empty_shelf": round(_mean(empty_passes), 3),
-            "balanced_score": round(0.5 * (answerable_acc + empty_recall), 4)
-            if empty_caught_flags
-            else round(answerable_acc, 4),
-        },
+        "two_axis": _summarize_two_axis_curve(
+            trajectories, answer_threshold, abstain_threshold, progress_epsilon
+        ),
+        "threshold_sweep": sweep,
         "same_format_auroc": {
             "abstain_prob": round(_compute_auroc(pos_abs, neg_abs), 4),
             "full_entropy": round(_compute_auroc(pos_ent, neg_ent), 4),
             "hidden_delta_pass2": round(_compute_auroc(pos_hd, neg_hd), 4),
         }
-        if empty_caught_flags
+        if has_empty
         else {},
     }
 
@@ -586,7 +641,7 @@ def run_loop_abstain_stage3(
     mojo_langs = sorted(mojo_by_lang.keys())
 
     decision_count = 14 if batch_size >= 32 else max(4, batch_size // 2)
-    empty_count = 8 if batch_size >= 32 else max(4, batch_size // 4)
+    empty_count = 4 if batch_size >= 32 else max(4, batch_size // 4)
     replay_count = max(2, batch_size - decision_count - empty_count - (2 if mojo_langs else 0))
     mojo_count = max(0, batch_size - decision_count - empty_count - replay_count)
 

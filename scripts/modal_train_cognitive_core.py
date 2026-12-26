@@ -922,6 +922,7 @@ def main(
     anchor_l2_weight: float = 0.0,
     byte_thought_mix: float = 0.25,
     max_thought_tokens: int = 32,
+    empty_weight: float = 0.7,
     host_model_id: str = "Qwen/Qwen3.5-9B-Base",
     seed: int = 42,
 ) -> None:
@@ -1154,6 +1155,7 @@ def main(
                 stimulus_path=stimulus_path,
                 geometry_weight=geometry_weight,
                 contrast_weight=contrast_weight,
+                empty_weight=empty_weight,
                 eval_count=eval_count,
                 seed=seed,
             )

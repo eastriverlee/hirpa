@@ -98,4 +98,5 @@ def test_evaluate_loop_suite_tracks_empty_shelf_and_loop_rate() -> None:
     assert len(report["exit_argmax_hist"]) == 4
     assert "empty_shelf_abstain_recall" in report["two_axis"]
     assert "ood_loop_rate" in report["two_axis"]
+    assert len(report["threshold_sweep"]) == 5
     assert "abstain_prob" in report["same_format_auroc"]

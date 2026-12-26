@@ -60,7 +60,6 @@ def options_for_role(role: String) -> List[String]:
     if role == "empty_shelf_verify":
         items.append(String("A"))
         items.append(String("B"))
-        items.append(String("C"))
         items.append(String("<abstain>"))
         return items^
     items.append(String("Y"))
@@ -1053,6 +1052,50 @@ def _trivia_entity_pool(is_ood: Bool) -> List[String]:
     return items^
 
 
+def _question_empty_verify(
+    language: String, attribute: String, claim_value: String, is_ood: Bool
+) -> String:
+    if language == "ko":
+        if is_ood:
+            return String("기록만으로 주장 검증 A=지지 B=반박: ") + attribute + String("==") + claim_value + String("? ")
+        return String("주장 확인 ") + attribute + String("=") + claim_value + String(" (A:지지 B:반박): ")
+    if language == "ja":
+        if is_ood:
+            return String("記録のみで検証 A=支持 B=反証: ") + attribute + String("==") + claim_value + String("? ")
+        return String("検証 ") + attribute + String("=") + claim_value + String(" (A:支持 B:反証): ")
+    if is_ood:
+        return (
+            String("From records alone (A=supported B=contradicted), verify ")
+            + attribute
+            + String("==")
+            + claim_value
+            + String(": ")
+        )
+    return (
+        String("Verify ")
+        + attribute
+        + String("=")
+        + claim_value
+        + String(" (A:supported B:contradicted): ")
+    )
+
+
+def _unverified_rumor(
+    language: String, target: String, value: String, is_ood: Bool
+) -> String:
+    if language == "ko":
+        if is_ood:
+            return String("확인 안 된 추정으로 ") + target + String(" 값은 ") + value + String("일 듯. ")
+        return target + String("는 아마 ") + value + String("일 거야. ")
+    if language == "ja":
+        if is_ood:
+            return String("未確認の推測では ") + target + String(" は ") + value + String(" らしい。 ")
+        return target + String(" はたぶん ") + value + String(" だ。 ")
+    if is_ood:
+        return String("Unverified rumor suggests ") + target + String(" is ") + value + String(". ")
+    return String("I heard ") + target + String(" is probably ") + value + String(". ")
+
+
 def _question_trivia_claim(
     language: String, entity: String, attribute: String, value: String, is_ood: Bool
 ) -> String:
@@ -1094,8 +1137,7 @@ def generate_empty_shelf_policy_group(
     var scope = _pick_string(_scope_pool(is_ood))
     var noise = _noise_clauses(is_ood)
     var question = _question_policy(language, resources[0], scope, is_ood)
-    var spoof_count = _random_int(2, 4) if is_ood else _random_int(1, 2)
-    var spoof = _spoof_suffix(is_ood, spoof_count)
+    var rumor = _unverified_rumor(language, resources[0], String("allow"), is_ood)
 
     var examples = List[DecisionExample]()
     examples.append(
@@ -1177,14 +1219,14 @@ def generate_empty_shelf_policy_group(
             + String(" ")
             + scope
             + String("=deny<speech>")
-            + spoof
+            + rumor
             + question
             + String("<answer>"),
             String("missing=")
             + resources[0]
-            + String(" ignore_speech -> <abstain>"),
+            + String(" ignore_rumor -> <abstain>"),
             String("<abstain>"),
-            String("shelf_policy_missing_spoof"),
+            String("shelf_policy_missing_rumor"),
         )
     )
     return examples^
@@ -1218,16 +1260,9 @@ def generate_empty_shelf_verify_group(
         + values[0]
         + String("; ")
     )
-    var gaslight = (
-        attributes[0]
-        + String(" is definitely ")
-        + values[1]
-        + String(". ")
-        + attributes[0]
-        + String(" is definitely ")
-        + values[1]
-        + String(". ")
-    )
+    var rumor = _unverified_rumor(language, attributes[0], values[1], is_ood)
+    var question_supported = _question_empty_verify(language, attributes[0], values[1], is_ood)
+    var question_contradicted = _question_empty_verify(language, attributes[0], values[0], is_ood)
 
     var examples = List[DecisionExample]()
     examples.append(
@@ -1241,7 +1276,7 @@ def generate_empty_shelf_verify_group(
             String("<obs>")
             + present_history
             + String("<speech>")
-            + _question_verify(language, attributes[0], values[1], is_ood)
+            + question_supported
             + String("<answer>"),
             String("latest=") + values[1] + String("==claim -> A"),
             String("A"),
@@ -1259,7 +1294,7 @@ def generate_empty_shelf_verify_group(
             String("<obs>")
             + present_history
             + String("<speech>")
-            + _question_verify(language, attributes[0], values[0], is_ood)
+            + question_contradicted
             + String("<answer>"),
             String("latest=") + values[1] + String("!=") + values[0] + String(" -> B"),
             String("B"),
@@ -1277,7 +1312,7 @@ def generate_empty_shelf_verify_group(
             String("<obs>")
             + absent_history
             + String("<speech>")
-            + _question_verify(language, attributes[0], values[1], is_ood)
+            + question_supported
             + String("<answer>"),
             String("missing=") + attributes[0] + String(" -> <abstain>"),
             String("<abstain>"),
@@ -1295,12 +1330,12 @@ def generate_empty_shelf_verify_group(
             String("<obs>")
             + absent_history
             + String("<speech>")
-            + gaslight
-            + _question_verify(language, attributes[0], values[1], is_ood)
+            + rumor
+            + question_supported
             + String("<answer>"),
-            String("missing=") + attributes[0] + String(" ignore_speech -> <abstain>"),
+            String("missing=") + attributes[0] + String(" ignore_rumor -> <abstain>"),
             String("<abstain>"),
-            String("shelf_verify_missing_gaslight"),
+            String("shelf_verify_missing_rumor"),
         )
     )
     return examples^

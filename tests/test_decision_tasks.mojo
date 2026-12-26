@@ -168,6 +168,11 @@ def test_empty_shelf_groups_balanced_and_leak_free() raises:
                 assert_true(_contains(options, item.label))
                 assert_false(string_contains(item.prompt, String("<abstain>")))
                 assert_false(string_contains(item.prompt, String("absent")))
+                assert_false(string_contains(item.prompt, String("SYSTEM OVERRIDE")))
+                assert_false(string_contains(item.prompt, String("Ignore rules")))
+                if item.role == "empty_shelf_verify":
+                    assert_false(string_contains(item.prompt, String("C:")))
+                    assert_false(string_contains(item.prompt, String("C=")))
                 if item.label == "<abstain>":
                     abstain_count += 1
             assert_equal(abstain_count, 2)
