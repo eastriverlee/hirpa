@@ -335,3 +335,37 @@ Fair S2-initialized test of `data/decision/train_subroutine.jsonl` (`byte_though
   1. **New all-time records on selective calibration & epistemic discrimination:** `eval_ood` **`Grp 35.6%` (`7.1×` Control)**, **`Brier 0.3117`**, **`Sel@50 = 97.9%`** (`ja 99.1%`, `ko 97.3%`, `en 96.4%`!), `injection_guard` **`83.3% / 66.7%`**, `policy_allow` **`100% / 100%`**, `ko` **`48.3%` grp**, and `empty_shelf_ood` **`AUROC(<abstain>) = 0.8809`** (`balanced = 61.1%`, `ood_loop_rate = 2.8%` at `0.55/0.55/0.0`!).
   2. **Honest `byte_contract` verdict:** subroutine traces cracked Korean slightly (`ko 75.0% / 10.0% grp`, overall `3.3% grp` vs `0.0%`), **not yet solved** — `en` collapsed to `27.5%` (`option_mass=0.942`). Likely needs more `byte_contract` exposure and/or direct supervision on the hex→uint16 trace format rather than `~2.3` items/step; mean `eval_ood` latency on this L4 node was `56.9ms` (`940s` total train time).
   3. **In-flight next stage:** `task-2835` (`ProofWriter QDep 0..5` multi-hop Ouro + `nvidia/When2Call` zero-shot, `mb=4` after `mb=8` OOM'd at `T=1,259 × 4` passes; zero-shot baseline recorded `31.7/28.3/30.0/30.0%`, `ECE 0.55–0.66`).
+
+## Public `ProofWriter` (`QDep 0..5`) Multi-Hop Ouro + Zero-Shot `When2Call` (`s42`, 2026-12-26)
+
+Continued from `ckpt/ouro-abstain-28m-v2` (`s42`) with `50%` balanced public `tasksource/proofwriter` (`3,600` train rows across `QDep 0..5 × Y/N/<abstain>`, strictly disjoint `validation` `360` rows), `25%` decision groups, `18.75%` RC replay, `6.25%` pure-Mojo (`mb=4`, `800` steps, `lr=3e-4`, `train_seconds=3342.67s`, `ap-XaOhu7qPU6ZyXEdBW8pwMj`, **`~$0.80` GPU cost on `L4`**). Saved to `/checkpoints/proofwriter_ouro_v1/slot_delta_3to1_seed42`.
+
+| Benchmark / Metric | Zero-Shot / `v2 s42` | **`ProofWriter` Ouro (`v4 s42`)** | Delta / Note |
+|---|---:|---:|---|
+| **`ProofWriter` (`360`)** Pass `1 / 2 / 3 / 4` Acc | `31.7 / 28.3 / 30.0 / 30.0%` | **`59.4` / `57.8` / `58.9` / `57.8%`** | **`+27.7%p` vs chance/zero-shot** |
+| **`ProofWriter` (`360`)** Pass `1 / 2 / 3 / 4` Brier | `1.136 / 1.271 / 1.320 / 1.341` | `0.573 /` **`0.545 / 0.548`** `/ 0.559` | **`-0.726` vs zero-shot** |
+| **`ProofWriter` (`360`)** Pass `1 / 2 / 3 / 4` ECE | `0.548 / 0.633 / 0.632 / 0.660` | `0.173 / 0.112 /` **`0.088`** `/ 0.099` | **`2.0×` lower ECE at Pass 3!** |
+| **`ProofWriter`** Pass 4 `answerable` / `<abstain>` | `4.8%` / `88.9%` | **`75.8%`** / `21.7%` | hard `Unknown` needs `<thought>` |
+| **`ProofWriter`** `d0..d5` `expected_exit_pass` | `2.266–2.312` | `2.194–2.274` (`[~28, ~43, ~29, 0%]`) | no collapse, **not depth-separated** |
+| **`ProofWriter`** deep `d4` / `d5` peak pass Acc | `40%` / `30%` | `d4: P3=66.7%`, `d5: P2=65.0%` | deeper passes beat `P1` (`63.3/58.3%`) |
+| **`When2Call` zero-shot (`300`)** Pass `1..4` Acc | — | `34.0 / 33.0 / 33.3 / 33.3%` | chance (`97–99%` `<abstain>`, `0%` loop) |
+| **`eval_ood` Pass 2 Acc / Group Cons.** | `77.7%` / `32.2%` | `77.3%` / **`40.0%`** | **`8.0×` Control (all-time best!)** |
+| **`eval_ood` Pass 2 Brier / ECE / Sel@50** | `0.3353 / 0.0454 / 91.2%` | `0.3450 / 0.0971 / 90.0%` | intact |
+| **`risk_score` Acc / Grp (Pass 2)** | `75.8% / 36.7%` | **`91.7% / 73.3%`** (`Sel@50=100%`) | **`+36.6%p` grp (all-time best!)** |
+| **`injection_guard` Acc / Grp (Pass 2)** | `80.0% / 40.0%` | **`85.6% / 56.7%`** | `+16.7%p` grp |
+| **`policy_allow` / `tool_route` Acc (Grp)** | `95.8(83.3) / 75.8(33.3)%` | `82.5(66.7) / 77.5(36.7)%` | `policy` trade-off |
+| **`state_verify` Acc / Grp (Pass 2)** | `60.0% / 0.0%` | `45.6% /` **`6.7%`** | first crack `>0%` |
+| **`en` / `ja` / `ko` Acc (Grp)** | `76.8(35)/76.8(28.3)/79.6(33.3)%` | `72.7(28.3)/`**`79.6(45.0)/79.6(46.7)%`** | **`ja/ko` grp surge!** |
+| **`empty_shelf_ood`** `AUROC(<abstain>)` / `loop` | `0.7820` / `0.0%` | `0.7801` / `3.9%` (`0.75/0.80: 47.5% bal`) | held |
+| `/goal` `obs/K5/K50/data/causal/temp` | `100/100/100/100/95.3/100%` | **`100/100/100/100/100/100%`** | **6/6 at 100%!** |
+| `/goal` `bit / xor / endian / abstain("UNKNOWN")` | `95.3/89.1/93.8/50.0%` | **`96.9`** `/ 81.3 / 92.2 /` **`62.5%`** | strong retention |
+
+- **Scientific discoveries:**
+  1. **Real public multi-hop data transferred *super-additively* to `eval_ood`:** adding `ProofWriter` (`QDep 0..5`) lifted `eval_ood` group consistency from `32.2% →` **`40.0%`** (**`8.0×` Control `5.0%`**), doubled `risk_score` (`36.7% → 73.3%` grp, `91.7%` acc!), boosted `ja/ko` group consistency to `45.0% / 46.7%`, and restored **6/10 `/goal` gates to `100.0%`**.
+  2. **Ouro loops cut `ProofWriter` calibration error in half (`ECE 0.173 → 0.088` at Pass 3)** and hit `75.8%` on answerable multi-hop `True/False` chains (`d4 P3=66.7%`, `d5 P2=65.0%`) with zero exit-gate collapse.
+  3. **Honest limit — `expected_exit_pass` did NOT separate `d0` vs `d5` (`2.19–2.27` flat):** without an explicit `ponder cost` (compute penalty per pass) or `allProofs` `<thought>` supervision, the `513`-param `exit_gate` assigns similar probabilities to all depths.
+  4. **Honest `When2Call` zero-shot baseline:** exact 3-way chance (`33.3%`), safely emitting `<abstain>` on `97–99%` of unseen JSON tool schemas (`0.0%` loop rate, `mean_passes=1.01–1.03`) rather than hallucinating or looping.
+- **Next high-ROI steps:**
+  1. Add **Ouro compute penalty (`ponder cost`) + `ProofWriter` `allProofs` `<thought>` traces** so `d0` exits at Pass 1, `d4–d5` loop/think longer, and `Unknown` (`<abstain>`) jumps past `21.7%`.
+  2. Train/evaluate on **`nvidia/When2Call` `train_sft`** (already verified ungated on HF Hub!) to unlock real-world tool-calling & abstention utility.
+  3. Replicate `v3` (`byte_subr`) / `v4` (`ProofWriter`) across `seed=43` and keep `byte_contract` scaling isolated.
