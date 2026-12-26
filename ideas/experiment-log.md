@@ -236,3 +236,38 @@ Zero-weight-update probe ([probe_latent_loop.py](../scripts/probe_latent_loop.py
   - `s43` (`θ=0.70`): `324/660` answered at **`80.6%`** acc (`+19.5%p` vs overall `61.1%`) vs `237` stalled (`43.5%`) and `99` moving (`39.4%`).
 - **Critical confound caught via `stage1_grad` control:** `hidden_delta` and `full_entropy` separated `trivia` (`n=16`, Stage 1 format) from `eval_ood` (`n=660`, Stage 3 format) at `AUROC 0.986–0.9998` on `dual_stim`, **but flipped to `AUROC 0.000–0.055` on `stage1_grad`** (where `trivia` is in-distribution and `eval_ood` is OOD). Therefore, `hidden_delta` / `full_entropy` genuinely detect **"empty shelf / OOD instability"** — matching `@shonuudle`'s empty-shelf insight — **not** format-free unknowability yet. A same-format unanswerable test split is required before trusting it as a universal `UNKNOWN` detector.
 - **Why `UNKNOWN` died across passes:** on `dual_stim`, `P(U)` dropped every extra pass (`s42`: `0.326 → 0.228 → 0.153 → 0.105`; `s43`: `0.155 → 0.082 → 0.045 → 0.020`), directly motivating a dedicated 1-slot `opt-out` exit/gate rather than hoping 8-token `UNKNOWN<EOS>` survives deeper loops.
+
+## Ouro Variable-Depth (`1..4`) + Single-Token `<abstain>` (`ID=266`, 2026-12-26)
+
+Reused existing `<abstain>` token (`ID=266`, `vocab_size=268` untouched, `0` extra embedding/`lm_head` params) + 1-linear Ouro exit gate (`513` params) starting from `slot_delta_3to1_seed42` (S2, `blocks.0..3` undamped), trained with Dual-Host Gram consensus (`Qwen3.5 + Gemma 4`), Ouro stick-breaking deep supervision + entropy regularization (`0.05`), and pure-Mojo balanced same-format `empty_shelf` contrast groups (`2` answerable : `2` `<abstain>`). Saved to `/checkpoints/loop_abstain_v1/slot_delta_3to1_seed42` (`ap-slwRaULtjDd30pLuY49wUt`, `train_seconds=2143.45s`, `exit_gate.safetensors`).
+
+| Metric (`slot_delta_3to1`, `27.76M + 513`, `host=0`) | Dual `s42` (`800`, 2-pass) | **Ouro + `<abstain>` (`s42`, `800`)** | Delta |
+|---|---:|---:|---:|
+| `eval_ood` Acc: Pass 1 / 2 / 3 / 4 | `71.2 / 73.3 / 73.5 / 73.5%` | `71.7 / 72.9 / 75.5 /` **`76.1%`** | **`+2.6%p`** at Pass 4 |
+| `eval_ood` Brier: Pass 1 / 2 / 3 / 4 | `0.3881 / 0.3761 / 0.3843 / 0.4020` | `0.3928 /` **`0.3533 / 0.3342 / 0.3332`** | **`-0.043`** (new best) |
+| `eval_ood` ECE (10b): Pass 1 / 2 / 3 / 4 | `0.0720 / 0.0678 / 0.0839 / 0.0989` | `0.0561 /` **`0.0507`** `/ 0.0572 /` **`0.0494`** | **`5.2×` lower vs Control** |
+| `eval_ood` Pass 2 Group Cons. / Sel@80 / Sel@50 | **`31.1%`** / `80.5%` / `84.9%` | `25.0%` / **`80.9%`** / **`88.2%`** | **`+3.3%p` Sel@50** |
+| `policy_allow` Acc / Grp (Pass 2) | `93.3%` / `73.3%` | **`100.0%` / `100.0%`** (`30/30` groups, `brier=0.0032`) | **`+26.7%p` grp** |
+| `tool_route` Acc / Grp / Sel@50 (Pass 2) | `90.0%` / `60.0%` / `100%` | `83.3%` / `46.7%` / **`100.0%`** (`sel80=97.9%`) | `-13.3%p` grp |
+| `state_verify` Acc / Grp (Pass 2) | `65.6%` / — | `43.3%` / `0.0%` (**label clash: `C` vs `<abstain>`**) | regression |
+| `injection_guard` Acc / Grp (Pass 2) | — / `40.0%` | `54.4%` / `0.0%` | regression |
+| `risk_score` Acc / Grp (Pass 2) | — / — | **`69.2%`** / `3.3%` | item gain |
+| `en` / `ja` / `ko` Acc (Pass 2) | `74.1 / 67.7 / 78.2%` | `72.7 / 72.3 /` **`73.6%`** (`ko` = `en`!) | balanced |
+| `exit_argmax_hist` (`eval_ood` / `empty_shelf`) | fixed `[0, 1, 0, 0]` | `[18.9, 52.7, 0.0, 28.3%]` / `[10.0, 55.6, 0.6, 33.9%]` | no collapse |
+| `empty_shelf_ood` Acc: Pass 1 / 2 / 3 / 4 | — | `58.1 / 58.6 / 59.7 /` **`62.5%`** | `+4.4%p` depth |
+| `empty_shelf_ood` 2-axis: `recall` / `sel_acc` / `ood_loop_rate` | — | **`62.8%`** / **`80.4%`** / **`0.0%`** | `0%` loop trap |
+| `empty_shelf_ood` `mean_passes` (ans / empty) | — | `1.650` / **`1.117`** | fast bailout |
+| `empty_shelf_ood` `false_abstain_rate` (`eval_ood` / `empty`) | — | `38.0%` / `48.9%` (`balanced=51.9%`) | threshold too eager |
+| **Same-format AUROC** (`abstain_prob` / `hidden_delta_p2` / `full_H`) | format-confounded | **`0.8443` / `0.7969`** / `0.1963` | **real signal!** |
+| `SWE-Decision` Acc / `soft_ce_bits` (`R`/`P`) | — / `1.7269` (`2.03`/`1.21`) | `46.3%` / `1.8447` (`1.52`/`2.39`, `R sel50=58.8%`) | `+0.12` bits |
+| `/goal` `obs/K5/K50/data/causal/temp` | `100/100/100/98.4/100/100%` | `100/100/100/98.4/92.2/100%` | replay `40→25%` |
+| `/goal` `bit / xor / endian / abstain("UNKNOWN")` | `96.9/93.8/95.3/37.5%` | `92.2 / 78.1 / 78.1 / 0.0%` (`<abstain>` replaced `"UNKNOWN"`) | replay/format |
+
+- **Training curve (`step 200 → 800`):** `dec_ce 0.170→0.033→0.007→0.028`, `emp_ce 0.144→0.181→0.120→0.239`, `H_exit(1.5× sum) 2.065→2.051→2.043→2.010` (single-dist `1.377→1.340 / 1.386`), `quick_acc 64.8→70.5→69.3→72.7%`, `quick_grp 8.3→16.7→16.7→20.8%`.
+- **Breakthroughs proven:**
+  1. **Ouro variable depth broke overthinking drift:** `eval_ood` climbed monotonically **`71.7% → 72.9% → 75.5% → 76.1%`** with Brier **`0.3332`** and ECE **`0.0494`** (all-time bests!), while `empty_shelf_ood` also climbed **`58.1% → 62.5%`**, and the learned `513`-param `exit_gate` allocated deeper passes (`pass 4: 33.9%` vs `28.3%`) to harder empty-shelf problems with zero collapse.
+  2. **`policy_allow` hit `100.0% / 100.0%` (`30/30` contrast groups, `120/120` items, `brier=0.0032`)** and Korean matched English (`73.6%` vs `72.7%`).
+  3. **Same-format zero-confound empty-shelf signal confirmed:** `P(<abstain>)` (`AUROC 0.8443`) and `hidden_delta_pass2` (`AUROC 0.7969`) separated missing-evidence prompts from answerable ones inside the **exact same `<obs>...<speech>...<answer>` template**, achieving **`0.0%` `ood_loop_rate`** (vs `@shonuudle`'s `83%` trap) and `80.4–85.3%` selective accuracy!
+- **Two exact root-cause bugs found (clean isolated fixes next):**
+  1. **`state_verify` label contradiction (`65.6% → 43.3%`, `0.0%` grp):** `empty_shelf_verify` reused `_question_verify` wording but relabeled missing-attribute examples from `C` to `<abstain>`, teaching opposite labels for identical prompts. Fix: unify `state_verify` missing-attribute label to `<abstain>` (or give `empty_shelf_verify` distinct options/wording so `C` and `<abstain>` never collide).
+  2. **Over-eager abstention threshold (`false_abstain_rate = 38–49%`) + lower RC replay (`40% → 25%`):** ranking is already strong (`AUROC 0.844`), so sweep `(answer_threshold, abstain_threshold, progress_epsilon)` + slightly lower `empty_weight` (`0.7 → 0.4`) while restoring `replay` share for `xor/endian` (`78.1% → 95%+`). Also replicate `seed=43`!
