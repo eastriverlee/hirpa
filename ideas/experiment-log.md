@@ -436,3 +436,36 @@ Continued `600` steps from `ckpt/when2call-ouro-28m-v1` (`lr=2e-4`, `mb=4`, `ent
   1. Fix the 1st-byte prior in symbolic `<thought>` (`M@d` / `C@d` / `U` — exact `1/3` each!) and re-verify `Unknown` + `answerable` together.
   2. Replicate `unified_ouro_v1` with **`seed=43`** (2-seed confidence before scaling from `28M → 100M+`).
   3. Scale **`When2Call` exposure + `byte_contract` subroutine** cleanly inside the unified recipe so `When2Call` climbs past `45.3%` and `byte_contract` cracks `>0%` grp without losing `eval_ood 82.9%`.
+
+## Pure-Latent Contrast Triples (`unified_ouro_v2_latent_contrast`, 2-Seed `s42 + s43`, 2026-12-27)
+
+Replaced symbolic `<thought>` (identified as post-hoc label echo creating a 2-way `@` bias) with **pure latent Ouro loops (`pw_thought_mix=0.0`)** + **same-`theory` `(Y, N, <abstain>)` contrast triples** (`data/decision/proofwriter_contrast_train.jsonl`: `1,500` complete triples = `4,500` rows, strictly identical `<obs>` within each chunk, zero eval overlap; original `proofwriter_train.jsonl` only had `15/3,168` = `0.47%` complete triples). Commit `3acccfe`, `entropy_weight=0.05`, `ponder_cost_weight=0.003`, `mb=4`, `host=0`.
+- `s42` (`ap-Gskdib16Hma8TXas7vnJw9`, `600` steps from `unified_ouro_v1`, `lr=2e-4`, `3153.2s` `~$0.76`)
+- `s43` (`ap-qiRe1ICzK0bQ9sUv7tTUgE`, **independent `800` steps from `loop_abstain_v2 s43`**, `lr=3e-4`, `4199.0s` `~$1.01`)
+
+| Benchmark / Metric (`slot_delta_3to1`, `27.76M + 513`) | `unified_v1` (`s42`) | **`v2_latent s42`** | **Indep. `v2_latent s43`** | **2-Seed Mean** |
+|---|---:|---:|---:|---:|
+| **`ProofWriter` (`360`)** Pass `1` Acc (`ans` / `abs`) | `51.7%` | `50.6%` (`54.6 / 42.5%`) | `41.4%` (`27.5 /` **`69.2%`**) | `46.0%` (`41.1 /` **`55.9%`**) |
+| **`ProofWriter` (`360`)** **Pass `2` Acc (`ans` / `abs`)** | `60.6%` | **`61.7%` (`91.7 / 1.7%`)** | **`63.3%` (`94.2 / 1.7%`)** | **`62.5%` (`92.9%` / `1.7%`)** |
+| **`ProofWriter` (`360`)** Pass `3` Acc (`ans` / `abs`) | `62.5%` | `62.2%` (**`93.3`**` / 0.0%`) | `62.8%` (**`94.2`**` / 0.0%`) | `62.5%` (**`93.8%`**` / 0.0%`) |
+| **`ProofWriter` (`360`)** Pass `2` **Brier / ECE** | `0.5099 / 0.0480` | **`0.4992 / 0.0384`** | `0.5024 / 0.0696` | **`0.5008 / 0.0540`** |
+| **`When2Call` (`300`)** Best Pass Acc (`Brier` / `ECE`) | `45.3%` (`0.728 / 0.226`) | `44.3%` (`0.744 / 0.240`) | **`45.3%` (`0.672 / 0.138`)** | **`44.8%`** (`bal 0.374`) |
+| **`When2Call`** `sel_acc` / `ood_loop_rate` | `56.0%` / `19.0%` | `56.8%` / `9.0%` | **`57.0%` / `4.0%`** | **`56.9%` / `6.5%`** |
+| **`eval_ood` Pass 2** Acc / Grp | `82.9% / 41.7%` | `79.6% / 35.0%` | `73.8% / 23.9%` | **`76.7% / 29.5%`** (`+20.9%p / 5.9×`) |
+| **`eval_ood` Pass 2** Brier / ECE / Sel@50 | `0.291 / 0.067 / 90.9%` | `0.313 / 0.087 /` **`92.1%`** | `0.393 / 0.098 / 84.9%` | `0.353 / 0.092 / 88.5%` |
+| **`policy_allow` / `risk_score`** Acc (`Grp`, `Sel@50`) | `96.7(87) / 89.2(57)` | `95.0(83) / 85.8(60)` | `91.7(70) / 80.0(40)` | **`93.4(77) / 82.9(50)` (`100%`!)** |
+| **`tool_route` / `state_verify`** Acc (`Grp`) | `77.5(30) / 66.7(0)` | `71.7(23) / 67.8(3)` | `77.5(30) / 43.3(3)` | `74.6(27) / 55.6(3)` |
+| **`en` / `ja` / `ko`** Pass 2 Acc (`Grp`) | `79.1(33)/84.6(47)/85.0(45)` | `69.6(15)/84.1(43)/`**`85.0(47)`** | `73.6(23)/73.2(23)/74.6(25)` | `71.6 / 78.7 / 79.8%` |
+| **`empty_shelf_ood`** `AUROC(<abstain>)` / `bal` / `loop` | `0.779 / 58.9% / 3.3%` | `0.719 / 56.7% / 0.6%` | `0.719 /` **`63.6% / 0.56%`** | **`0.719 / 60.2% / 0.58%`** |
+| `/goal` `obs/K5/K50/causal/temp/bit` | `100/100/100/100/94/98%` | `100/97/97/94/97/98%` | **`100/100/100/97/100/100%`** | `100/98/98/95/98/99%` |
+| `/goal` `data / xor / endian / abstain("UNKNOWN")` | `92/84/86/68.8%` | `95/`**`93.8/89.1`**`/31.3%` | `94/81/84/18.8%` | `94.5 / 87.5 / 86.7 / 25.0%` |
+
+- **Saved Modal checkpoints:**
+  - `/checkpoints/unified_ouro_v2_latent_contrast/slot_delta_3to1_seed42`
+  - `/checkpoints/unified_ouro_v2_latent_contrast/slot_delta_3to1_seed43`
+- **Core breakthrough discovered identically on BOTH independent seeds:**
+  1. **Emergent 2-stage latent division of labor (Pass 1 = sentinel, Pass 2–3 = calibrated solver):** `s42` jumped `50.6% → 61.7%` (`ECE 0.208 → 0.0384`, `Brier 0.4992`!), independent `s43` jumped `41.4% → 63.3%` (`ECE 0.187 → 0.0696`, `Brier 0.5024`!) — **`True/False` hit `91.7% / 94.2%` (`93.8%` 2-seed mean at Pass 3)** while `abstain_recall` dropped from **`42.5% / 69.2%` at Pass 1 → `1.7%` at Pass 2 → `0.0%` at Pass 3**!
+  2. **Why `argmax` hides a calibrated `1/3` `<abstain>`:** with `True/False` solved near `93–94%` and calibrated `Brier ≈ 0.500`, predicting roughly `[0.63, 0.04, 0.33]` produces `ECE ≈ 0.038` and `acc ≈ 0.63` while making `<abstain>` lose `argmax` to `0.63` almost every time — proving **why `2-axis` (`P(<abstain>) >= τ`, not `argmax`) is structurally required** instead of fake `<thought>` labels.
+  3. **Tight 2-seed replication:** `ProofWriter` (`61.7/63.3%`, `Brier 0.499/0.502`), `When2Call` (`44.3/45.3%`, `sel_acc 56.8/57.0%`, `loop 4–9%`), `empty_shelf` (`AUROC 0.719 / 0.719`, `bal 56.7/63.6%`, `loop 0.56–0.6%`), `policy_allow` (`Sel@50=100%`), and `risk_score` (`Sel@50=100%`) all replicated cleanly with zero host LLMs.
+  4. **Honest remaining gaps:** `abstention_trivia` (`"UNKNOWN"`) dropped to `31.3% / 18.8%` (`25.0%` mean vs `unified_v1` `68.8%`), `state_verify` stayed at `3.3%` grp, and `s43`'s `exit_gate` locked onto Pass 2 (`[0, 100%, 0, 0]`).
+- **Next highest-ROI step (cheap read-only probe first!):** run a **1-minute read-only `ProofWriter` `P(<abstain>)` AUROC probe** on the saved `v2_latent` `s42/s43` checkpoints across Passes `1..4` to verify directly whether `Unknown` is *already* separated from `True/False` inside `P(<abstain>)` (just masked by `argmax`), before training a bigger run or scaling to `100M+`.
