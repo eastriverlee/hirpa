@@ -196,6 +196,7 @@ def _sample_group_chunks(
     thought_mix: float,
     tokenizer: ProtectedByteSubwordTokenizer,
     rng: random.Random,
+    byte_thought_mix: float | None = None,
 ) -> list[list[tuple[int, str, str, TokenizedTaskExample]]]:
     chunks: list[list[tuple[int, str, str, TokenizedTaskExample]]] = []
     current: list[tuple[int, str, str, TokenizedTaskExample]] = []
@@ -207,9 +208,15 @@ def _sample_group_chunks(
             chunks.append(current)
             current = []
         for row_index, item in group:
-            use_thought = rng.random() < thought_mix
+            item_role = str(item["role"])
+            active_mix = (
+                byte_thought_mix
+                if (byte_thought_mix is not None and item_role == "byte_contract")
+                else thought_mix
+            )
+            use_thought = rng.random() < active_mix
             example = _decision_item_to_example(item, tokenizer, use_thought)
-            current.append((row_index, str(item["group_id"]), str(item["role"]), example))
+            current.append((row_index, str(item["group_id"]), item_role, example))
             total += 1
     if current:
         chunks.append(current)
@@ -595,6 +602,8 @@ def run_loop_abstain_stage3(
     empty_weight: float,
     other_weight: float,
     thought_mix: float,
+    byte_thought_mix: float,
+    max_thought_tokens: int,
     stimulus_path: str,
     geometry_weight: float,
     contrast_weight: float,
@@ -667,6 +676,7 @@ def run_loop_abstain_stage3(
             thought_mix,
             tokenizer,
             rng,
+            byte_thought_mix=byte_thought_mix,
         )
         empty_chunks = _sample_group_chunks(
             empty_by_role,
@@ -730,6 +740,19 @@ def run_loop_abstain_stage3(
 
     train_seconds = round(time.monotonic() - start_time, 2)
     ood_sys1 = evaluate_model_on_suite(model, tokenizer, ood_items, device=device)
+    byte_items = [item for item in ood_items if str(item["role"]) == "byte_contract"]
+    ood_byte_thought = (
+        evaluate_model_on_suite(
+            model,
+            tokenizer,
+            byte_items,
+            device=device,
+            escalate_threshold=1.01,
+            max_thought_tokens=max_thought_tokens,
+        )
+        if byte_items
+        else {}
+    )
     ood_loop = evaluate_loop_suite(model, exit_gate, tokenizer, ood_items, max_passes, device)
     empty_loop = evaluate_loop_suite(
         model, exit_gate, tokenizer, empty_ood_items, max_passes, device
@@ -752,10 +775,13 @@ def run_loop_abstain_stage3(
         "max_passes": max_passes,
         "entropy_weight": entropy_weight,
         "empty_weight": empty_weight,
+        "byte_thought_mix": byte_thought_mix,
+        "max_thought_tokens": max_thought_tokens,
         "steps": steps,
         "train_seconds": train_seconds,
         "curve": curve,
         "ood_system1_pass2": ood_sys1,
+        "ood_byte_thought": ood_byte_thought,
         "ood_loop_eval": ood_loop,
         "empty_shelf_ood_loop": empty_loop,
         "rc_gates": rc_gates,
@@ -789,6 +815,8 @@ def main() -> None:
     parser.add_argument("--empty-weight", type=float, default=0.7)
     parser.add_argument("--other-weight", type=float, default=0.6)
     parser.add_argument("--thought-mix", type=float, default=0.25)
+    parser.add_argument("--byte-thought-mix", type=float, default=0.25)
+    parser.add_argument("--max-thought-tokens", type=int, default=96)
     parser.add_argument("--stimulus-path", default="")
     parser.add_argument("--geometry-weight", type=float, default=0.5)
     parser.add_argument("--contrast-weight", type=float, default=0.5)
@@ -824,6 +852,8 @@ def main() -> None:
         empty_weight=args.empty_weight,
         other_weight=args.other_weight,
         thought_mix=args.thought_mix,
+        byte_thought_mix=args.byte_thought_mix,
+        max_thought_tokens=args.max_thought_tokens,
         stimulus_path=args.stimulus_path,
         geometry_weight=args.geometry_weight,
         contrast_weight=args.contrast_weight,
