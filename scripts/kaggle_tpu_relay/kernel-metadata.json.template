@@ -1,0 +1,16 @@
+{
+  "id": "e9striver/hirpa-tpu-relay",
+  "title": "hirpa-tpu-relay",
+  "code_file": "relay_entry.py",
+  "language": "python",
+  "kernel_type": "script",
+  "is_private": true,
+  "enable_gpu": false,
+  "enable_tpu": true,
+  "machine_shape": "TpuV5E8",
+  "enable_internet": true,
+  "dataset_sources": [],
+  "competition_sources": [],
+  "kernel_sources": [],
+  "model_sources": []
+}
