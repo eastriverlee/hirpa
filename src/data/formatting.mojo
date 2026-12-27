@@ -16,7 +16,7 @@ months, so no month-name table is needed for those.
 """
 
 
-fn pad_number_with_zeros(value: Int, width: Int) -> String:
+def pad_number_with_zeros(value: Int, width: Int) -> String:
     if value < 0:
         return String(value)
     var raw = String(value)
@@ -34,23 +34,23 @@ struct IsoDate(Copyable, Movable):
     var month: Int
     var day: Int
 
-    fn __init__(out self, year: Int, month: Int, day: Int):
+    def __init__(out self, year: Int, month: Int, day: Int):
         self.year = year
         self.month = month
         self.day = day
 
-    fn __copyinit__(out self, read copy: Self):
+    def __init__(out self, *, copy: Self):
         self.year = copy.year
         self.month = copy.month
         self.day = copy.day
 
-    fn __moveinit__(out self, deinit take: Self):
-        self.year = take.year
-        self.month = take.month
-        self.day = take.day
+    def __init__(out self, *, deinit move: Self):
+        self.year = move.year
+        self.month = move.month
+        self.day = move.day
 
 
-fn format_iso_date(date: IsoDate) -> String:
+def format_iso_date(date: IsoDate) -> String:
     return (
         String(date.year)
         + String("-") + pad_number_with_zeros(date.month, 2)
@@ -58,7 +58,7 @@ fn format_iso_date(date: IsoDate) -> String:
     )
 
 
-fn parse_iso_date(text: String) raises -> IsoDate:
+def parse_iso_date(text: String) raises -> IsoDate:
     var bytes = text.as_bytes()
     if len(bytes) != 10:
         raise Error("parse_iso_date: expected YYYY-MM-DD")
@@ -70,7 +70,7 @@ fn parse_iso_date(text: String) raises -> IsoDate:
     return IsoDate(year, month, day)
 
 
-fn _english_month_name(month: Int) raises -> String:
+def _english_month_name(month: Int) raises -> String:
     if month == 1: return String("January")
     if month == 2: return String("February")
     if month == 3: return String("March")
@@ -86,7 +86,7 @@ fn _english_month_name(month: Int) raises -> String:
     raise Error("month out of range")
 
 
-fn _spanish_month_name(month: Int) raises -> String:
+def _spanish_month_name(month: Int) raises -> String:
     if month == 1: return String("enero")
     if month == 2: return String("febrero")
     if month == 3: return String("marzo")
@@ -102,7 +102,7 @@ fn _spanish_month_name(month: Int) raises -> String:
     raise Error("month out of range")
 
 
-fn _french_month_name(month: Int) raises -> String:
+def _french_month_name(month: Int) raises -> String:
     if month == 1: return String("janvier")
     if month == 2: return String("février")
     if month == 3: return String("mars")
@@ -118,7 +118,7 @@ fn _french_month_name(month: Int) raises -> String:
     raise Error("month out of range")
 
 
-fn _german_month_name(month: Int) raises -> String:
+def _german_month_name(month: Int) raises -> String:
     if month == 1: return String("Januar")
     if month == 2: return String("Februar")
     if month == 3: return String("März")
@@ -134,7 +134,7 @@ fn _german_month_name(month: Int) raises -> String:
     raise Error("month out of range")
 
 
-fn _russian_month_name_genitive(month: Int) raises -> String:
+def _russian_month_name_genitive(month: Int) raises -> String:
     if month == 1: return String("января")
     if month == 2: return String("февраля")
     if month == 3: return String("марта")
@@ -150,7 +150,7 @@ fn _russian_month_name_genitive(month: Int) raises -> String:
     raise Error("month out of range")
 
 
-fn _arabic_month_name(month: Int) raises -> String:
+def _arabic_month_name(month: Int) raises -> String:
     if month == 1: return String("يناير")
     if month == 2: return String("فبراير")
     if month == 3: return String("مارس")
@@ -166,7 +166,7 @@ fn _arabic_month_name(month: Int) raises -> String:
     raise Error("month out of range")
 
 
-fn _hindi_month_name(month: Int) raises -> String:
+def _hindi_month_name(month: Int) raises -> String:
     if month == 1: return String("जनवरी")
     if month == 2: return String("फरवरी")
     if month == 3: return String("मार्च")
@@ -182,7 +182,7 @@ fn _hindi_month_name(month: Int) raises -> String:
     raise Error("month out of range")
 
 
-fn _swahili_month_name(month: Int) raises -> String:
+def _swahili_month_name(month: Int) raises -> String:
     if month == 1: return String("Januari")
     if month == 2: return String("Februari")
     if month == 3: return String("Machi")
@@ -198,7 +198,7 @@ fn _swahili_month_name(month: Int) raises -> String:
     raise Error("month out of range")
 
 
-fn format_localized_date(date: IsoDate, language: String) raises -> String:
+def format_localized_date(date: IsoDate, language: String) raises -> String:
     var day_text = String(date.day)
     var year_text = String(date.year)
     if language == String("en"):
@@ -226,7 +226,7 @@ fn format_localized_date(date: IsoDate, language: String) raises -> String:
     raise Error("format_localized_date: unsupported language")
 
 
-fn days_in_month(year: Int, month: Int) raises -> Int:
+def days_in_month(year: Int, month: Int) raises -> Int:
     if month == 1 or month == 3 or month == 5 or month == 7:
         return 31
     if month == 8 or month == 10 or month == 12:
@@ -238,11 +238,11 @@ fn days_in_month(year: Int, month: Int) raises -> Int:
     raise Error("days_in_month: month out of range")
 
 
-fn is_leap_year(year: Int) -> Bool:
+def is_leap_year(year: Int) -> Bool:
     return (year % 4 == 0 and year % 100 != 0) or year % 400 == 0
 
 
-fn day_of_week_iso(date: IsoDate) -> Int:
+def day_of_week_iso(date: IsoDate) -> Int:
     """Return ISO 8601 day-of-week (Monday=1, Sunday=7) via Zeller's
     congruence on the proleptic Gregorian calendar."""
     var month = date.month
@@ -267,7 +267,7 @@ fn day_of_week_iso(date: IsoDate) -> Int:
     return zeller_value - 1
 
 
-fn julian_day_number(date: IsoDate) -> Int:
+def julian_day_number(date: IsoDate) -> Int:
     """Fliegel & Van Flandern formula for the proleptic Gregorian calendar."""
     var adjustment = (14 - date.month) // 12
     var shifted_year = date.year + 4800 - adjustment
@@ -283,6 +283,6 @@ fn julian_day_number(date: IsoDate) -> Int:
     )
 
 
-fn days_between_dates(left: IsoDate, right: IsoDate) -> Int:
+def days_between_dates(left: IsoDate, right: IsoDate) -> Int:
     var difference = julian_day_number(left) - julian_day_number(right)
     return difference if difference >= 0 else -difference

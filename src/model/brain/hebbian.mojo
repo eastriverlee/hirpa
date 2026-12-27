@@ -18,7 +18,6 @@ parameter (sigmoid-inverted from 0.01) and passed through `sigmoid` at
 each forward call.
 """
 
-from std.memory import alloc
 
 from src.tensor import (
     F32,
@@ -37,7 +36,7 @@ from src.model.contracts import PlasticityUpdate, ReadStrategy
 comptime HEBBIAN_ETA_INIT_RAW = Float32(-4.595)  # sigmoid(-4.595) ≈ 0.01
 
 
-fn _previous_slot_value(
+def _previous_slot_value(
     v_0: Float2D, slots: Float3D,
     batch_index: Int, slot_index: Int, feature_index: Int,
 ) -> Float32:
@@ -48,7 +47,7 @@ fn _previous_slot_value(
 
 @fieldwise_init
 struct HebbianRead(ReadStrategy):
-    fn read(
+    def read(
         self,
         u_0: Float2D,
         attention: Float2D,
@@ -76,17 +75,17 @@ struct HebbianPlasticity(PlasticityUpdate):
     var _eta_raw_storage: FloatStorage
     var _N: Int
 
-    fn __init__(out self, N: Int):
+    def __init__(out self, N: Int):
         self._N = N
         self._eta_raw_storage = _allocate_filled(N, HEBBIAN_ETA_INIT_RAW)
 
-    fn __del__(deinit self):
+    def __deinit__(deinit self):
         self._eta_raw_storage.free()
 
-    fn eta_raw(self) -> Float1D:
+    def eta_raw(self) -> Float1D:
         return _as_1d(self._eta_raw_storage, self._N)
 
-    fn update(
+    def update(
         self,
         hebbian_out: Float4D,
         hebbian_in: Float4D,

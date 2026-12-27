@@ -67,7 +67,7 @@ struct MemoryArrayBase:
     var _read_bias_storage: FloatStorage
     var _halt_weight_storage: FloatStorage
 
-    fn __init__(out self, d: Int, N: Int, T_ref: Float32, init_scale: Float32):
+    def __init__(out self, d: Int, N: Int, T_ref: Float32, init_scale: Float32):
         self.d = d
         self.N = N
         self.T_ref = T_ref
@@ -82,35 +82,35 @@ struct MemoryArrayBase:
         self._read_bias_storage = _allocate_zeros(N)
         self._halt_weight_storage = _allocate_zeros(d)
 
-    fn W_in(self, slot_index: Int) -> Float2D:
+    def W_in(self, slot_index: Int) -> Float2D:
         var two_d = 2 * self.d
         return _offset_2d(self._W_in_storage, slot_index, two_d, two_d)
 
-    fn W_out(self, slot_index: Int) -> Float2D:
+    def W_out(self, slot_index: Int) -> Float2D:
         return _offset_2d(self._W_out_storage, slot_index, 2 * self.d, self.d)
 
-    fn w_gate(self, slot_index: Int) -> Float1D:
+    def w_gate(self, slot_index: Int) -> Float1D:
         return _offset_1d(self._w_gate_storage, slot_index, 2 * self.d)
 
-    fn gate_bias_raw(self) -> Float1D:
+    def gate_bias_raw(self) -> Float1D:
         return _as_1d(self._gate_bias_storage, self.N)
 
-    fn read_bias_raw(self) -> Float1D:
+    def read_bias_raw(self) -> Float1D:
         return _as_1d(self._read_bias_storage, self.N)
 
-    fn W_q(self) -> Float2D:
+    def W_q(self) -> Float2D:
         return _as_2d(self._W_q_storage, self.d, self.d)
 
-    fn W_k(self) -> Float2D:
+    def W_k(self) -> Float2D:
         return _as_2d(self._W_k_storage, self.d, self.d)
 
-    fn W_v(self) -> Float2D:
+    def W_v(self) -> Float2D:
         return _as_2d(self._W_v_storage, self.d, self.d)
 
-    fn halt_weight(self) -> Float1D:
+    def halt_weight(self) -> Float1D:
         return _as_1d(self._halt_weight_storage, self.d)
 
-    fn __del__(deinit self):
+    def __deinit__(deinit self):
         self._W_in_storage.free()
         self._W_out_storage.free()
         self._w_gate_storage.free()
@@ -146,7 +146,7 @@ struct MemoryArrayScratch:
     var _projection_target: FloatStorage
     var _modulation: FloatStorage
 
-    fn __init__(out self, batch: Int, N: Int, d: Int):
+    def __init__(out self, batch: Int, N: Int, d: Int):
         self.batch = batch
         self.N = N
         self.d = d
@@ -171,64 +171,64 @@ struct MemoryArrayScratch:
         self._projection_target = _allocate_zeros(batch * d)
         self._modulation = _allocate_zeros(batch)
 
-    fn mlp_input(self) -> Float3D:
+    def mlp_input(self) -> Float3D:
         return _as_3d(self._mlp_input, self.batch, self.N, 2 * self.d)
 
-    fn errors(self) -> Float3D:
+    def errors(self) -> Float3D:
         return _as_3d(self._errors, self.batch, self.N, self.d)
 
-    fn slot_input(self) -> Float2D:
+    def slot_input(self) -> Float2D:
         return _as_2d(self._slot_input, self.batch, 2 * self.d)
 
-    fn hidden(self) -> Float2D:
+    def hidden(self) -> Float2D:
         return _as_2d(self._hidden, self.batch, 2 * self.d)
 
-    fn slot_output(self) -> Float2D:
+    def slot_output(self) -> Float2D:
         return _as_2d(self._slot_output, self.batch, self.d)
 
-    fn slot_signal(self) -> Float1D:
+    def slot_signal(self) -> Float1D:
         return _as_1d(self._slot_signal, self.batch)
 
-    fn candidates(self) -> Float3D:
+    def candidates(self) -> Float3D:
         return _as_3d(self._candidates, self.batch, self.N, self.d)
 
-    fn signals(self) -> Float2D:
+    def signals(self) -> Float2D:
         return _as_2d(self._signals, self.batch, self.N)
 
-    fn gate_bias_cumulative(self) -> Float1D:
+    def gate_bias_cumulative(self) -> Float1D:
         return _as_1d(self._gate_bias_cumulative, self.N)
 
-    fn read_bias_cumulative(self) -> Float1D:
+    def read_bias_cumulative(self) -> Float1D:
         return _as_1d(self._read_bias_cumulative, self.N)
 
-    fn gate(self) -> Float2D:
+    def gate(self) -> Float2D:
         return _as_2d(self._gate, self.batch, self.N)
 
-    fn query(self) -> Float2D:
+    def query(self) -> Float2D:
         return _as_2d(self._query, self.batch, self.d)
 
-    fn key(self) -> Float3D:
+    def key(self) -> Float3D:
         return _as_3d(self._key, self.batch, self.N, self.d)
 
-    fn value(self) -> Float3D:
+    def value(self) -> Float3D:
         return _as_3d(self._value, self.batch, self.N, self.d)
 
-    fn attention_scores(self) -> Float2D:
+    def attention_scores(self) -> Float2D:
         return _as_2d(self._attention_scores, self.batch, self.N)
 
-    fn attention_weights(self) -> Float2D:
+    def attention_weights(self) -> Float2D:
         return _as_2d(self._attention_weights, self.batch, self.N)
 
-    fn projection_source(self) -> Float2D:
+    def projection_source(self) -> Float2D:
         return _as_2d(self._projection_source, self.batch, self.d)
 
-    fn projection_target(self) -> Float2D:
+    def projection_target(self) -> Float2D:
         return _as_2d(self._projection_target, self.batch, self.d)
 
-    fn modulation(self) -> Float1D:
+    def modulation(self) -> Float1D:
         return _as_1d(self._modulation, self.batch)
 
-    fn __del__(deinit self):
+    def __deinit__(deinit self):
         self._mlp_input.free()
         self._errors.free()
         self._slot_input.free()
@@ -252,7 +252,7 @@ struct MemoryArrayScratch:
 
 @fieldwise_init
 struct DefaultPath(PathStrategy):
-    fn build_mlp_input(
+    def build_mlp_input(
         self,
         mlp_input: Float3D,
         errors: Float3D,
@@ -274,7 +274,7 @@ struct DefaultPath(PathStrategy):
 
 @fieldwise_init
 struct DefaultGate(GateModulator):
-    fn compute(
+    def compute(
         self,
         modulation: Float1D,
         errors: Float3D,
@@ -288,7 +288,7 @@ struct DefaultGate(GateModulator):
 
 @fieldwise_init
 struct DefaultRead(ReadStrategy):
-    fn read(
+    def read(
         self,
         u_0: Float2D,
         attention: Float2D,
@@ -315,7 +315,7 @@ struct DefaultRead(ReadStrategy):
 
 @fieldwise_init
 struct NoOpPlasticity(PlasticityUpdate):
-    fn update(
+    def update(
         self,
         hebbian_out: Float4D,
         hebbian_in: Float4D,
@@ -341,7 +341,7 @@ struct HIRPA[
     var read: Self.R
     var plasticity: Self.U
 
-    fn __init__(
+    def __init__(
         out self,
         d: Int, N: Int, T_ref: Float32, init_scale: Float32, batch: Int,
         var path: Self.P,
@@ -356,7 +356,7 @@ struct HIRPA[
         self.read = read^
         self.plasticity = plasticity^
 
-    fn forward(
+    def forward(
         self,
         v_0: Float2D,
         slots: Float3D,
@@ -421,7 +421,7 @@ struct HIRPA[
             batch, N, d,
         )
 
-    fn compute_halt_probability(
+    def compute_halt_probability(
         self,
         u_0: Float2D,
         modulation: Float1D,
@@ -437,7 +437,7 @@ struct HIRPA[
         var logit = dot_product + modulation_penalty
         return Float32(1.0) / (Float32(1.0) + exp(-logit))
 
-    fn sleep_step(
+    def sleep_step(
         self,
         slots: Float3D,
         hebbian_in: Float4D,
@@ -460,7 +460,7 @@ struct HIRPA[
         reset_shallow_slots(slots, shallow_count, reset_factor, batch, d)
 
 
-fn _compute_gate(
+def _compute_gate(
     gate: Float2D, signal: Float2D, gate_bias_cumulative: Float1D,
     modulation: Float1D,
     batch: Int, N: Int, exponent: Float32,
@@ -476,7 +476,7 @@ fn _compute_gate(
             gate[b, slot_index] = Float32(1.0) - pow(one_minus_gated, exponent)
 
 
-fn _apply_gated_update(
+def _apply_gated_update(
     new_slots: Float3D, slots: Float3D, candidates: Float3D, gate: Float2D,
     batch: Int, N: Int, d: Int,
 ):
@@ -491,7 +491,7 @@ fn _apply_gated_update(
                 )
 
 
-fn _compute_attention_scores(
+def _compute_attention_scores(
     scores: Float2D, query: Float2D, key: Float3D,
     read_bias_cumulative: Float1D,
     batch: Int, N: Int, d: Int,
@@ -507,7 +507,7 @@ fn _compute_attention_scores(
             )
 
 
-fn _run_slot_mlps(base: MemoryArrayBase, scratch: MemoryArrayScratch) raises:
+def _run_slot_mlps(base: MemoryArrayBase, scratch: MemoryArrayScratch) raises:
     var batch = scratch.batch
     var N = base.N
     var d = base.d
@@ -528,7 +528,7 @@ fn _run_slot_mlps(base: MemoryArrayBase, scratch: MemoryArrayScratch) raises:
             signals[b, slot_index] = slot_signal[b]
 
 
-fn _project_keys(
+def _project_keys(
     base: MemoryArrayBase, scratch: MemoryArrayScratch, slots: Float3D,
 ) raises:
     var batch = scratch.batch
@@ -542,7 +542,7 @@ fn _project_keys(
         _place_slot(scratch.key(), target, slot_index, batch, d)
 
 
-fn _compute_attention(
+def _compute_attention(
     base: MemoryArrayBase,
     scratch: MemoryArrayScratch,
     v_0: Float2D,

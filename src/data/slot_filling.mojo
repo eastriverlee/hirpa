@@ -27,7 +27,7 @@ struct Template(Copyable, Movable):
     var literal_segments: List[String]
     var slot_names: List[String]
 
-    fn __init__(
+    def __init__(
         out self,
         var literal_segments: List[String],
         var slot_names: List[String],
@@ -35,16 +35,16 @@ struct Template(Copyable, Movable):
         self.literal_segments = literal_segments^
         self.slot_names = slot_names^
 
-    fn __moveinit__(out self, deinit take: Self):
-        self.literal_segments = take.literal_segments^
-        self.slot_names = take.slot_names^
+    def __init__(out self, *, deinit move: Self):
+        self.literal_segments = move.literal_segments^
+        self.slot_names = move.slot_names^
 
-    fn __copyinit__(out self, read copy: Self):
+    def __init__(out self, *, copy: Self):
         self.literal_segments = copy.literal_segments.copy()
         self.slot_names = copy.slot_names.copy()
 
 
-fn parse_template(pattern: String) raises -> Template:
+def parse_template(pattern: String) raises -> Template:
     var literal_segments = List[String]()
     var slot_names = List[String]()
     var current_literal = String("")
@@ -82,19 +82,19 @@ struct SlotDictionary(Movable):
     var slot_names: List[String]
     var slot_values: List[List[String]]
 
-    fn __init__(out self):
+    def __init__(out self):
         self.slot_names = List[String]()
         self.slot_values = List[List[String]]()
 
-    fn __moveinit__(out self, deinit take: Self):
-        self.slot_names = take.slot_names^
-        self.slot_values = take.slot_values^
+    def __init__(out self, *, deinit move: Self):
+        self.slot_names = move.slot_names^
+        self.slot_values = move.slot_values^
 
-    fn add(mut self, name: String, var values: List[String]):
+    def add(mut self, name: String, var values: List[String]):
         self.slot_names.append(name)
         self.slot_values.append(values^)
 
-    fn sample(self, name: String) raises -> String:
+    def sample(self, name: String) raises -> String:
         for name_index in range(len(self.slot_names)):
             if self.slot_names[name_index] == name:
                 var last_value_index = len(self.slot_values[name_index]) - 1
@@ -103,7 +103,7 @@ struct SlotDictionary(Movable):
         raise Error("SlotDictionary.sample: slot name not found")
 
 
-fn fill_template(template: Template, dictionary: SlotDictionary) raises -> String:
+def fill_template(template: Template, dictionary: SlotDictionary) raises -> String:
     var result = String("")
     var slot_count = len(template.slot_names)
     for slot_index in range(slot_count):
@@ -113,7 +113,7 @@ fn fill_template(template: Template, dictionary: SlotDictionary) raises -> Strin
     return result
 
 
-fn default_english_templates() raises -> List[Template]:
+def default_english_templates() raises -> List[Template]:
     var templates = List[Template]()
     templates.append(parse_template(String("The {animal} is {color}.")))
     templates.append(parse_template(String("{name} likes {food}.")))
@@ -126,11 +126,11 @@ fn default_english_templates() raises -> List[Template]:
     return templates^
 
 
-fn _appended_list(var values: List[String]) -> List[String]:
+def _appended_list(var values: List[String]) -> List[String]:
     return values^
 
 
-fn default_english_slot_dictionary() raises -> SlotDictionary:
+def default_english_slot_dictionary() raises -> SlotDictionary:
     var dictionary = SlotDictionary()
 
     var animals = List[String]()
@@ -228,7 +228,7 @@ fn default_english_slot_dictionary() raises -> SlotDictionary:
     return dictionary^
 
 
-fn generate_slot_filled_text(
+def generate_slot_filled_text(
     templates: List[Template],
     dictionary: SlotDictionary,
 ) raises -> String:

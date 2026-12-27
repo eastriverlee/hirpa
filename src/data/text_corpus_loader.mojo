@@ -23,14 +23,14 @@ blow out RAM.
 """
 
 
-fn _line_is_comment_or_empty(line: String) -> Bool:
+def _line_is_comment_or_empty(line: String) -> Bool:
     var bytes = line.as_bytes()
     if len(bytes) == 0:
         return True
     return bytes[0] == UInt8(ord("#"))
 
 
-fn load_text_lines(path: String) raises -> List[String]:
+def load_text_lines(path: String) raises -> List[String]:
     var lines = List[String]()
     with open(path, "r") as file_handle:
         var content = file_handle.read()
@@ -43,19 +43,19 @@ fn load_text_lines(path: String) raises -> List[String]:
     return lines^
 
 
-fn count_corpus_lines(path: String) raises -> Int:
+def count_corpus_lines(path: String) raises -> Int:
     var lines = load_text_lines(path)
     return len(lines)
 
 
-fn total_byte_length(lines: List[String]) -> Int:
+def total_byte_length(lines: List[String]) -> Int:
     var accumulator = 0
     for line_index in range(len(lines)):
         accumulator += len(lines[line_index].as_bytes())
     return accumulator
 
 
-fn write_text_lines(lines: List[String], path: String) raises:
+def write_text_lines(lines: List[String], path: String) raises:
     with open(path, "w") as file_handle:
         for line_index in range(len(lines)):
             file_handle.write(lines[line_index])

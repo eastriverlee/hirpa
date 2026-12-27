@@ -35,7 +35,7 @@ struct CjkReading(Copyable, Movable):
     var strokes: Int
     var definition: String
 
-    fn __init__(
+    def __init__(
         out self,
         codepoint: Int,
         var japanese: String,
@@ -51,7 +51,7 @@ struct CjkReading(Copyable, Movable):
         self.strokes = strokes
         self.definition = definition^
 
-    fn __copyinit__(out self, read copy: Self):
+    def __init__(out self, *, copy: Self):
         self.codepoint = copy.codepoint
         self.japanese = String(copy.japanese)
         self.mandarin = String(copy.mandarin)
@@ -59,20 +59,20 @@ struct CjkReading(Copyable, Movable):
         self.strokes = copy.strokes
         self.definition = String(copy.definition)
 
-    fn __moveinit__(out self, deinit take: Self):
-        self.codepoint = take.codepoint
-        self.japanese = take.japanese^
-        self.mandarin = take.mandarin^
-        self.hangul = take.hangul^
-        self.strokes = take.strokes
-        self.definition = take.definition^
+    def __init__(out self, *, deinit move: Self):
+        self.codepoint = move.codepoint
+        self.japanese = move.japanese^
+        self.mandarin = move.mandarin^
+        self.hangul = move.hangul^
+        self.strokes = move.strokes
+        self.definition = move.definition^
 
 
 struct CjkReadingsTable(Movable):
     var entries: List[CjkReading]
     var codepoint_to_index: Dict[Int, Int]
 
-    fn __init__(
+    def __init__(
         out self,
         var entries: List[CjkReading],
         var codepoint_to_index: Dict[Int, Int],
@@ -80,24 +80,24 @@ struct CjkReadingsTable(Movable):
         self.entries = entries^
         self.codepoint_to_index = codepoint_to_index^
 
-    fn __moveinit__(out self, deinit take: Self):
-        self.entries = take.entries^
-        self.codepoint_to_index = take.codepoint_to_index^
+    def __init__(out self, *, deinit move: Self):
+        self.entries = move.entries^
+        self.codepoint_to_index = move.codepoint_to_index^
 
-    fn size(self) -> Int:
+    def size(self) -> Int:
         return len(self.entries)
 
-    fn contains(self, codepoint: Int) -> Bool:
+    def contains(self, codepoint: Int) -> Bool:
         return codepoint in self.codepoint_to_index
 
-    fn lookup(self, codepoint: Int) raises -> CjkReading:
+    def lookup(self, codepoint: Int) raises -> CjkReading:
         if codepoint not in self.codepoint_to_index:
             raise Error("CjkReadingsTable.lookup: codepoint not in table")
         var index = self.codepoint_to_index[codepoint]
         return self.entries[index].copy()
 
 
-fn _parse_hex_codepoint(hex_string: String) raises -> Int:
+def _parse_hex_codepoint(hex_string: String) raises -> Int:
     var result = 0
     var bytes = hex_string.as_bytes()
     for byte_index in range(len(bytes)):
@@ -113,14 +113,14 @@ fn _parse_hex_codepoint(hex_string: String) raises -> Int:
     return result
 
 
-fn _line_is_comment_or_empty(line: String) -> Bool:
+def _line_is_comment_or_empty(line: String) -> Bool:
     var bytes = line.as_bytes()
     if len(bytes) == 0:
         return True
     return bytes[0] == UInt8(ord("#"))
 
 
-fn load_cjk_readings(path: String) raises -> CjkReadingsTable:
+def load_cjk_readings(path: String) raises -> CjkReadingsTable:
     var entries = List[CjkReading]()
     var codepoint_to_index = Dict[Int, Int]()
     with open(path, "r") as file_handle:
@@ -152,5 +152,5 @@ fn load_cjk_readings(path: String) raises -> CjkReadingsTable:
     return CjkReadingsTable(entries^, codepoint_to_index^)
 
 
-fn default_cjk_readings_table() raises -> CjkReadingsTable:
+def default_cjk_readings_table() raises -> CjkReadingsTable:
     return load_cjk_readings(String("data/cjk_readings.tsv"))

@@ -865,8 +865,7 @@ struct _ExprParser:
 
     def parse_primary(mut self) raises -> Int:
         self.skip_spaces()
-        var raw = self.code.as_bytes()
-        if self.position >= len(raw):
+        if self.position >= self.code.byte_length():
             raise Error("Unexpected end of expr")
         if self.match_literal("("):
             var inner = self.parse_ternary()
@@ -877,6 +876,7 @@ struct _ExprParser:
             return 1
         if self.match_keyword("False"):
             return 0
+        var raw = self.code.as_bytes()
         if self.position + 2 <= len(raw) and raw[self.position] == UInt8(ord("0")) and (
             raw[self.position + 1] == UInt8(ord("x"))
             or raw[self.position + 1] == UInt8(ord("X"))
@@ -927,7 +927,7 @@ struct _ExprParser:
 
 
 def evaluate_safe_expr(spec: ExprSpec) raises -> Int:
-    if len(spec.code) == 0:
+    if spec.code.byte_length() == 0:
         raise Error("Expression spec requires non-empty 'code'")
     var parser = _ExprParser(spec.code, spec.env)
     return parser.parse_full()
@@ -941,7 +941,7 @@ def _append_unique_string(mut items: List[String], value: String):
 def evaluate_causal_dag(spec: ExprSpec) raises -> Int:
     if spec.mode != "binary" and spec.mode != "linear":
         raise Error("Unsupported causal DAG mode: " + spec.mode)
-    if len(spec.query) == 0:
+    if spec.query.byte_length() == 0:
         raise Error("Causal DAG spec requires non-empty 'query'")
 
     var nodes = List[String]()
@@ -1064,7 +1064,7 @@ def _scan_disallowed_role_tags(text: String, allowed: List[String], label: Strin
 
 def validate_role_structure(prompt: String, target: String) -> List[String]:
     var errors = List[String]()
-    if len(prompt) == 0 or len(target) == 0:
+    if prompt.byte_length() == 0 or target.byte_length() == 0:
         errors.append(String("prompt and target must be non-empty"))
         return errors^
     var allowed = allowed_role_tokens()

@@ -37,13 +37,13 @@ comptime KindData = 4
 comptime NoSubject = -1
 
 
-trait Signal(Movable, ImplicitlyDestructible):
-    fn kind(self) -> Int: ...
-    fn subject_id(self) -> Int: ...
+trait Signal(Movable, Deinitable):
+    def kind(self) -> Int: ...
+    def subject_id(self) -> Int: ...
 
 
-trait PathStrategy(Movable, ImplicitlyDestructible):
-    fn build_mlp_input(
+trait PathStrategy(Movable, Deinitable):
+    def build_mlp_input(
         self,
         mlp_input: Float3D,
         errors: Float3D,
@@ -53,8 +53,8 @@ trait PathStrategy(Movable, ImplicitlyDestructible):
     ) raises: ...
 
 
-trait GateModulator(Movable, ImplicitlyDestructible):
-    fn compute(
+trait GateModulator(Movable, Deinitable):
+    def compute(
         self,
         modulation: Float1D,
         errors: Float3D,
@@ -63,8 +63,8 @@ trait GateModulator(Movable, ImplicitlyDestructible):
     ) raises: ...
 
 
-trait ReadStrategy(Movable, ImplicitlyDestructible):
-    fn read(
+trait ReadStrategy(Movable, Deinitable):
+    def read(
         self,
         u_0: Float2D,
         attention: Float2D,
@@ -75,8 +75,8 @@ trait ReadStrategy(Movable, ImplicitlyDestructible):
     ) raises: ...
 
 
-trait PlasticityUpdate(Movable, ImplicitlyDestructible):
-    fn update(
+trait PlasticityUpdate(Movable, Deinitable):
+    def update(
         self,
         hebbian_out: Float4D,
         hebbian_in: Float4D,

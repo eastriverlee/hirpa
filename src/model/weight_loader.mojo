@@ -27,7 +27,7 @@ struct WeightManifestEntry(Copyable, Movable):
     var shape: List[Int]
     var filename: String
 
-    fn __init__(
+    def __init__(
         out self,
         var tensor_name: String,
         var dtype: String,
@@ -39,26 +39,26 @@ struct WeightManifestEntry(Copyable, Movable):
         self.shape = shape^
         self.filename = filename^
 
-    fn __copyinit__(out self, read copy: Self):
+    def __init__(out self, *, copy: Self):
         self.tensor_name = String(copy.tensor_name)
         self.dtype = String(copy.dtype)
         self.shape = copy.shape.copy()
         self.filename = String(copy.filename)
 
-    fn __moveinit__(out self, deinit take: Self):
-        self.tensor_name = take.tensor_name^
-        self.dtype = take.dtype^
-        self.shape = take.shape^
-        self.filename = take.filename^
+    def __init__(out self, *, deinit move: Self):
+        self.tensor_name = move.tensor_name^
+        self.dtype = move.dtype^
+        self.shape = move.shape^
+        self.filename = move.filename^
 
-    fn element_count(self) -> Int:
+    def element_count(self) -> Int:
         var total = 1
         for dimension_index in range(len(self.shape)):
             total *= self.shape[dimension_index]
         return total
 
 
-fn _parse_shape(shape_text: String) raises -> List[Int]:
+def _parse_shape(shape_text: String) raises -> List[Int]:
     var dimensions = List[Int]()
     var parts = shape_text.split(String(","))
     for part_index in range(len(parts)):
@@ -69,14 +69,14 @@ fn _parse_shape(shape_text: String) raises -> List[Int]:
     return dimensions^
 
 
-fn _line_is_comment_or_empty(line: String) -> Bool:
+def _line_is_comment_or_empty(line: String) -> Bool:
     var bytes = line.as_bytes()
     if len(bytes) == 0:
         return True
     return bytes[0] == UInt8(ord("#"))
 
 
-fn load_manifest(manifest_path: String) raises -> List[WeightManifestEntry]:
+def load_manifest(manifest_path: String) raises -> List[WeightManifestEntry]:
     var entries = List[WeightManifestEntry]()
     with open(manifest_path, "r") as file_handle:
         var content = file_handle.read()
@@ -97,10 +97,10 @@ fn load_manifest(manifest_path: String) raises -> List[WeightManifestEntry]:
     return entries^
 
 
-fn load_float32_blob_into_storage(
+def load_float32_blob_into_storage(
     file_path: String,
     expected_element_count: Int,
-    storage: FloatStorage,
+    mut storage: FloatStorage,
 ) raises:
     var python_builtins = Python.import_module("builtins")
     var numpy = Python.import_module("numpy")
@@ -118,16 +118,16 @@ fn load_float32_blob_into_storage(
         storage[index] = Float32(Float64(py=float_array[index]))
 
 
-fn allocate_and_load_float32_blob(
+def allocate_and_load_float32_blob(
     file_path: String,
     expected_element_count: Int,
 ) raises -> FloatStorage:
     var storage = _allocate_zeros(expected_element_count)
     load_float32_blob_into_storage(file_path, expected_element_count, storage)
-    return storage
+    return storage^
 
 
-fn find_entry_by_name(
+def find_entry_by_name(
     entries: List[WeightManifestEntry],
     tensor_name: String,
 ) raises -> WeightManifestEntry:
@@ -137,11 +137,11 @@ fn find_entry_by_name(
     raise Error("find_entry_by_name: tensor not present in manifest")
 
 
-fn _load_into_storage_by_name(
+def _load_into_storage_by_name(
     entries: List[WeightManifestEntry],
     directory_path: String,
     tensor_name: String,
-    storage: FloatStorage,
+    mut storage: FloatStorage,
     expected_element_count: Int,
 ) raises:
     var entry = find_entry_by_name(entries, tensor_name)
@@ -151,7 +151,7 @@ fn _load_into_storage_by_name(
     load_float32_blob_into_storage(file_path, expected_element_count, storage)
 
 
-fn apply_trained_weights_to_base(
+def apply_trained_weights_to_base(
     mut base: MemoryArrayBase,
     directory_path: String,
 ) raises:

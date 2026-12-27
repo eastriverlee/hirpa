@@ -1,8 +1,6 @@
 """Mojo TestSuite for Sleep / consolidation (architecture §2.6)."""
 
-from std.algorithm.functional import IndexList
 from std.math import isnan, isinf
-from std.memory import alloc
 from std.random import random_float64, seed
 from std.testing import TestSuite, assert_true
 
@@ -11,12 +9,9 @@ from src.tensor import (
     Float3D,
     Float4D,
     FloatStorage,
-    Runtime2D,
-    Runtime3D,
-    Runtime4D,
-    Layout2D,
-    Layout3D,
-    Layout4D,
+    _as_2d,
+    _as_3d,
+    _as_4d,
 )
 from src.model.memory_array import (
     DefaultGate,
@@ -33,37 +28,24 @@ from src.model.brain.sleep import (
 )
 
 
-fn _allocate(count: Int) -> FloatStorage:
-    return alloc[Scalar[DType.float32]](count)
+def _allocate(count: Int) -> FloatStorage:
+    return FloatStorage(count)
 
 
-fn _fill_random(storage: FloatStorage, count: Int):
+def _fill_random(mut storage: FloatStorage, count: Int):
     for i in range(count):
         storage[i] = Float32(random_float64(-1.0, 1.0))
 
 
-fn _fill_zero(storage: FloatStorage, count: Int):
+def _fill_zero(mut storage: FloatStorage, count: Int):
     for i in range(count):
         storage[i] = Float32(0.0)
 
 
-fn _as_2d(storage: FloatStorage, rows: Int, cols: Int) -> Float2D:
-    return Float2D(storage, Runtime2D.row_major(IndexList[2](rows, cols)))
 
 
-fn _as_3d(
-    storage: FloatStorage, depth: Int, rows: Int, cols: Int,
-) -> Float3D:
-    return Float3D(storage, Runtime3D.row_major(IndexList[3](depth, rows, cols)))
 
-
-fn _as_4d(
-    storage: FloatStorage, a: Int, b: Int, c: Int, d: Int,
-) -> Float4D:
-    return Float4D(storage, Runtime4D.row_major(IndexList[4](a, b, c, d)))
-
-
-fn _all_finite(storage: FloatStorage, count: Int) -> Bool:
+def _all_finite(storage: FloatStorage, count: Int) -> Bool:
     for i in range(count):
         var value = storage[i]
         if isnan(value) or isinf(value):
@@ -71,7 +53,7 @@ fn _all_finite(storage: FloatStorage, count: Int) -> Bool:
     return True
 
 
-fn _max_absolute_difference(
+def _max_absolute_difference(
     left: FloatStorage, right: FloatStorage, count: Int,
 ) -> Float32:
     var largest: Float32 = 0.0

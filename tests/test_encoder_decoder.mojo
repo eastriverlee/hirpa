@@ -1,16 +1,12 @@
 """Mojo TestSuite for encoder_decoder bridges (M3b)."""
 
-from std.algorithm.functional import IndexList
 from std.math import isnan, isinf
-from std.memory import alloc
 from std.random import seed
 from std.testing import TestSuite, assert_true
 
 from src.tensor import (
     Float2D,
     FloatStorage,
-    Runtime2D,
-    Layout2D,
     _as_2d,
     _allocate_zeros,
 )
@@ -18,7 +14,7 @@ from src.model.encoder_decoder import mean_pool_encode
 from src.model.signals.text import TextEncoder
 
 
-fn _all_finite(storage: FloatStorage, count: Int) -> Bool:
+def _all_finite(storage: FloatStorage, count: Int) -> Bool:
     for i in range(count):
         var value = storage[i]
         if isnan(value) or isinf(value):
@@ -26,7 +22,7 @@ fn _all_finite(storage: FloatStorage, count: Int) -> Bool:
     return True
 
 
-fn _has_any_nonzero(storage: FloatStorage, count: Int) -> Bool:
+def _has_any_nonzero(storage: FloatStorage, count: Int) -> Bool:
     for i in range(count):
         if storage[i] != Float32(0.0):
             return True

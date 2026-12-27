@@ -21,7 +21,7 @@ Scope:
 from src.data.verifiable_tasks import VerifiableExample
 
 
-fn _trim_ascii_whitespace(text: String) -> String:
+def _trim_ascii_whitespace(text: String) -> String:
     var bytes = text.as_bytes()
     var start = 0
     var end = len(bytes)
@@ -53,7 +53,7 @@ fn _trim_ascii_whitespace(text: String) -> String:
     return result
 
 
-fn _ascii_lower(text: String) -> String:
+def _ascii_lower(text: String) -> String:
     var bytes = text.as_bytes()
     var result = String("")
     for index in range(len(bytes)):
@@ -65,7 +65,7 @@ fn _ascii_lower(text: String) -> String:
     return result
 
 
-fn exact_match_accuracy(
+def exact_match_accuracy(
     examples: List[VerifiableExample],
     predictions: List[String],
 ) raises -> Float32:
@@ -80,7 +80,7 @@ fn exact_match_accuracy(
     return Float32(correct) / Float32(len(examples))
 
 
-fn loose_match_accuracy(
+def loose_match_accuracy(
     examples: List[VerifiableExample],
     predictions: List[String],
 ) raises -> Float32:
@@ -106,28 +106,28 @@ struct GroupAccuracy(Copyable, Movable):
     var total: Int
     var correct: Int
 
-    fn __init__(out self, var group_key: String, total: Int, correct: Int):
+    def __init__(out self, var group_key: String, total: Int, correct: Int):
         self.group_key = group_key^
         self.total = total
         self.correct = correct
 
-    fn __copyinit__(out self, read copy: Self):
+    def __init__(out self, *, copy: Self):
         self.group_key = String(copy.group_key)
         self.total = copy.total
         self.correct = copy.correct
 
-    fn __moveinit__(out self, deinit take: Self):
-        self.group_key = take.group_key^
-        self.total = take.total
-        self.correct = take.correct
+    def __init__(out self, *, deinit move: Self):
+        self.group_key = move.group_key^
+        self.total = move.total
+        self.correct = move.correct
 
-    fn fraction(self) -> Float32:
+    def fraction(self) -> Float32:
         if self.total == 0:
             return Float32(0.0)
         return Float32(self.correct) / Float32(self.total)
 
 
-fn accuracy_breakdown_by_key(
+def accuracy_breakdown_by_key(
     examples: List[VerifiableExample],
     predictions: List[String],
     group_keys: List[String],

@@ -43,27 +43,27 @@ comptime KatakanaSmallYu = 0x30E5
 comptime KatakanaSmallYo = 0x30E7
 
 
-fn is_hiragana(codepoint: Int) -> Bool:
+def is_hiragana(codepoint: Int) -> Bool:
     return codepoint >= HiraganaStart and codepoint <= HiraganaEnd
 
 
-fn is_katakana(codepoint: Int) -> Bool:
+def is_katakana(codepoint: Int) -> Bool:
     return codepoint >= KatakanaStart and codepoint <= KatakanaEnd
 
 
-fn hiragana_to_katakana_codepoint(codepoint: Int) raises -> Int:
+def hiragana_to_katakana_codepoint(codepoint: Int) raises -> Int:
     if not is_hiragana(codepoint):
         raise Error("hiragana_to_katakana_codepoint: codepoint is not hiragana")
     return codepoint + HiraganaKatakanaOffset
 
 
-fn katakana_to_hiragana_codepoint(codepoint: Int) raises -> Int:
+def katakana_to_hiragana_codepoint(codepoint: Int) raises -> Int:
     if not is_katakana(codepoint):
         raise Error("katakana_to_hiragana_codepoint: codepoint is not katakana")
     return codepoint - HiraganaKatakanaOffset
 
 
-fn _is_small_ya_yu_yo(codepoint: Int) -> Bool:
+def _is_small_ya_yu_yo(codepoint: Int) -> Bool:
     return (
         codepoint == HiraganaSmallYa
         or codepoint == HiraganaSmallYu
@@ -74,7 +74,7 @@ fn _is_small_ya_yu_yo(codepoint: Int) -> Bool:
     )
 
 
-fn count_japanese_morae(text: String) raises -> Int:
+def count_japanese_morae(text: String) raises -> Int:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -89,7 +89,7 @@ fn count_japanese_morae(text: String) raises -> Int:
     return count
 
 
-fn convert_hiragana_to_katakana(text: String) raises -> String:
+def convert_hiragana_to_katakana(text: String) raises -> String:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -104,7 +104,7 @@ fn convert_hiragana_to_katakana(text: String) raises -> String:
     return result^
 
 
-fn convert_katakana_to_hiragana(text: String) raises -> String:
+def convert_katakana_to_hiragana(text: String) raises -> String:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -132,7 +132,7 @@ fn convert_katakana_to_hiragana(text: String) raises -> String:
 # - Katakana follows the same structure shifted by `HiraganaKatakanaOffset`.
 
 
-fn _is_hiragana_dakuten_base(codepoint: Int) -> Bool:
+def _is_hiragana_dakuten_base(codepoint: Int) -> Bool:
     # K-row: か き く け こ
     if codepoint == 0x304B or codepoint == 0x304D or codepoint == 0x304F:
         return True
@@ -156,7 +156,7 @@ fn _is_hiragana_dakuten_base(codepoint: Int) -> Bool:
     return False
 
 
-fn _is_hiragana_handakuten_base(codepoint: Int) -> Bool:
+def _is_hiragana_handakuten_base(codepoint: Int) -> Bool:
     # Only H-row bases
     if codepoint == 0x306F or codepoint == 0x3072 or codepoint == 0x3075:
         return True
@@ -165,7 +165,7 @@ fn _is_hiragana_handakuten_base(codepoint: Int) -> Bool:
     return False
 
 
-fn can_take_dakuten(codepoint: Int) -> Bool:
+def can_take_dakuten(codepoint: Int) -> Bool:
     if _is_hiragana_dakuten_base(codepoint):
         return True
     # Katakana mirror: shift offset
@@ -173,26 +173,26 @@ fn can_take_dakuten(codepoint: Int) -> Bool:
     return _is_hiragana_dakuten_base(hiragana_equivalent)
 
 
-fn can_take_handakuten(codepoint: Int) -> Bool:
+def can_take_handakuten(codepoint: Int) -> Bool:
     if _is_hiragana_handakuten_base(codepoint):
         return True
     var hiragana_equivalent = codepoint - HiraganaKatakanaOffset
     return _is_hiragana_handakuten_base(hiragana_equivalent)
 
 
-fn add_dakuten_codepoint(codepoint: Int) raises -> Int:
+def add_dakuten_codepoint(codepoint: Int) raises -> Int:
     if not can_take_dakuten(codepoint):
         raise Error("add_dakuten_codepoint: kana cannot take dakuten")
     return codepoint + 1
 
 
-fn add_handakuten_codepoint(codepoint: Int) raises -> Int:
+def add_handakuten_codepoint(codepoint: Int) raises -> Int:
     if not can_take_handakuten(codepoint):
         raise Error("add_handakuten_codepoint: kana cannot take handakuten")
     return codepoint + 2
 
 
-fn _is_hiragana_dakuten_voiced(codepoint: Int) -> Bool:
+def _is_hiragana_dakuten_voiced(codepoint: Int) -> Bool:
     if codepoint >= 0x304C and codepoint <= 0x3054 and (codepoint - 0x304C) % 2 == 0:
         return True
     if codepoint >= 0x3056 and codepoint <= 0x305E and (codepoint - 0x3056) % 2 == 0:
@@ -210,7 +210,7 @@ fn _is_hiragana_dakuten_voiced(codepoint: Int) -> Bool:
     return False
 
 
-fn _is_hiragana_handakuten_voiced(codepoint: Int) -> Bool:
+def _is_hiragana_handakuten_voiced(codepoint: Int) -> Bool:
     # ぱ ぴ ぷ ぺ ぽ
     if codepoint == 0x3071 or codepoint == 0x3074 or codepoint == 0x3077:
         return True
@@ -219,27 +219,27 @@ fn _is_hiragana_handakuten_voiced(codepoint: Int) -> Bool:
     return False
 
 
-fn has_dakuten(codepoint: Int) -> Bool:
+def has_dakuten(codepoint: Int) -> Bool:
     if _is_hiragana_dakuten_voiced(codepoint):
         return True
     var hiragana_equivalent = codepoint - HiraganaKatakanaOffset
     return _is_hiragana_dakuten_voiced(hiragana_equivalent)
 
 
-fn has_handakuten(codepoint: Int) -> Bool:
+def has_handakuten(codepoint: Int) -> Bool:
     if _is_hiragana_handakuten_voiced(codepoint):
         return True
     var hiragana_equivalent = codepoint - HiraganaKatakanaOffset
     return _is_hiragana_handakuten_voiced(hiragana_equivalent)
 
 
-fn remove_dakuten_codepoint(codepoint: Int) raises -> Int:
+def remove_dakuten_codepoint(codepoint: Int) raises -> Int:
     if not has_dakuten(codepoint):
         raise Error("remove_dakuten_codepoint: codepoint does not carry dakuten")
     return codepoint - 1
 
 
-fn remove_handakuten_codepoint(codepoint: Int) raises -> Int:
+def remove_handakuten_codepoint(codepoint: Int) raises -> Int:
     if not has_handakuten(codepoint):
         raise Error("remove_handakuten_codepoint: codepoint does not carry handakuten")
     return codepoint - 2

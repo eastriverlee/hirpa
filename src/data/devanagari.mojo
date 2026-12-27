@@ -33,33 +33,33 @@ comptime DevanagariVirama = 0x094D
 comptime DevanagariNukta = 0x093C
 
 
-fn is_devanagari_independent_vowel(codepoint: Int) -> Bool:
+def is_devanagari_independent_vowel(codepoint: Int) -> Bool:
     return (
         codepoint >= DevanagariVowelStart and codepoint <= DevanagariVowelEnd
     )
 
 
-fn is_devanagari_consonant(codepoint: Int) -> Bool:
+def is_devanagari_consonant(codepoint: Int) -> Bool:
     return (
         codepoint >= DevanagariConsonantStart
         and codepoint <= DevanagariConsonantEnd
     )
 
 
-fn is_devanagari_letter(codepoint: Int) -> Bool:
+def is_devanagari_letter(codepoint: Int) -> Bool:
     return (
         is_devanagari_independent_vowel(codepoint)
         or is_devanagari_consonant(codepoint)
     )
 
 
-fn is_devanagari_matra(codepoint: Int) -> Bool:
+def is_devanagari_matra(codepoint: Int) -> Bool:
     return (
         codepoint >= DevanagariMatraStart and codepoint <= DevanagariMatraEnd
     )
 
 
-fn count_devanagari_letters(text: String) raises -> Int:
+def count_devanagari_letters(text: String) raises -> Int:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -72,7 +72,7 @@ fn count_devanagari_letters(text: String) raises -> Int:
     return count
 
 
-fn count_devanagari_matras(text: String) raises -> Int:
+def count_devanagari_matras(text: String) raises -> Int:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -85,7 +85,7 @@ fn count_devanagari_matras(text: String) raises -> Int:
     return count
 
 
-fn strip_devanagari_matras(text: String) raises -> String:
+def strip_devanagari_matras(text: String) raises -> String:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -98,7 +98,7 @@ fn strip_devanagari_matras(text: String) raises -> String:
     return result^
 
 
-fn attach_matra_to_consonant(
+def attach_matra_to_consonant(
     consonant_codepoint: Int,
     matra_codepoint: Int,
 ) raises -> String:
@@ -109,7 +109,7 @@ fn attach_matra_to_consonant(
     return String(chr(consonant_codepoint)) + String(chr(matra_codepoint))
 
 
-fn extract_base_consonant(syllable: String) raises -> Int:
+def extract_base_consonant(syllable: String) raises -> Int:
     var bytes = syllable.as_bytes()
     if len(bytes) == 0:
         raise Error("extract_base_consonant: empty input")

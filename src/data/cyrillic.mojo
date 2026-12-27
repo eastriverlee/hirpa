@@ -32,23 +32,23 @@ comptime CyrillicYoLowercase = 0x0451
 comptime CyrillicCaseOffset = 0x20
 
 
-fn is_cyrillic_uppercase(codepoint: Int) -> Bool:
+def is_cyrillic_uppercase(codepoint: Int) -> Bool:
     if codepoint >= CyrillicUppercaseStart and codepoint <= CyrillicUppercaseEnd:
         return True
     return codepoint == CyrillicYoUppercase
 
 
-fn is_cyrillic_lowercase(codepoint: Int) -> Bool:
+def is_cyrillic_lowercase(codepoint: Int) -> Bool:
     if codepoint >= CyrillicLowercaseStart and codepoint <= CyrillicLowercaseEnd:
         return True
     return codepoint == CyrillicYoLowercase
 
 
-fn is_cyrillic_letter(codepoint: Int) -> Bool:
+def is_cyrillic_letter(codepoint: Int) -> Bool:
     return is_cyrillic_uppercase(codepoint) or is_cyrillic_lowercase(codepoint)
 
 
-fn cyrillic_to_lowercase_codepoint(codepoint: Int) raises -> Int:
+def cyrillic_to_lowercase_codepoint(codepoint: Int) raises -> Int:
     if codepoint == CyrillicYoUppercase:
         return CyrillicYoLowercase
     if codepoint >= CyrillicUppercaseStart and codepoint <= CyrillicUppercaseEnd:
@@ -56,7 +56,7 @@ fn cyrillic_to_lowercase_codepoint(codepoint: Int) raises -> Int:
     raise Error("cyrillic_to_lowercase_codepoint: codepoint is not Cyrillic uppercase")
 
 
-fn cyrillic_to_uppercase_codepoint(codepoint: Int) raises -> Int:
+def cyrillic_to_uppercase_codepoint(codepoint: Int) raises -> Int:
     if codepoint == CyrillicYoLowercase:
         return CyrillicYoUppercase
     if codepoint >= CyrillicLowercaseStart and codepoint <= CyrillicLowercaseEnd:
@@ -64,7 +64,7 @@ fn cyrillic_to_uppercase_codepoint(codepoint: Int) raises -> Int:
     raise Error("cyrillic_to_uppercase_codepoint: codepoint is not Cyrillic lowercase")
 
 
-fn is_russian_vowel(codepoint: Int) -> Bool:
+def is_russian_vowel(codepoint: Int) -> Bool:
     var lowered = codepoint
     if codepoint >= CyrillicUppercaseStart and codepoint <= CyrillicUppercaseEnd:
         lowered = codepoint + CyrillicCaseOffset
@@ -93,7 +93,7 @@ fn is_russian_vowel(codepoint: Int) -> Bool:
     return False
 
 
-fn count_russian_vowels(text: String) raises -> Int:
+def count_russian_vowels(text: String) raises -> Int:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -106,7 +106,7 @@ fn count_russian_vowels(text: String) raises -> Int:
     return count
 
 
-fn convert_cyrillic_to_lowercase(text: String) raises -> String:
+def convert_cyrillic_to_lowercase(text: String) raises -> String:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -121,7 +121,7 @@ fn convert_cyrillic_to_lowercase(text: String) raises -> String:
     return result^
 
 
-fn convert_cyrillic_to_uppercase(text: String) raises -> String:
+def convert_cyrillic_to_uppercase(text: String) raises -> String:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0

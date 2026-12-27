@@ -13,7 +13,7 @@ struct EncoderRegistry:
     var text: TextEncoder
     var image: ImageEncoder
 
-    fn __init__(
+    def __init__(
         out self,
         var text: TextEncoder,
         var image: ImageEncoder,

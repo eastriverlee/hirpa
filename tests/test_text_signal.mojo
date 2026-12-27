@@ -1,16 +1,12 @@
 """Mojo TestSuite for TextSignal + TextEncoder (M3a)."""
 
-from std.algorithm.functional import IndexList
 from std.math import isnan, isinf
-from std.memory import alloc
 from std.random import seed
 from std.testing import TestSuite, assert_true
 
 from src.tensor import (
     Float2D,
     FloatStorage,
-    Runtime2D,
-    Layout2D,
     _as_2d,
     _allocate_zeros,
 )
@@ -22,7 +18,7 @@ from src.model.contracts import (
 from src.model.signals.text import TextEncoder, TextSignal, TokenUNK
 
 
-fn _all_finite_2d(tensor: Float2D, rows: Int, cols: Int) -> Bool:
+def _all_finite_2d(tensor: Float2D, rows: Int, cols: Int) -> Bool:
     for r in range(rows):
         for c in range(cols):
             var value = tensor[r, c][0]

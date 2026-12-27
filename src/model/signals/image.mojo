@@ -22,7 +22,7 @@ struct ImageSignal(Signal):
     var _height: Int
     var _pixels: FloatStorage  # H * W * 4 uint8 RGBA, scanline — placeholder
 
-    fn __init__(
+    def __init__(
         out self,
         kind: Int,
         subject_id: Int,
@@ -36,41 +36,41 @@ struct ImageSignal(Signal):
         self._height = height
         self._pixels = pixels
 
-    fn __copyinit__(out self, read copy: Self):
+    def __init__(out self, *, copy: Self):
         self._kind = copy._kind
         self._subject_id = copy._subject_id
         self._width = copy._width
         self._height = copy._height
         self._pixels = copy._pixels   # shallow copy — caller owns lifetime
 
-    fn kind(self) -> Int:
+    def kind(self) -> Int:
         return self._kind
 
-    fn subject_id(self) -> Int:
+    def subject_id(self) -> Int:
         return self._subject_id
 
-    fn width(self) -> Int:
+    def width(self) -> Int:
         return self._width
 
-    fn height(self) -> Int:
+    def height(self) -> Int:
         return self._height
 
-    fn pixels(self) -> FloatStorage:
+    def pixels(self) -> FloatStorage:
         return self._pixels
 
 
 struct ImageEncoder:
-    fn __init__(out self):
+    def __init__(out self):
         pass
 
-    fn __copyinit__(out self, read copy: Self):
+    def __init__(out self, *, copy: Self):
         pass
 
-    fn token_count(self, width: Int, height: Int) -> Int:
+    def token_count(self, width: Int, height: Int) -> Int:
         # 1 metadata token + one token per pixel (raw-pixel scanline).
         return 1 + width * height
 
-    fn encode(
+    def encode(
         self,
         width: Int, height: Int, pixels: FloatStorage,
         output_storage: FloatStorage,

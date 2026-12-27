@@ -1,8 +1,6 @@
 """Mojo TestSuite for halt head + text decoder (M3c)."""
 
-from std.algorithm.functional import IndexList
 from std.math import isnan, isinf
-from std.memory import alloc
 from std.random import seed
 from std.testing import TestSuite, assert_true
 
@@ -10,10 +8,6 @@ from src.tensor import (
     Float1D,
     Float2D,
     FloatStorage,
-    Runtime1D,
-    Runtime2D,
-    Layout1D,
-    Layout2D,
     _allocate_zeros,
     _as_1d,
     _as_2d,

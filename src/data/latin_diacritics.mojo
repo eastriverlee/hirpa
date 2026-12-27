@@ -22,7 +22,7 @@ language-specific slot-filling modules later.
 from src.data.tokenizer import _decode_utf8_codepoint
 
 
-fn strip_diacritic_codepoint(codepoint: Int) raises -> String:
+def strip_diacritic_codepoint(codepoint: Int) raises -> String:
     # Latin-1 Supplement — lowercase
     if codepoint >= 0x00E0 and codepoint <= 0x00E5:
         return String("a")
@@ -77,7 +77,7 @@ fn strip_diacritic_codepoint(codepoint: Int) raises -> String:
     return String(chr(codepoint))
 
 
-fn has_diacritic(codepoint: Int) -> Bool:
+def has_diacritic(codepoint: Int) -> Bool:
     # Recognized: Latin-1 Supplement letters (U+00C0..U+00FF minus ×, ÷)
     # plus Œ/œ/Ÿ.
     if codepoint >= 0x00C0 and codepoint <= 0x00FF:
@@ -87,7 +87,7 @@ fn has_diacritic(codepoint: Int) -> Bool:
     return False
 
 
-fn strip_diacritics(text: String) raises -> String:
+def strip_diacritics(text: String) raises -> String:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -99,7 +99,7 @@ fn strip_diacritics(text: String) raises -> String:
     return result^
 
 
-fn count_diacritics(text: String) raises -> Int:
+def count_diacritics(text: String) raises -> Int:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0

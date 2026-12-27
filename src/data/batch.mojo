@@ -21,7 +21,7 @@ struct TokenizedExample(Copyable, Movable):
     var question_token_ids: List[Int]
     var answer_token_ids: List[Int]
 
-    fn __init__(
+    def __init__(
         out self,
         var question_token_ids: List[Int],
         var answer_token_ids: List[Int],
@@ -30,7 +30,7 @@ struct TokenizedExample(Copyable, Movable):
         self.answer_token_ids = answer_token_ids^
 
 
-fn tokenize_verifiable_example(
+def tokenize_verifiable_example(
     tokenizer: GraphemeTokenizer,
     example: VerifiableExample,
 ) raises -> TokenizedExample:
@@ -41,7 +41,7 @@ fn tokenize_verifiable_example(
     return TokenizedExample(question_token_ids^, answer_token_ids^)
 
 
-fn register_example_codepoints(
+def register_example_codepoints(
     mut tokenizer: GraphemeTokenizer,
     example: VerifiableExample,
 ) raises:
@@ -49,7 +49,7 @@ fn register_example_codepoints(
     tokenizer.build_from_text(example.answer)
 
 
-fn build_tokenized_batch(
+def build_tokenized_batch(
     mut tokenizer: GraphemeTokenizer,
     word_bank: List[String],
     example_count: Int,

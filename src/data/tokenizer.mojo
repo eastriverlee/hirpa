@@ -30,12 +30,12 @@ struct CodepointDecoded(Copyable, Movable):
     var codepoint: Int
     var byte_length: Int
 
-    fn __init__(out self, codepoint: Int, byte_length: Int):
+    def __init__(out self, codepoint: Int, byte_length: Int):
         self.codepoint = codepoint
         self.byte_length = byte_length
 
 
-fn _decode_utf8_codepoint(text: String, offset: Int) -> CodepointDecoded:
+def _decode_utf8_codepoint(text: String, offset: Int) -> CodepointDecoded:
     var bytes = text.as_bytes()
     var first = Int(bytes[offset])
     if first < 0x80:
@@ -69,14 +69,14 @@ struct GraphemeTokenizer:
     var _codepoint_to_token: Dict[Int, Int]
     var _token_to_codepoint: List[Int]
 
-    fn __init__(out self):
+    def __init__(out self):
         self._codepoint_to_token = Dict[Int, Int]()
         self._token_to_codepoint = List[Int]()
 
-    fn vocab_size(self) -> Int:
+    def vocab_size(self) -> Int:
         return NonAsciiIDStart + len(self._token_to_codepoint)
 
-    fn register(mut self, codepoint: Int) raises -> Int:
+    def register(mut self, codepoint: Int) raises -> Int:
         if codepoint < 128:
             return codepoint
         if codepoint in self._codepoint_to_token:
@@ -86,7 +86,7 @@ struct GraphemeTokenizer:
         self._token_to_codepoint.append(codepoint)
         return assigned_id
 
-    fn build_from_text(mut self, text: String) raises:
+    def build_from_text(mut self, text: String) raises:
         var bytes = text.as_bytes()
         var total_bytes = len(bytes)
         var offset = 0
@@ -95,7 +95,7 @@ struct GraphemeTokenizer:
             _ = self.register(decoded.codepoint)
             offset += decoded.byte_length
 
-    fn token_count(self, text: String) -> Int:
+    def token_count(self, text: String) -> Int:
         var bytes = text.as_bytes()
         var total_bytes = len(bytes)
         var offset = 0
@@ -106,7 +106,7 @@ struct GraphemeTokenizer:
             token_count += 1
         return token_count
 
-    fn encode(self, text: String, mut output: List[Int]) raises:
+    def encode(self, text: String, mut output: List[Int]) raises:
         var bytes = text.as_bytes()
         var total_bytes = len(bytes)
         var offset = 0
@@ -116,14 +116,14 @@ struct GraphemeTokenizer:
             output.append(token_id)
             offset += decoded.byte_length
 
-    fn _lookup_token(self, codepoint: Int) raises -> Int:
+    def _lookup_token(self, codepoint: Int) raises -> Int:
         if codepoint < 128:
             return codepoint
         if codepoint in self._codepoint_to_token:
             return self._codepoint_to_token[codepoint]
         return TokenUNK
 
-    fn codepoint_for_token(self, token_id: Int) raises -> Int:
+    def codepoint_for_token(self, token_id: Int) raises -> Int:
         if token_id < 128:
             return token_id
         if token_id < NonAsciiIDStart:

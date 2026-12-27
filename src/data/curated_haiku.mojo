@@ -40,7 +40,7 @@ struct CuratedHaiku(Copyable, Movable):
     var line3_morae: Int
     var author: String
 
-    fn __init__(
+    def __init__(
         out self,
         var full_text: String,
         var line1: String,
@@ -66,20 +66,20 @@ struct CuratedHaiku(Copyable, Movable):
         self.line3_morae = line3_morae
         self.author = author^
 
-    fn __moveinit__(out self, deinit take: Self):
-        self.full_text = take.full_text^
-        self.line1 = take.line1^
-        self.line2 = take.line2^
-        self.line3 = take.line3^
-        self.line1_furigana = take.line1_furigana^
-        self.line2_furigana = take.line2_furigana^
-        self.line3_furigana = take.line3_furigana^
-        self.line1_morae = take.line1_morae
-        self.line2_morae = take.line2_morae
-        self.line3_morae = take.line3_morae
-        self.author = take.author^
+    def __init__(out self, *, deinit move: Self):
+        self.full_text = move.full_text^
+        self.line1 = move.line1^
+        self.line2 = move.line2^
+        self.line3 = move.line3^
+        self.line1_furigana = move.line1_furigana^
+        self.line2_furigana = move.line2_furigana^
+        self.line3_furigana = move.line3_furigana^
+        self.line1_morae = move.line1_morae
+        self.line2_morae = move.line2_morae
+        self.line3_morae = move.line3_morae
+        self.author = move.author^
 
-    fn __copyinit__(out self, read copy: Self):
+    def __init__(out self, *, copy: Self):
         self.full_text = String(copy.full_text)
         self.line1 = String(copy.line1)
         self.line2 = String(copy.line2)
@@ -92,14 +92,14 @@ struct CuratedHaiku(Copyable, Movable):
         self.line3_morae = copy.line3_morae
         self.author = String(copy.author)
 
-    fn full_furigana(self) -> String:
+    def full_furigana(self) -> String:
         return (
             String(self.line1_furigana) + String("\n")
             + String(self.line2_furigana) + String("\n")
             + String(self.line3_furigana)
         )
 
-    fn is_traditional_five_seven_five(self) -> Bool:
+    def is_traditional_five_seven_five(self) -> Bool:
         return (
             self.line1_morae == 5
             and self.line2_morae == 7
@@ -107,7 +107,7 @@ struct CuratedHaiku(Copyable, Movable):
         )
 
 
-fn default_public_domain_haiku_bank() -> List[CuratedHaiku]:
+def default_public_domain_haiku_bank() -> List[CuratedHaiku]:
     var bank = List[CuratedHaiku]()
 
     bank.append(CuratedHaiku(
