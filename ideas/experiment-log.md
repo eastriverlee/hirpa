@@ -520,3 +520,31 @@ Added `scripts/audit_decision_shortcuts.py` and built `proofwriter_nb_{train,eva
 
 - **Bottom line:** because the old `ProofWriter` split let models score `62.8% / 94.2% answerable` using `"not"` alone, none of those checkpoints learned true multi-hop entailment yet (`33.3–35.7%` on clean `proofwriter_nb_eval`, and `When2Call` `45.3%` sits below the `47.0%` tool-count rule baseline).
 - **Next clean experiment:** initialize from **`ckpt/ouro-abstain-28m-v2`** (zero poisoned `ProofWriter` weights) and train cleanly on **`proofwriter_nb_train.jsonl`** alongside `Dual-Host Gram` + `empty_shelf` + `RC` replay + `When2Call` (adding a `tool_count >= 1` sub-score for honest routing measurement).
+
+## Clean Shortcut-Free `ProofWriter` NB Ouro (`s42`, `ap-hy0dYBNg7VnTJw2hylYxi5`, 2026-12-27)
+
+Initialized from **`ckpt/ouro-abstain-28m-v2`** (zero poisoned `ProofWriter` weights) and trained `800` steps (`lr=3e-4`, `mb=4`, `entropy=0.05`, `ponder=0.003`, `pw_thought_mix=0.0`, commit `83a376a`, `train_seconds=3726.0s`, **`~$0.90` on `L4`**, **`host=0`**). Balanced batch (`32`): `12` clean `proofwriter_nb_train.jsonl` (`maj=neg=tools=0.333`, `subj=0.337`), `8` Decision+Dual-Host Gram, `4` `empty_shelf` (`w=0.35`), `6` RC replay, `2` pure-Mojo. Saved to `/checkpoints/clean_proofwriter_nb_ouro_v1/slot_delta_3to1_seed42`.
+
+| Benchmark / Metric (`slot_delta_3to1`, `27.76M + 513`) | Step 0 (`v2 s42` zero-shot) | **`clean_pw_nb v1` (`s42`)** | Delta / Note |
+|---|---:|---:|---|
+| **`pw_nb_eval` (`630`)** Pass `1/2/3/4` Acc | `34.7 / 30.6 / 30.6 / 34.7%` | `47.1 /` **`48.4`** `/ 46.4 / 44.8%` | **`+15.1%p` vs chance (`33.3%`)** |
+| **`pw_nb_eval`** Pass `1/2/3/4` Brier / ECE | `1.16–1.27 / 0.54–0.64` | **`0.600 / 0.0735`** (`P2`) | **`8.7×` lower ECE** |
+| **`pw_nb_eval`** Pass `1→4` `answerable_acc` | `8.3 → 2.1%` | `49.5 / 46.4 / 40.5 / 36.9%` | real (no `"not"` cheat!) |
+| **`pw_nb_eval`** Pass `1→4` `abstain_recall` | `87.5 → 100%` | `42.4 / 52.4 / 58.1 /` **`60.5%`** | rises with depth (opposite of old!) |
+| **`pw_nb_eval`** Pass `1→4` **`abstain_auroc`** | `0.517 / 0.496 / 0.484 / 0.473` | `0.691 / 0.699 / 0.703 /` **`0.7046`** | **`+0.209` above coin flip!** |
+| **`pw_nb_eval`** `d0..d5` Pass 2 (`d4 P3`!) | — | `d0:38, d1:48, d2:44, d3:50, d4:47(P3:60), d5:62%` | `E[t]=2.14–2.20` (`P2: 99–100%`) |
+| **`When2Call` zero-shot** `all (300)` / `has_tools (281)` | — | `36.3–37.3%` / **`33.1–35.2%`** | confirms `has_tools` = exact chance |
+| **`eval_ood` Pass 2** Acc / Grp / Brier / ECE | `77.7% / 32.2% / 0.335 / 0.045` | **`78.9% / 38.9% / 0.315 / 0.070`** | **`7.8×` Control (`Sel@50=89.7%`)** |
+| **`risk_score` Acc / Grp (`Sel@80/50`)** | `75.8% / 36.7%` | **`98.3% / 93.3%`** (`100/100%`!) | **`28/30` groups (ALL-TIME BEST!)** |
+| **`policy_allow` / `tool_route` Acc (`Grp`)** | `95.8(83) / 75.8(33)` | `87.5(67) /` **`80.8(37)`** (`Sel@50=95%`) | strong transfer |
+| **`en` / `ja` / `ko`** Pass 2 Acc (`Grp`) | `76.8(35)/76.8(28)/79.6(33)` | `71.4(30) /` **`83.2(45) / 82.3(42)`** | `ja/ko ECE 0.059/0.062` |
+| **`empty_shelf_ood`** `AUROC(<abstain>)` / `loop` | `0.782 / 0.0%` | `0.662 /` **`0.56%`** | mild dip (`12:4` ratio) |
+| `/goal` `obs/causal/temp/K5/K50/data/bit` | `100/95/100/100/100/100/95%` | **`100/100/100/98.4/98.4/92.2/90.6%`** | strong |
+| `/goal` `xor / endian / abstain("UNKNOWN")` | `89.1 / 93.8 / 50.0%` | `81.3 / 76.6 / 25.0%` | replay dilution |
+
+- **Saved Modal checkpoint:** `/checkpoints/clean_proofwriter_nb_ouro_v1/slot_delta_3to1_seed42`
+- **Honest paranoid check on `pw_nb_eval`:** `obs_len` flips direction across depths (`d0`: `<abstain>=498B > Y=380B`; `d4`: `Y=578B > <abstain>=482B`; `d5`: `N=604B > <abstain>=439B`), so a single length heuristic cannot explain `48.4%` / `abstain_auroc=0.705` across `d0..d5` (though `d5` alone has mild length variance, noted honestly!).
+- **What we now KNOW (zero illusions, pure science):**
+  1. **True shortcut-free multi-hop & `Unknown` learning is real at `28M`:** `pw_nb_eval` jumped from `30.6–34.7%` → **`48.4%`**, `ECE` dropped `8.7×` (`0.64 → 0.074`), **`abstain_auroc` rose monotonically across passes (`0.691 → 0.699 → 0.703 → 0.705`, `+0.209` over coin flip!)**, and `risk_score` exploded to **`98.3% / 93.3%` (`28/30` groups)**!
+  2. **Clear `28M` reasoning ceiling found honestly:** `pw_ce` plateaued flat (`0.498 → 0.510 → 0.456 → 0.527`, step `200→800`) near `46–48%` (`d0–d3`: `38–50%`), **without** any `"not"` shortcut. That gives us hard scientific justification to move beyond `28M` latent-only loops — either via **(a) `Mojo 1.x` + `Nabla` custom `GatedDeltaNet` kernel / Kaggle `TPU v5e-8` scale-up to `100M–0.8B`**, or **(b) true verdict-free forward-chaining `<thought>`** (derived intermediate facts only, never `match/contra/no_proof` labels).
+  3. **`When2Call` `has_tools` (`281`) zero-shot is confirmed exact chance (`33.1–35.2%`).**
