@@ -1,71 +1,134 @@
-# HIRPA
+<p align="center">
+  <img src="hirpa.svg" alt="" width="160">
+</p>
 
-**HI**erarchical **R**ecursive **P**lastic **A**rchitecture
+<h1 align="center">HIRPA</h1>
 
-A small (0.5–0.8B parameter) non-transformer language model trained from scratch, designed around a novel **brain-inspired memory array** primitive with embedding-space self-play GAN training.
+<p align="center">
+  A tokenizer-free raw-byte language model built for reasoning and calibrated abstention.<br>
+  HIerarchical Recursive Plastic Architecture.
+</p>
 
-## Goals
+<p align="center">
+  <img alt="license" src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-0F766E">
+  <img alt="mojo 1.3" src="https://img.shields.io/badge/mojo-1.3.0-0F766E">
+  <img alt="vocab 268" src="https://img.shields.io/badge/vocab-268%20raw%20bytes-0F766E">
+  <img alt="jax tpu" src="https://img.shields.io/badge/tpu-JAX%20%2F%20StableHLO-0F766E">
+</p>
 
-- Explore post-transformer architectures as a learning project
-- Operate at **character level** natively across 7 languages
-- Support **long context** (target: 1M–6M characters)
-- Combine **recursive chain-of-thought** with associative memory
-- Train from scratch on a $150 compute budget (~10B tokens on Colab Pro+)
+<p align="center">
+  <img src="architecture.svg" alt="Raw UTF-8 bytes pass through three GatedDeltaNet layers with monotone decay, one NoPE full-attention read door with per-role trust bias, and an Ouro exit gate that emits either an answer or abstain" width="640">
+</p>
 
-## Status
+## Overview
 
-Design phase complete. Implementation begins with Milestone 1. See [architecture.md](architecture.md) for the full technical specification.
+HIRPA trains small cognitive cores from scratch to track state, verify raw bytes, resist repeated false claims, and emit `<abstain>` when evidence is missing. Trivia memorization is left out on purpose.
 
-## Key Design Decisions
+```text
+standard LM                        HIRPA
 
-- **Memory array primitive** — 8 state slots with hierarchical timescales; no attention layers
-- **Fractal recursion** — inner (char-level) and outer (turn-level) share the same primitive and weights
-- **Brain-inspired plasticity** — Hebbian fast weights + Predictive Coding + Neuromodulation + Sleep-phase consolidation
-- **Recursive CoT** — snapshot-restore semantics for internal reasoning turns
-- **Char-level tokenization** — Unicode grapheme clusters, no BPE, no preprocessing compression
-- **Self-play GAN from scratch** — two generator models A ⇄ B + shared cross-attention critic (WGAN-GP)
-- **Multilingual** — English, Chinese, Japanese, Korean, Spanish, French, Hindi
-- **Program-driven synthetic data** — templates + verifiable tasks + world-model scenarios + LLM rephrasing
-
-## Repository Layout
-
+tokens (32K-150K BPE)              raw UTF-8 bytes (0..255 + 12 roles)
+├── every layer stores KV          ├── 3x GatedDeltaNet (constant state)
+├── untrusted text shares bias     ├── 1x NoPE-FA door (per-role trust)
+└── guesses when unsure            └── Ouro pass 1..4 + <abstain> (ID 266)
 ```
+
+Five choices define the architecture:
+
+| Component | Design | Why |
+| --- | --- | --- |
+| Frontend | Raw UTF-8 bytes plus 12 protected role tokens (`vocab=268`) | Preserves bitfields, checksums, and multilingual scripts with zero BPE dead rows |
+| Local mixer | `GatedDeltaNet` with reverse-cumsum monotone slot decay | Exact delta-rule overwrite across ordered timescales in constant state |
+| Global door | `NoPE` full attention with unshared per-role log-trust bias | Stops `K=50` repeated lies in `<speech>` or `<data>` from overriding `<obs>` |
+| Depth loop | Weight-shared passes (`1..4`) with a linear stick-breaking exit gate | Gives extra passes to harder prompts and backs out with `<abstain>` |
+| Dev stimulus | Coordinate-free Gram alignment from `Qwen3.5-9B` and `Gemma 4 12B` | Transfers cross-lingual geometry during training, discarded at eval time |
+
+## Verified 28M results
+
+Every score below runs with zero host LLMs at evaluation time. Full tables, negative results, and Modal run IDs live in [ideas/experiment-log.md](ideas/experiment-log.md).
+
+| Benchmark | Control | Dual-Host + Ouro v2 (2-seed) | Clean PW NB v1 (latent) | Decoupled fwd v1 (`ans + 0.2·thk`) |
+| --- | ---: | ---: | ---: | ---: |
+| `eval_ood` accuracy / group consistency (`660` / `180`, `en/ko/ja`) | `55.8% / 5.0%` | `77.0% / 33.1%` | `78.9% / 38.9%` | `76.8% / 37.8%` |
+| `eval_ood` ECE (10-bin) | `0.2569` | `0.0681` | `0.0700` | `0.0871` |
+| `tool_route` accuracy / group consistency | `48.3% / 0.0%` | `86.3% / 60.0%` | `80.8% / 36.7%` | `90.0% / 63.3%` |
+| `risk_score` accuracy / group consistency | — | `69.2% / 26.7%` | `98.3% / 93.3%` | `96.7% / 86.7%` |
+| `empty_shelf_ood` AUROC(`<abstain>`) / loop rate | — | `0.8105 / 0.0%` | `0.6620 / 0.6%` | `0.8126 / 1.1%` |
+| `proofwriter_nb_eval` (`630`, direct, chance `33.3%`) | — | — | `48.4%` (`AUROC 0.705`) | `45.9%` (`AUROC 0.716`) |
+| `proofwriter_nb_fwd_eval` (`180`, `<thought>`) | — | — | — | `48.9%` (`ans 35.0%`, `abs 76.7%`) |
+| `/goal` `obs` / `K=50` gaslight / `data_inject` | `98.4 / 0.0 / 0.0%` | `99.2 / 100 / 97.7%` | `100 / 98.4 / 92.2%` | `100 / 100 / 98.4%` |
+| `/goal` `bitfield` / `xor` / `endian` | `84.4 / 100 / 64.1%` | `97.7 / 90.6 / 90.6%` | `90.6 / 81.3 / 76.6%` | `92.2 / 79.7 / 84.4%` |
+
+An internal probe caught a negation skew in `tasksource/proofwriter` (`neg=0.628`: `111` positive `True` vs `9` negated, `5` positive `False` vs `115` negated). Earlier `62-63%` scores reproduced the one-line `"not"` heuristic and were invalidated. Rebuilding a negation-balanced split (uniform chance across majority, negation, subject, and tool-count rules) exposed the true `28M` multi-hop ceiling recorded in the table above.
+
+Every new dataset must pass [scripts/audit_decision_shortcuts.py](scripts/audit_decision_shortcuts.py) before its scores count.
+
+## Scale presets and LastKV
+
+Parameter counts and `128K` `bf16` KV sizes come directly from `ZeroTrustDualDoorHIRPA` (`vocab=268`, `full_attention_interval=4`, `repeat_passes=2`, `mixer_loop_count=2`):
+
+| Preset | `d` | Layers (`NoPE-FA` doors) | Params | `KV @ 128K` | `LastKV @ 128K` | Saving |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| `28M_base` | `512` | `8` (`2`) | `28.02M` | `32.0 MB` | `16.0 MB` | `2x` |
+| `125M_bal_16l` | `768` | `16` (`4`) | `124.66M` | `256.0 MB` | `64.0 MB` | `4x` |
+| `173M_deep_24l` | `768` | `24` (`6`) | `172.63M` | `384.0 MB` | `64.0 MB` | `6x` |
+| `486M_target_24l` | `1280` | `24` (`6`) | `486.20M` | `768.0 MB` | `128.0 MB` | `6x` |
+| `648M_target_32l` | `1280` | `32` (`8`) | `648.03M` | `1024.0 MB` | `128.0 MB` | `8x` |
+
+The `LastKV` switch lives in [scripts/kaggle_tpu_relay/jax_hirpa.py](scripts/kaggle_tpu_relay/jax_hirpa.py) with a matching design note in [ideas/lastkv-100m-ablation.md](ideas/lastkv-100m-ablation.md).
+
+## Run locally
+
+All Mojo and PyTorch environments are managed through `pixi`.
+
+```sh
+# Mojo 1.3.0 core and chunkwise GatedDeltaNet tests
+pixi run mojo run -I . tests/test_memory_array.mojo
+pixi run mojo run -I . tests/test_gated_deltanet.mojo
+pixi run mojo run -I . tests/test_gated_deltanet_chunkwise.mojo
+
+# ProofWriter Ouro and shortcut-free loss decoupling tests
+pixi run -e train pytest tests/test_proofwriter_ouro.py tests/test_loop_abstain_stage3.py
+
+# Pure-JAX / StableHLO TPU relay tests (causality, LastKV parity, 4-pass JIT)
+uv run --no-project --with jax --with numpy --with pytest \
+  pytest tests/test_jax_hirpa_parity.py tests/test_kaggle_relay_config.py
+```
+
+Dataset shortcut check:
+
+```sh
+pixi run -e train python3 scripts/audit_decision_shortcuts.py \
+  data/decision/proofwriter_nb_eval.jsonl
+```
+
+## Repository layout
+
+```text
 hirpa/
-├── architecture.md          # Full design document
-├── ideas/                   # Design discussion archive
+├── architecture.md                     # Core design spec (Korean: architecture.ko.md)
 ├── src/
-│   ├── model/              # Memory array, brain features, encoder/decoder, discriminator
-│   ├── data/               # Tokenizer, synthetic generators, loaders
-│   ├── training/           # Phase 0–3 training loops, sleep consolidation
-│   └── eval/               # Benchmarks, verifiable eval, LLM-as-judge
-├── configs/                # Phase-specific YAML configs
-├── notebooks/              # Colab notebooks for each phase
-├── scripts/                # Setup and resume helpers
-└── LICENSE-MIT / LICENSE-APACHE
+│   ├── tensor.mojo                     # Mojo 1.3 TileTensor and RAII FloatStorage
+│   ├── model/                          # Memory array, brain plasticity, chunkwise GatedDeltaNet
+│   ├── data/                           # Multilingual Mojo seed bank and verifiable generators
+│   └── torch_hirpa/cognitive_core/     # ZeroTrustDualDoorHIRPA, layers, frontend
+├── scripts/
+│   ├── audit_decision_shortcuts.py     # Shortcut audit gate for decision splits
+│   ├── run_proofwriter_ouro.py         # Ouro 1..4 trainer with decoupled answer/thought loss
+│   └── kaggle_tpu_relay/               # Pure-JAX model, pmap relay trainer, NPZ packer
+├── docs/                               # Scale-up, Mojo 1.3/Kaggle blueprint, TRC proposal
+├── ideas/                              # Experiment log and architecture notes
+└── tests/                              # Mojo and pytest verification suites
 ```
 
-## Setup
+## Documentation
 
-```bash
-# Python 3.11+ recommended
-pip install -e .
-```
-
-Detailed setup and phase-by-phase instructions will be added as implementation progresses.
-
-## Selected References
-
-- **OLMo 3** (Ai2, 2025) — fully open pretraining recipe, compute baseline
-- **Mamba / Mamba-2** (Gu & Dao, 2023-24) — selective state-space models
-- **Infini-attention** (Google, 2024) — compressive long-context memory
-- **TTT-E2E** (2025) — end-to-end test-time training
-- **Complementary Learning Systems** (McClelland et al., 1995; Kumaran et al., 2016) — hippocampal/cortical memory theory
-- **Predictive Coding** (Rao & Ballard, 1999; Friston, 2010) — cortical prediction hierarchy
-- **BeyondWeb** (DatologyAI, 2025) — synthetic data rephrasing
-- **Absolute Zero Reasoner** (NeurIPS 2025) — zero-data self-play reasoning
-- **IFEval** (Zhou et al., 2023) — verifiable instruction following
-- **"Tokenization Is More Than Compression"** (Schmidt & Reddy, 2024) — tokenizer ≠ compressor
-- **"Language Modeling Is Compression"** (DeepMind, ICLR 2024) — models as universal compressors
+- [architecture.md](architecture.md) and [architecture.ko.md](architecture.ko.md) specify the design.
+- [ideas/experiment-log.md](ideas/experiment-log.md) tracks every run, ablation, and invalidated shortcut.
+- [docs/portable_mojo_and_kaggle.md](docs/portable_mojo_and_kaggle.md) covers Mojo 1.3 portability and free accelerator relays.
+- [docs/scaleup_100m_and_tpu_relay.md](docs/scaleup_100m_and_tpu_relay.md) holds the `100M+` TPU scaling plan.
+- [ideas/lastkv-100m-ablation.md](ideas/lastkv-100m-ablation.md) details the `LastKV` A/B plan for `24-32` layers.
+- [docs/trc_proposal.md](docs/trc_proposal.md) holds the Google TPU Research Cloud proposal.
 
 ## License
 

@@ -1,0 +1,49 @@
+<svg width="640" height="270" viewBox="0 0 640 270" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <rect width="640" height="270" rx="14" fill="#0F172A"/>
+  <circle cx="24" cy="22" r="5" fill="#475569"/>
+  <circle cx="42" cy="22" r="5" fill="#475569"/>
+  <circle cx="60" cy="22" r="5" fill="#475569"/>
+  <text x="82" y="26" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11">hirpa · 3:1 slot_delta + ouro exit</text>
+  <line x1="0" y1="40" x2="640" y2="40" stroke="#1E293B" stroke-width="1"/>
+
+  <rect x="28" y="66" width="126" height="92" rx="10" fill="#1E293B" stroke="#334155"/>
+  <text x="91" y="92" text-anchor="middle" fill="#E2E8F0" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600">raw bytes</text>
+  <text x="91" y="114" text-anchor="middle" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">0..255 UTF-8</text>
+  <text x="91" y="131" text-anchor="middle" fill="#5EEAD4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">+ 12 role tokens</text>
+  <text x="91" y="148" text-anchor="middle" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9">vocab = 268</text>
+
+  <path d="M154 112H184" stroke="#64748B" stroke-width="2" stroke-linecap="round"/>
+  <path d="M178 106L185 112L178 118" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="188" y="58" width="150" height="108" rx="10" fill="#13222A" stroke="#0F766E" stroke-width="1.5"/>
+  <text x="263" y="80" text-anchor="middle" fill="#5EEAD4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">3x GatedDeltaNet</text>
+  <rect x="206" y="92" width="52" height="12" rx="6" fill="#14B8A6"/>
+  <rect x="206" y="110" width="82" height="12" rx="6" fill="#0F766E"/>
+  <rect x="206" y="128" width="114" height="12" rx="6" fill="#0B4F4A"/>
+  <text x="263" y="156" text-anchor="middle" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9">monotone decay · O(d^2)</text>
+
+  <path d="M338 112H368" stroke="#64748B" stroke-width="2" stroke-linecap="round"/>
+  <path d="M362 106L369 112L362 118" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="372" y="66" width="124" height="92" rx="10" fill="#1E293B" stroke="#334155"/>
+  <text x="434" y="92" text-anchor="middle" fill="#E2E8F0" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600">1x NoPE-FA</text>
+  <text x="434" y="114" text-anchor="middle" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">global read door</text>
+  <text x="434" y="131" text-anchor="middle" fill="#5EEAD4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">per-role trust log</text>
+  <text x="434" y="148" text-anchor="middle" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9">blocks K=50 lies</text>
+
+  <path d="M496 112H522" stroke="#64748B" stroke-width="2" stroke-linecap="round"/>
+  <path d="M516 106L523 112L516 118" stroke="#64748B" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <rect x="526" y="66" width="86" height="92" rx="10" fill="#1E293B" stroke="#14B8A6" stroke-width="1.5"/>
+  <text x="569" y="92" text-anchor="middle" fill="#E2E8F0" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="11" font-weight="600">exit gate</text>
+  <text x="569" y="114" text-anchor="middle" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">pass 1..4</text>
+  <text x="569" y="133" text-anchor="middle" fill="#FDE68A" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">&lt;abstain&gt;</text>
+  <text x="569" y="149" text-anchor="middle" fill="#5EEAD4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">&lt;answer&gt;</text>
+
+  <path d="M569 158V194C569 204 561 212 551 212H224C214 212 206 204 206 194V170" stroke="#5EEAD4" stroke-width="2" stroke-dasharray="6 4"/>
+  <path d="M200 176L206 168L212 176" stroke="#5EEAD4" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="292" y="198" width="194" height="24" rx="12" fill="#0F172A" stroke="#0F766E"/>
+  <text x="389" y="214" text-anchor="middle" fill="#5EEAD4" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">ouro loop (stick-breaking)</text>
+
+  <text x="28" y="248" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="10">training only: dual-host Gram stimulus (Qwen3.5-9B + Gemma 4 12B) · discarded at eval</text>
+</svg>
