@@ -142,14 +142,7 @@ def _train_accum_step(
     chunks: list[list[TokenizedTaskExample]] = []
     index = 0
     while index < len(ordered):
-        first_len = len(ordered[index].prompt_ids) + len(ordered[index].target_ids)
-        step_size = len(ordered) if first_len <= 288 else (micro_batch_size if first_len <= 448 else 6)
-        candidate = ordered[index : index + step_size]
-        max_len = max(len(ex.prompt_ids) + len(ex.target_ids) for ex in candidate)
-        if max_len > 448 and len(candidate) > 6:
-            candidate = ordered[index : index + 6]
-        elif max_len > 288 and len(candidate) > micro_batch_size:
-            candidate = ordered[index : index + micro_batch_size]
+        candidate = ordered[index : index + max(1, micro_batch_size)]
         chunks.append(candidate)
         index += len(candidate)
 
