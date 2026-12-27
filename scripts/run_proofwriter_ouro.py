@@ -46,6 +46,7 @@ from scripts.run_loop_abstain_stage3 import (
     compute_ouro_example_loss,
     evaluate_loop_suite,
     forward_loop_passes,
+    split_thought_and_answer_masks,
 )
 from scripts.run_loop_pilot import _eval_rc_gates
 from src.torch_hirpa.cognitive_core.checkpoint import save_cognitive_checkpoint
@@ -308,7 +309,9 @@ def _train_step(
     micro_batch_size: int,
     min_length: int,
     use_bf16: bool,
-) -> tuple[float, float, float, float, float, float, float]:
+    pw_thought_loss_weight: float | None = None,
+    record_split_ce: bool = False,
+) -> tuple[float, float, float, float, float, float, float, float, float]:
     optimizer.zero_grad(set_to_none=True)
     if proofwriter_examples and isinstance(proofwriter_examples[0], list):
         pw_chunks: list[list[TokenizedTaskExample]] = list(proofwriter_examples)
@@ -329,6 +332,9 @@ def _train_step(
     exit_pass_accum = 0.0
     geom_accum = 0.0
     contrast_accum = 0.0
+    pw_answer_ce_accum = 0.0
+    pw_thought_ce_accum = 0.0
+    pw_thought_row_count = 0
     pass_indices = torch.arange(1, max_passes + 1, dtype=torch.float32, device=device)
 
     for chunk in pw_chunks:
@@ -345,7 +351,33 @@ def _train_step(
                 loss_mask,
                 entropy_weight,
                 ponder_cost_weight=ponder_cost_weight,
+                thought_loss_weight=pw_thought_loss_weight,
             )
+        if record_split_ce:
+            with torch.no_grad():
+                answer_mask, thought_mask = split_thought_and_answer_masks(target_ids, loss_mask)
+                pass2_logits = pass_logits[min(1, max_passes - 1)].float()
+                per_token = F.cross_entropy(
+                    pass2_logits.reshape(-1, pass2_logits.shape[-1]),
+                    target_ids.reshape(-1),
+                    reduction="none",
+                ).view_as(target_ids)
+                answer_mask_float = answer_mask.float()
+                answer_ce_value = (
+                    (per_token * answer_mask_float).sum(dim=1)
+                    / answer_mask_float.sum(dim=1).clamp_min(1.0)
+                ).mean()
+                pw_answer_ce_accum += float(answer_ce_value.item()) * scale
+                thought_mask_float = thought_mask.float()
+                thought_counts = thought_mask_float.sum(dim=1)
+                active_rows = thought_counts > 0.0
+                if bool(active_rows.any().item()):
+                    thought_values = (
+                        (per_token[active_rows] * thought_mask_float[active_rows]).sum(dim=1)
+                        / thought_counts[active_rows]
+                    )
+                    pw_thought_ce_accum += float(thought_values.sum().item())
+                    pw_thought_row_count += int(active_rows.sum().item())
         mask_float = loss_mask.float()
         q_mean = (exit_probs.detach() * mask_float.unsqueeze(-1)).sum(dim=1) / mask_float.sum(
             dim=1, keepdim=True
@@ -450,6 +482,8 @@ def _train_step(
         exit_pass_accum,
         geom_accum,
         contrast_accum,
+        pw_answer_ce_accum,
+        pw_thought_ce_accum / max(1, pw_thought_row_count),
     )
 
 
@@ -490,6 +524,7 @@ def run_proofwriter_ouro(
     seed: int,
     checkpoint_dir: str,
     device: torch.device,
+    pw_thought_loss_weight: float | None = None,
 ) -> dict[str, object]:
     torch.manual_seed(seed)
     rng = random.Random(seed)
@@ -658,7 +693,18 @@ def run_proofwriter_ouro(
             _sample_balanced_by_lang(mojo_by_lang, mojo_langs, rng) for _ in range(mojo_count)
         )
 
-        pw_ce, dec_ce, emp_ce, ent_val, mean_pass, geom_val, ctr_val = _train_step(
+        is_log_step = (step_index + 1) % 200 == 0 or (step_index + 1) == steps
+        (
+            pw_ce,
+            dec_ce,
+            emp_ce,
+            ent_val,
+            mean_pass,
+            geom_val,
+            ctr_val,
+            pw_answer_ce,
+            pw_thought_ce,
+        ) = _train_step(
             model,
             exit_gate,
             optimizer,
@@ -680,8 +726,10 @@ def run_proofwriter_ouro(
             micro_batch_size,
             min_length,
             use_bf16,
+            pw_thought_loss_weight=pw_thought_loss_weight,
+            record_split_ce=is_log_step,
         )
-        if (step_index + 1) % 200 == 0 or (step_index + 1) == steps:
+        if is_log_step:
             quick_report = evaluate_proofwriter_by_depth(
                 model, exit_gate, tokenizer, quick_pw, max_passes, device
             )
@@ -695,6 +743,8 @@ def run_proofwriter_ouro(
                 {
                     "step": step_index + 1,
                     "pw_ce": round(pw_ce, 4),
+                    "pw_ans_ce": round(pw_answer_ce, 4),
+                    "pw_thk_ce": round(pw_thought_ce, 4),
                     "dec_ce": round(dec_ce, 4),
                     "emp_ce": round(emp_ce, 4),
                     "geom": round(geom_val, 4),
@@ -707,7 +757,8 @@ def run_proofwriter_ouro(
                 }
             )
             print(
-                f"[pw-ouro] step={step_index+1}/{steps} pw_ce={pw_ce:.4f} dec_ce={dec_ce:.4f} "
+                f"[pw-ouro] step={step_index+1}/{steps} pw_ce={pw_ce:.4f} "
+                f"ans_ce={pw_answer_ce:.4f} thk_ce={pw_thought_ce:.4f} dec_ce={dec_ce:.4f} "
                 f"emp_ce={emp_ce:.4f} geom={geom_val:.4f} ctr={ctr_val:.4f} "
                 f"H_exit={ent_val:.3f} E_pass={mean_pass:.2f} pass_acc={pass_accs} "
                 f"abs_auc={pass_aurocs} exits={depth_exits} elapsed={time.monotonic()-start_time:.1f}s",
@@ -751,7 +802,14 @@ def run_proofwriter_ouro(
                 "unified_ouro_v1"
                 if (active_w2c_count > 0 and empty_roles and stimulus_banks)
                 else (
-                    "clean_proofwriter_nb_ouro_v1"
+                    "clean_proofwriter_nb_fwd_decoupled_v1"
+                    if (
+                        active_w2c_count == 0
+                        and empty_roles
+                        and stimulus_banks
+                        and pw_thought_loss_weight is not None
+                    )
+                    else "clean_proofwriter_nb_ouro_v1"
                     if (active_w2c_count == 0 and empty_roles and stimulus_banks)
                     else (
                         "proofwriter_ouro_v2_ponder_thought"
@@ -772,6 +830,7 @@ def run_proofwriter_ouro(
         "entropy_weight": entropy_weight,
         "ponder_cost_weight": ponder_cost_weight,
         "pw_thought_mix": pw_thought_mix,
+        "pw_thought_loss_weight": pw_thought_loss_weight,
         "w2c_train_per_step": active_w2c_count,
         "empty_weight": empty_weight if empty_roles else 0.0,
         "stimulus_path": stimulus_path,
@@ -816,6 +875,7 @@ def main() -> None:
     parser.add_argument("--entropy-weight", type=float, default=0.05)
     parser.add_argument("--ponder-cost-weight", type=float, default=0.0)
     parser.add_argument("--pw-thought-mix", type=float, default=0.0)
+    parser.add_argument("--pw-thought-loss-weight", type=float, default=-1.0)
     parser.add_argument("--pw-thought-eval-count", type=int, default=120)
     parser.add_argument("--max-thought-tokens", type=int, default=96)
     parser.add_argument("--decision-weight", type=float, default=0.5)
@@ -877,6 +937,9 @@ def main() -> None:
         seed=args.seed,
         checkpoint_dir=args.checkpoint_dir,
         device=device,
+        pw_thought_loss_weight=(
+            args.pw_thought_loss_weight if args.pw_thought_loss_weight >= 0.0 else None
+        ),
     )
     print(json.dumps(row, ensure_ascii=False), flush=True)
 

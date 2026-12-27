@@ -160,6 +160,25 @@ def forward_loop_passes(
     return pass_hiddens, pass_logits, exit_probs
 
 
+def split_thought_and_answer_masks(
+    target_ids: torch.Tensor,
+    loss_mask: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    answer_marker = (target_ids == RoleTokenIDs.ANSWER) & loss_mask
+    has_marker = answer_marker.any(dim=1, keepdim=True)
+    positions = torch.arange(target_ids.shape[1], device=target_ids.device).unsqueeze(0)
+    last_marker_position = torch.where(
+        answer_marker, positions, torch.full_like(positions, -1)
+    ).max(dim=1, keepdim=True).values
+    is_after_marker = positions > last_marker_position
+    candidate_answer = loss_mask & is_after_marker
+    has_answer_after = candidate_answer.any(dim=1, keepdim=True)
+    use_split = has_marker & has_answer_after
+    answer_mask = torch.where(use_split, candidate_answer, loss_mask)
+    thought_mask = torch.where(use_split, loss_mask & ~is_after_marker, torch.zeros_like(loss_mask))
+    return answer_mask, thought_mask
+
+
 def compute_ouro_example_loss(
     pass_logits: list[torch.Tensor],
     exit_probs: torch.Tensor,
@@ -167,20 +186,44 @@ def compute_ouro_example_loss(
     loss_mask: torch.Tensor,
     entropy_weight: float,
     ponder_cost_weight: float = 0.0,
+    thought_loss_weight: float | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     pass_count = len(pass_logits)
-    mask_float = loss_mask.float()
-    token_counts = mask_float.sum(dim=1).clamp_min(1.0)
-    per_pass_ce: list[torch.Tensor] = []
-    for logits in pass_logits:
-        per_token = F.cross_entropy(
-            logits.float().reshape(-1, logits.shape[-1]),
-            target_ids.reshape(-1),
-            reduction="none",
-        ).view_as(target_ids)
-        per_pass_ce.append((per_token * mask_float).sum(dim=1) / token_counts)
+    if thought_loss_weight is not None:
+        answer_mask, thought_mask = split_thought_and_answer_masks(target_ids, loss_mask)
+        answer_mask_float = answer_mask.float()
+        thought_mask_float = thought_mask.float()
+        answer_counts = answer_mask_float.sum(dim=1).clamp_min(1.0)
+        thought_counts = thought_mask_float.sum(dim=1)
+        has_thought = (thought_counts > 0.0).float()
+        thought_denom = thought_counts.clamp_min(1.0)
+        per_pass_ce: list[torch.Tensor] = []
+        for logits in pass_logits:
+            per_token = F.cross_entropy(
+                logits.float().reshape(-1, logits.shape[-1]),
+                target_ids.reshape(-1),
+                reduction="none",
+            ).view_as(target_ids)
+            answer_ce = (per_token * answer_mask_float).sum(dim=1) / answer_counts
+            thought_ce = ((per_token * thought_mask_float).sum(dim=1) / thought_denom) * has_thought
+            per_pass_ce.append(answer_ce + thought_loss_weight * thought_ce)
+        gate_mask_float = answer_mask_float
+        gate_counts = answer_counts
+    else:
+        mask_float = loss_mask.float()
+        token_counts = mask_float.sum(dim=1).clamp_min(1.0)
+        per_pass_ce = []
+        for logits in pass_logits:
+            per_token = F.cross_entropy(
+                logits.float().reshape(-1, logits.shape[-1]),
+                target_ids.reshape(-1),
+                reduction="none",
+            ).view_as(target_ids)
+            per_pass_ce.append((per_token * mask_float).sum(dim=1) / token_counts)
+        gate_mask_float = mask_float
+        gate_counts = token_counts
     stacked_ce = torch.stack(per_pass_ce, dim=-1)
-    q_mean = (exit_probs * mask_float.unsqueeze(-1)).sum(dim=1) / token_counts.unsqueeze(-1)
+    q_mean = (exit_probs * gate_mask_float.unsqueeze(-1)).sum(dim=1) / gate_counts.unsqueeze(-1)
     q_safe = q_mean.clamp_min(1e-6)
     blended_weights = 0.5 * q_safe + (0.5 / float(pass_count))
     task_loss = (blended_weights * stacked_ce).sum(dim=-1).mean()

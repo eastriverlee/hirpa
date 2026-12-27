@@ -10,6 +10,10 @@ from scripts.fetch_public_decision_benchmarks import (
     build_verdict_free_forward_thought,
 )
 from scripts.run_25m_pure_pilot import _build_scaled_arm
+from scripts.run_loop_abstain_stage3 import (
+    compute_ouro_example_loss,
+    split_thought_and_answer_masks,
+)
 from scripts.run_proofwriter_ouro import (
     _sample_proofwriter_contrast_chunks,
     _train_step,
@@ -72,7 +76,7 @@ def test_unified_train_step_with_empty_chunks_and_stimulus() -> None:
     other = [make_example("o0", "<obs>z<speech>q<answer>", "UNKNOWN<EOS>")]
     stimulus_banks = [torch.randn(3, 16), torch.randn(3, 12)]
 
-    pw_ce, dec_ce, emp_ce, ent_val, mean_pass, geom_val, ctr_val = _train_step(
+    pw_ce, dec_ce, emp_ce, ent_val, mean_pass, geom_val, ctr_val, pw_ans_ce, pw_thk_ce = _train_step(
         model,
         exit_gate,
         optimizer,
@@ -94,10 +98,53 @@ def test_unified_train_step_with_empty_chunks_and_stimulus() -> None:
         micro_batch_size=4,
         min_length=0,
         use_bf16=False,
+        pw_thought_loss_weight=0.2,
+        record_split_ce=True,
     )
     assert pw_ce > 0.0 and dec_ce > 0.0 and emp_ce > 0.0
+    assert pw_ans_ce > 0.0 and pw_thk_ce == 0.0
     assert ent_val > 0.0 and 1.0 <= mean_pass <= 4.0
     assert geom_val >= 0.0 and ctr_val >= 0.0
+
+
+def test_split_thought_and_answer_masks_decouples_answer_byte() -> None:
+    tokenizer = ProtectedByteSubwordTokenizer()
+    direct_prompt = tokenizer.encode("<obs>a<speech>a? <answer>")
+    direct_target = tokenizer.encode("Y<EOS>")
+    thought_prompt = tokenizer.encode("<obs>a<speech>a? <thought>")
+    thought_target = tokenizer.encode("@1:Anne is cold.<answer>Y<EOS>")
+
+    def pack(prompt: list[int], target: list[int]) -> tuple[torch.Tensor, torch.Tensor]:
+        seq = prompt + target
+        tgt = torch.tensor([seq[1:]], dtype=torch.long)
+        mask = torch.zeros_like(tgt, dtype=torch.bool)
+        mask[0, len(prompt) - 1 :] = True
+        return tgt, mask
+
+    direct_tgt, direct_mask = pack(direct_prompt, direct_target)
+    d_ans, d_thk = split_thought_and_answer_masks(direct_tgt, direct_mask)
+    assert torch.equal(d_ans, direct_mask)
+    assert int(d_thk.sum().item()) == 0
+
+    thought_tgt, thought_mask = pack(thought_prompt, thought_target)
+    t_ans, t_thk = split_thought_and_answer_masks(thought_tgt, thought_mask)
+    assert int(t_ans.sum().item()) == len(direct_target)
+    assert int(t_thk.sum().item()) == len(thought_target) - len(direct_target)
+    assert torch.equal(t_ans | t_thk, thought_mask)
+    assert int((t_ans & t_thk).sum().item()) == 0
+
+    logits = torch.zeros(1, thought_tgt.shape[1], tokenizer.vocab_size)
+    logits[0, t_ans[0], thought_tgt[0, t_ans[0]]] = 12.0
+    exit_probs = torch.full((1, thought_tgt.shape[1], 4), 0.25)
+    loss_zero, ce_zero, _ = compute_ouro_example_loss(
+        [logits] * 4, exit_probs, thought_tgt, thought_mask, 0.0, thought_loss_weight=0.0
+    )
+    loss_with_thought, ce_with_thought, _ = compute_ouro_example_loss(
+        [logits] * 4, exit_probs, thought_tgt, thought_mask, 0.0, thought_loss_weight=0.2
+    )
+    assert float(ce_zero.item()) < 0.01
+    assert float(ce_with_thought.item()) > 1.0
+    assert float(loss_with_thought.item()) > float(loss_zero.item())
 
 
 def test_build_proofwriter_thought_covers_true_false_and_unknown() -> None:
