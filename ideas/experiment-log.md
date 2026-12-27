@@ -575,3 +575,29 @@ Same `ckpt/ouro-abstain-28m-v2` start and `800`-step recipe as `clean_pw_nb v1`,
   2. **Why `abstain_auroc` genuinely rose `+0.029` (`0.705 → 0.733`) even without `<thought>` at eval:** auditing `proofwriter_nb_fwd_{train,eval}.jsonl` shows `<abstain>` traces start with `@1:` `66.6%` (`train`) / `69.0%` (`eval`) vs `31–37%` for `Y/N`, while `@4:`/`@5:` appears `19–26%` in `Y/N` vs `3–5%` in `<abstain>`. Because direct eval sees NO `<thought>`, auxiliary supervision taught the latent state a real proxy: *"does a deep derived fact target this question?"* (genuine representation gain, not a prompt leak).
   3. **Why greedy `<thought>` scored `37.8%` (`-8.4%p` vs direct):** verbatim English multi-sentence generation at `28M` drifted (`ans 30.8%`), matching the earlier `allProofs` pattern (`48.6%`). Note also that `pw_quick` (`72` items) spiked to `56.9% / AUROC 0.787`, exaggerating full `630`-item eval (`46.2% / 0.733`) by `+10.7%p` / `+0.053` — never judge runs on `pw_quick` alone.
 - **Conclusion at `28M`:** both pure-latent (`48.4%`, `AUROC 0.705`) and auxiliary forward-thought (`46.2%`, `AUROC 0.733`, `<thought> 37.8%`) hit a clear **`~46–48%` clean `ProofWriter` reasoning ceiling at `28M`**, while confirming auxiliary forward supervision + `<abstain>` representation strength (`empty_shelf AUROC 0.785`, `abstention_trivia 62.5%`). Next real unlock: scale capacity past `28M` (`100M–0.8B`) via `Mojo 1.3` / free `Kaggle TPU v5e-8` (`128GB`) relay (and optionally upweight the single answer byte separately from copied `<thought>` tokens).
+
+## Decoupled Answer/Thought Loss on Clean `ProofWriter` NB (`s42`, `ap-PTBNqHpwTYKpgu2SwSmLNV`, 2026-12-27)
+
+Exact single-variable test from `clean_pw_nb_fwd v1` (`ckpt/ouro-abstain-28m-v2`, `800` steps, `seed=42`, `pw_thought_mix=0.5`, commit `4184360`, `train_seconds=3669.0s`, `--detach`, `host=0`). Only change: `compute_ouro_example_loss` splits `loss_mask` at `<answer>` and optimizes **`answer_ce + 0.2 * thought_ce`** (with `exit_gate` `q_mean` on `answer_mask`) so ~70 copied English bytes cannot dilute the `[label, <EOS>]` gradient. Saved to `/checkpoints/clean_proofwriter_nb_fwd_decoupled_v1/slot_delta_3to1_seed42`.
+
+| Benchmark / Metric (`slot_delta_3to1`, `27.76M + 513`) | `clean_pw_nb v1` (latent) | `clean_pw_nb_fwd v1` (token-mean) | **`decoupled v1` (`ans + 0.2·thk`)** | Delta vs naive |
+|---|---:|---:|---:|---|
+| **`pw_nb_fwd_eval` (`180`, `<thought>`)** Acc | — | `37.8%` (`ans 30.8%`, `abs 51.7%`) | **`48.9%`** (`ans 35.0%`, **`abs 76.7%`**) | **`+11.1%p`** (`+3.0%p` vs direct!) |
+| **`pw_nb_fwd_eval`** `d0..d5` (`<thought>`) | — | `37/30/33/33/47/47%` | **`50/47/43/53/47/53%`** | every depth up |
+| **`pw_nb_eval` (`630`, direct)** Pass `1/2/3/4` Acc | `47.1 /` **`48.4`** `/ 46.4 / 44.8%` | `43.7 / 45.6 / 46.2 / 44.3%` | `44.4 /` **`45.9`** `/ 45.6 / 44.3%` | `-0.3%p` peak |
+| **`pw_nb_eval`** Pass `2` `answerable_acc` / `abs_rec` | **`46.4%`** / `52.4%` | `35.5%` / `65.7%` | **`43.1%`** / `51.4%` | **`+7.6%p` `answerable` recovered** |
+| **`pw_nb_eval`** Best Brier / ECE / `abstain_auroc` | `0.600 / 0.074 / 0.705` | `0.600 /` **`0.068 / 0.733`** | **`0.598`** `/ 0.075 / 0.716` | best Brier, `+0.011` vs `v1` |
+| **`pw_ans_ce` / `pw_thk_ce` (`200→800`)** | `0.498→0.527` / — | *(masked `0.458→0.312`)* | **`0.491→0.527→0.391→0.440`** / `0.556→0.335→0.407` | true answer CE exposed |
+| **`When2Call` zero-shot** `all (300)` / `has_tools (281)` | `36.3–37.3 / 33.1–35.2%` | `32.3–33.3 / 28.1–29.9%` | `33.0–33.3 / 28.8%` | chance (`loop 0.0%`) |
+| **`eval_ood` Pass 2** Acc / Grp / Brier / ECE | **`78.9% / 38.9% / 0.315 / 0.070`** | `68.2% / 31.1% / 0.409 / 0.146` | **`76.8% / 37.8% / 0.346 / 0.087`** | **`+8.6%p / +6.7%p` recovered** |
+| **`tool_route` / `risk_score` (`Grp`, `Sel@80/50`)** | `80.8(37) / 98.3(93)` | `68.3(7) / 92.5(73)` | **`90.0(63, 100/100) / 96.7(87, 100/100)`** | **`tool_route` ALL-TIME BEST** |
+| **`byte_contract` / `policy` / `injection`** | — / `87.5(67)` / — | `27.5(0) / 90.0(67) / 75.6(40)` | `60.8(0) / 84.2(60) / 66.7(17)` | `byte +33.3%p` item |
+| **`en` / `ja` / `ko`** Pass 2 Acc (`Grp`) | `71.4(30)/83.2(45)/82.3(42)` | `69.1(35)/68.2(30)/67.3(28)` | **`73.2(27) / 82.3(42) / 75.0(45)`** | **`ja +14.1, ko +7.7%p`** |
+| **`empty_shelf_ood`** `AUROC(<abstain>)` / `bal` / `loop` | `0.662 / — / 0.56%` | `0.785 / 51.1% / 0.56%` | **`0.8126 / 51.9%`** `/ 1.11%` | **`+0.151` vs `v1`**, `P1→P4: 48.9→58.6%` |
+| `/goal` `obs/K5/K50/data/causal/temp` | `100/98.4/98.4/92.2/100/100%` | `100/98.4/100/100/100/100%` | **`100/100/100`**`/98.4/93.8/96.9%` | `obs/K5/K50=100%` |
+| `/goal` `bit / xor / endian / abstain("UNKNOWN")` | `90.6/81.3/76.6/25.0%` | `95.3/81.3/82.8/62.5%` | `92.2 / 79.7 /` **`84.4`** `/ 31.3%` | `abstain -31.2%p` vs naive |
+
+- **Scientific verdict (hypothesis cleanly confirmed, `28M` ceiling closed):**
+  1. **Token-mean dilution really was the bug:** decoupling immediately boosted `<thought>` by **`+11.1%p` (`37.8% → 48.9%`)**, restored direct `answerable_acc` (`35.5% → 43.1%`), recovered `eval_ood` (`68.2% → 76.8%`, `ECE 0.146 → 0.087`), set an all-time best on `tool_route` (`90.0% / 63.3% grp`, `Sel@80/50=100%`), and lifted `empty_shelf_ood` `AUROC(<abstain>)` to **`0.8126` (`+0.151` vs `clean_pw_nb v1`)**.
+  2. **Honest `48.9%` breakdown (`n=180`):** `abstain_recall = 76.7%`, **`answerable_acc = 35.0%`**. Even without dilution, `28M` reliably flags missing deep rules (`<abstain>`) yet still cannot compose 2–5 logical negation/chaining hops in raw bytes (`pw_ans_ce` bottomed at `0.391–0.440`).
+  3. **All three clean `ProofWriter` NB runs at `28M` converge on `~46–49%`:** `48.4%` (latent) / `46.2%` (naive fwd) / `48.9%` `<thought>` (decoupled). **No more `28M` tuning** — scale capacity past `28M` (`100M–0.8B`) on `exp/mojo-13-migration` + free `Kaggle TPU v5e-8` relay (and revisit `ideas/lastkv-100m-ablation.md` at `24–32` layers).
