@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="hirpa.svg" alt="" width="160">
+  <img src="hirpa.svg" alt="HIRPA crow mascot holding a byte cube" width="180">
 </p>
 
 <h1 align="center">HIRPA</h1>
@@ -10,14 +10,10 @@
 </p>
 
 <p align="center">
-  <img alt="license" src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-0F766E">
-  <img alt="mojo 1.3" src="https://img.shields.io/badge/mojo-1.3.0-0F766E">
-  <img alt="vocab 268" src="https://img.shields.io/badge/vocab-268%20raw%20bytes-0F766E">
-  <img alt="jax tpu" src="https://img.shields.io/badge/tpu-JAX%20%2F%20StableHLO-0F766E">
-</p>
-
-<p align="center">
-  <img src="architecture.svg" alt="Raw UTF-8 bytes pass through three GatedDeltaNet layers with monotone decay, one NoPE full-attention read door with per-role trust bias, and an Ouro exit gate that emits either an answer or abstain" width="640">
+  <img alt="license" src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-0D9488">
+  <img alt="mojo 1.3" src="https://img.shields.io/badge/mojo-1.3.0-0D9488">
+  <img alt="vocab 268" src="https://img.shields.io/badge/vocab-268%20raw%20bytes-0D9488">
+  <img alt="jax tpu" src="https://img.shields.io/badge/tpu-JAX%20%2F%20StableHLO-0D9488">
 </p>
 
 ## Overview
