@@ -296,6 +296,56 @@ def _collect_proofwriter_contrast_triples(
     return collected
 
 
+def _collect_proofwriter_neg_balanced(
+    parquet_paths: list[Path],
+    split_tag: str,
+    per_cell: int,
+    seed: int,
+    exclude_groups: set[str] | None = None,
+) -> list[dict[str, object]]:
+    import pyarrow.parquet as pq
+
+    rng = random.Random(seed)
+    excluded = exclude_groups or set()
+    cells: dict[tuple[int, str, bool], list[dict[str, object]]] = defaultdict(list)
+    seen_prompts: set[str] = set()
+    for path in parquet_paths:
+        table = pq.read_table(
+            path, columns=["config", "id", "theory", "question", "answer", "QDep"]
+        )
+        for row in table.to_pylist():
+            if not str(row.get("config") or "").startswith("depth"):
+                continue
+            gid = str(row.get("id", ""))
+            if not gid or gid in excluded:
+                continue
+            item = _convert_proofwriter_row(row, split_tag, thought_style="symbolic")
+            if item is None:
+                continue
+            prompt_key = str(item["prompt"])
+            if prompt_key in seen_prompts:
+                continue
+            seen_prompts.add(prompt_key)
+            item.pop("thought", None)
+            has_not = " not " in str(row.get("question", "")).lower()
+            cells[(int(item["depth"]), str(item["label"]), has_not)].append(item)
+
+    collected: list[dict[str, object]] = []
+    for depth in range(6):
+        depth_min = min(
+            len(cells[(depth, label, has_not)])
+            for label in ("Y", "N", "<abstain>")
+            for has_not in (False, True)
+        )
+        take = min(per_cell, depth_min)
+        for label in ("Y", "N", "<abstain>"):
+            for has_not in (False, True):
+                pool = cells[(depth, label, has_not)]
+                rng.shuffle(pool)
+                collected.extend(pool[:take])
+    return collected
+
+
 def _summarize_tools(raw_tools: list[object]) -> str:
     lines: list[str] = []
     for tool in raw_tools:
@@ -481,6 +531,9 @@ def main() -> None:
     parser.add_argument("--w2c-train-per-class", type=int, default=1200)
     parser.add_argument("--pw-thought-style", choices=("chain", "symbolic"), default="chain")
     parser.add_argument("--pw-contrast-per-depth", type=int, default=0)
+    parser.add_argument("--pw-neg-balanced", action="store_true")
+    parser.add_argument("--pw-nb-train-per-cell", type=int, default=100)
+    parser.add_argument("--pw-nb-eval-per-cell", type=int, default=20)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -492,6 +545,24 @@ def main() -> None:
     pw_val_path = _ensure_parquet(raw_dir, "pw_val_0.parquet")
     w2c_path = _ensure_parquet(raw_dir, "w2c_test_mcq.parquet")
     w2c_pref_path = _ensure_parquet(raw_dir, "w2c_train_pref.parquet")
+
+    if args.pw_neg_balanced:
+        pw_nb_eval = _collect_proofwriter_neg_balanced(
+            [pw_val_path], "eval", per_cell=args.pw_nb_eval_per_cell, seed=args.seed + 11
+        )
+        eval_groups = {str(item["group_id"]) for item in pw_nb_eval}
+        pw_nb_train = _collect_proofwriter_neg_balanced(
+            pw_train_paths,
+            "train",
+            per_cell=args.pw_nb_train_per_cell,
+            seed=args.seed + 10,
+            exclude_groups=eval_groups,
+        )
+        _write_jsonl(args.out_dir / "proofwriter_nb_train.jsonl", pw_nb_train)
+        _write_jsonl(args.out_dir / "proofwriter_nb_eval.jsonl", pw_nb_eval)
+        _print_stats("proofwriter_nb_train", pw_nb_train)
+        _print_stats("proofwriter_nb_eval", pw_nb_eval)
+        return
 
     if args.pw_contrast_per_depth > 0:
         pw_eval_existing = [

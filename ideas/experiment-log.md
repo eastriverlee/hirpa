@@ -493,3 +493,30 @@ Zero-weight-update probe across Passes `1..4` (`360` `proofwriter_eval.jsonl` it
     4. `/goal` randomized open-noun & raw-byte gates (`obs/K5/K50/causal/temporal/bitfield 94–100%`).
   - **Data fix verified in `pw_val_0.parquet`:** `NatLang` is 100% skewed (`1001:0`), whereas `depth` contains **`1,617` positive-`False`** and **`1,686` negated-`True`** plus `18,534 + 18,534` `Unknown` — enabling a **100% negation-balanced `ProofWriter` split (`50/50` `"not"` inside EVERY label class `Y/N/<abstain>`)**, where the `"not"` heuristic scores exact random guessing (`33.3%`).
 - **Rule added going forward:** every new public or synthetic benchmark must pass a **surface-shortcut audit** (negation, length, first-byte, subject-presence) before trusting accuracy jumps.
+
+## Surface-Shortcut Audit & Clean Negation-Balanced `ProofWriter` Baseline (`ap-xYyNJ7kaNG7DepyPYcP5oX`, 2026-12-27)
+
+Added `scripts/audit_decision_shortcuts.py` and built `proofwriter_nb_{train,eval}.jsonl` (`config.startswith("depth")`, `NatLang` excluded, exact `50/50` `"not"` inside EVERY `(depth, label)` cell; `train=3,318`, `eval=630`, `overlap=0`).
+
+### Dataset Shortcut Audit
+
+| Dataset | `n` | Majority | Negation | Subject-in-`<obs>` | Tool Count | Length Gap | Verdict |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `proofwriter_nb_train.jsonl` | `3,318` | `0.333` | **`0.333`** | **`0.337`** | `0.333` | **`0.036`** | **PASS** |
+| `proofwriter_nb_eval.jsonl` | `630` | `0.333` | **`0.333`** | **`0.333`** | `0.333` | **`0.011`** | **PASS** |
+| `empty_shelf_eval_ood.jsonl` | `360` | `0.500` | **`0.500`** | **`0.500`** | `0.500` | `0.211` | **PASS** (no rule shortcut) |
+| `eval_ood.jsonl` (within-role) | `660` | `0.318` | `0.318` | `0.394` | `0.318` | role-alphabet | **PASS** (`byte 143/143`, `inj 199/207`) |
+| `when2call_eval.jsonl` | `300` | `0.333` | `0.340` | `0.397` | **`0.470`** | `0.114` | **WARN** (`0` tools = `19/19` `<abstain>`; train `360/360`) |
+| `proofwriter_eval.jsonl` (old) | `360` | `0.333` | **`0.628`** | `0.336` | `0.333` | `0.052` | **INVALID** (`+0.294` negation shortcut) |
+| `proofwriter_contrast_train.jsonl` (old) | `4,500` | `0.333` | **`0.619`** | `0.337` | `0.333` | `0.004` | **INVALID** (`+0.285` negation shortcut) |
+
+### Honest Scores on Clean `proofwriter_nb_eval.jsonl` (`630`, chance = `33.3%`)
+
+| Checkpoint (trained on old skewed split) | Pass `1/2/3/4` Acc | Best Brier / ECE | `AUROC(p_abs)` | `AUROC(hd P2)` | `conf AUROC` |
+|---|---:|---:|---:|---:|---:|
+| `v2_latent s42` | `32.1 / 33.3 / 33.8 / 33.8%` | `0.8066 / 0.2786` | `0.460–0.512` | `0.5908` | `0.6152` (`P2`) |
+| `v2_latent s43` | `34.1 / 33.5 / 33.3 / 33.3%` | `0.8223 / 0.2300` | `0.449–0.522` | `0.4777` | `0.5706` (`P2`) |
+| `unified_v1 s42` | `35.7 / 35.2 / 34.8 / 35.7%` | `0.7842 / 0.2733` | `0.505–0.539` | **`0.6308`** | **`0.6218`** (`P3`) |
+
+- **Bottom line:** because the old `ProofWriter` split let models score `62.8% / 94.2% answerable` using `"not"` alone, none of those checkpoints learned true multi-hop entailment yet (`33.3–35.7%` on clean `proofwriter_nb_eval`, and `When2Call` `45.3%` sits below the `47.0%` tool-count rule baseline).
+- **Next clean experiment:** initialize from **`ckpt/ouro-abstain-28m-v2`** (zero poisoned `ProofWriter` weights) and train cleanly on **`proofwriter_nb_train.jsonl`** alongside `Dual-Host Gram` + `empty_shelf` + `RC` replay + `When2Call` (adding a `tool_count >= 1` sub-score for honest routing measurement).
