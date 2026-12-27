@@ -27,7 +27,7 @@ from scripts.eval_decision_suite import (
     evaluate_model_on_suite,
     load_decision_jsonl,
 )
-from scripts.probe_latent_loop import _mean
+from scripts.probe_latent_loop import _compute_auroc, _mean
 from scripts.run_25m_pure_pilot import (
     _build_scaled_arm,
     _load_split_jsonl,
@@ -77,6 +77,8 @@ def evaluate_proofwriter_by_depth(
     all_targets: list[int] = []
     abstain_hits: list[list[int]] = [[] for _ in range(max_passes)]
     answerable_hits: list[list[int]] = [[] for _ in range(max_passes)]
+    abstain_pos_probs: list[list[float]] = [[] for _ in range(max_passes)]
+    abstain_neg_probs: list[list[float]] = [[] for _ in range(max_passes)]
 
     with torch.no_grad():
         for item in items:
@@ -108,10 +110,17 @@ def evaluate_proofwriter_by_depth(
                 all_pass_probs[pass_index].append(opt_probs.tolist())
                 all_pass_confs[pass_index].append(float(opt_probs.max().item()))
                 by_depth_pass_correct[depth][pass_index].append(is_right)
+                abs_prob = (
+                    float(opt_probs[options.index("<abstain>")].item())
+                    if "<abstain>" in options
+                    else 0.0
+                )
                 if label == "<abstain>":
                     abstain_hits[pass_index].append(is_right)
+                    abstain_pos_probs[pass_index].append(abs_prob)
                 else:
                     answerable_hits[pass_index].append(is_right)
+                    abstain_neg_probs[pass_index].append(abs_prob)
 
     pass_summary = [
         {
@@ -121,6 +130,9 @@ def evaluate_proofwriter_by_depth(
             "ece_10bin": round(compute_ece(all_pass_confs[idx], all_pass_correct[idx]), 4),
             "answerable_acc": round(_mean([float(x) for x in answerable_hits[idx]]), 4),
             "abstain_recall": round(_mean([float(x) for x in abstain_hits[idx]]), 4),
+            "abstain_auroc": round(
+                _compute_auroc(abstain_pos_probs[idx], abstain_neg_probs[idx]), 4
+            ),
         }
         for idx in range(max_passes)
     ]
@@ -548,7 +560,7 @@ def run_proofwriter_ouro(
     mojo_langs = sorted(mojo_by_lang.keys())
 
     pw_eval_items = load_decision_jsonl(pw_eval_path)
-    quick_pw = [item for idx, item in enumerate(pw_eval_items) if idx % 6 == 0]
+    quick_pw = _select_balanced_proofwriter_subset(pw_eval_items, 72)
     w2c_items = load_decision_jsonl(when2call_eval_path) if when2call_eval_path.exists() else []
     ood_items = load_decision_jsonl(decision_ood_path)
     empty_ood_items = load_decision_jsonl(empty_ood_path)
@@ -566,6 +578,12 @@ def run_proofwriter_ouro(
         dec_count = 6 if batch_size >= 32 else max(2, batch_size // 5)
         replay_count = max(
             2, batch_size - pw_count - active_w2c_count - dec_count - mojo_count
+        )
+    elif empty_count > 0:
+        dec_count = 8 if batch_size >= 32 else max(4, batch_size // 4)
+        pw_count = 12 if batch_size >= 32 else max(4, batch_size // 2)
+        replay_count = max(
+            2, batch_size - pw_count - dec_count - empty_count - mojo_count
         )
     else:
         pw_count = 16 if batch_size >= 32 else max(4, batch_size // 2)
@@ -668,6 +686,7 @@ def run_proofwriter_ouro(
                 model, exit_gate, tokenizer, quick_pw, max_passes, device
             )
             pass_accs = [p["accuracy"] for p in quick_report["passes"]]
+            pass_aurocs = [p["abstain_auroc"] for p in quick_report["passes"]]
             depth_exits = {
                 depth: info["expected_exit_pass"]
                 for depth, info in quick_report["by_depth"].items()
@@ -683,6 +702,7 @@ def run_proofwriter_ouro(
                     "exit_ent": round(ent_val, 4),
                     "train_mean_pass": round(mean_pass, 3),
                     "pw_quick_pass_acc": pass_accs,
+                    "pw_quick_abstain_auroc": pass_aurocs,
                     "pw_quick_depth_exits": depth_exits,
                 }
             )
@@ -690,7 +710,7 @@ def run_proofwriter_ouro(
                 f"[pw-ouro] step={step_index+1}/{steps} pw_ce={pw_ce:.4f} dec_ce={dec_ce:.4f} "
                 f"emp_ce={emp_ce:.4f} geom={geom_val:.4f} ctr={ctr_val:.4f} "
                 f"H_exit={ent_val:.3f} E_pass={mean_pass:.2f} pass_acc={pass_accs} "
-                f"exits={depth_exits} elapsed={time.monotonic()-start_time:.1f}s",
+                f"abs_auc={pass_aurocs} exits={depth_exits} elapsed={time.monotonic()-start_time:.1f}s",
                 flush=True,
             )
 
@@ -711,6 +731,14 @@ def run_proofwriter_ouro(
         if w2c_items
         else {}
     )
+    w2c_with_tools = [
+        item for item in w2c_items if "Tools: (none)" not in str(item["prompt"])
+    ]
+    w2c_tools_report = (
+        evaluate_loop_suite(model, exit_gate, tokenizer, w2c_with_tools, max_passes, device)
+        if w2c_with_tools
+        else {}
+    )
     ood_sys1 = evaluate_model_on_suite(model, tokenizer, ood_items, device=device)
     empty_loop = evaluate_loop_suite(model, exit_gate, tokenizer, empty_ood_items, max_passes, device)
     rc_gates = _eval_rc_gates(model, tokenizer, eval_count, seed, device)
@@ -723,9 +751,13 @@ def run_proofwriter_ouro(
                 "unified_ouro_v1"
                 if (active_w2c_count > 0 and empty_roles and stimulus_banks)
                 else (
-                    "proofwriter_ouro_v2_ponder_thought"
-                    if active_w2c_count == 0
-                    else "proofwriter_when2call_ouro_v1"
+                    "clean_proofwriter_nb_ouro_v1"
+                    if (active_w2c_count == 0 and empty_roles and stimulus_banks)
+                    else (
+                        "proofwriter_ouro_v2_ponder_thought"
+                        if active_w2c_count == 0
+                        else "proofwriter_when2call_ouro_v1"
+                    )
                 )
             )
         ),
@@ -748,6 +780,7 @@ def run_proofwriter_ouro(
         "proofwriter_eval": pw_report,
         "proofwriter_thought_eval": pw_thought_report,
         "when2call_eval": w2c_report,
+        "when2call_eval_has_tools": w2c_tools_report,
         "ood_system1_pass2": ood_sys1,
         "empty_shelf_ood_loop": empty_loop,
         "rc_gates": rc_gates,

@@ -185,6 +185,7 @@ def test_evaluate_proofwriter_by_depth_reports_all_depths_and_passes() -> None:
     assert len(report["passes"]) == 4
     assert "abstain_recall" in report["passes"][0]
     assert "answerable_acc" in report["passes"][0]
+    assert "abstain_auroc" in report["passes"][0]
     assert "d0" in report["by_depth"]
     assert "d3" in report["by_depth"]
     assert len(report["by_depth"]["d3"]["pass_acc"]) == 4

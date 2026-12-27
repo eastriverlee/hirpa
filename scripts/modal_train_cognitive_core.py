@@ -1049,6 +1049,7 @@ def main(
     w2c_count: int = 10,
     include_empty_train: bool = False,
     pw_contrast_groups: bool = False,
+    use_pw_nb: bool = False,
     decision_weight: float = 0.5,
     other_weight: float = 0.5,
     host_model_id: str = "Qwen/Qwen3.5-9B-Base",
@@ -1268,16 +1269,23 @@ def main(
             else ""
         )
         pw_train_file = (
-            Path("data/decision/proofwriter_contrast_train.jsonl")
-            if pw_contrast_groups
-            else Path("data/decision/proofwriter_train.jsonl")
+            Path("data/decision/proofwriter_nb_train.jsonl")
+            if use_pw_nb
+            else (
+                Path("data/decision/proofwriter_contrast_train.jsonl")
+                if pw_contrast_groups
+                else Path("data/decision/proofwriter_train.jsonl")
+            )
+        )
+        pw_eval_file = (
+            Path("data/decision/proofwriter_nb_eval.jsonl")
+            if use_pw_nb
+            else Path("data/decision/proofwriter_eval.jsonl")
         )
         print(
             run_l4_proofwriter_ouro.remote(
                 pw_train_text=pw_train_file.read_text(encoding="utf-8"),
-                pw_eval_text=Path("data/decision/proofwriter_eval.jsonl").read_text(
-                    encoding="utf-8"
-                ),
+                pw_eval_text=pw_eval_file.read_text(encoding="utf-8"),
                 when2call_eval_text=Path("data/decision/when2call_eval.jsonl").read_text(
                     encoding="utf-8"
                 ),
