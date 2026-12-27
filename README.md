@@ -12,7 +12,7 @@
 <p align="center">
   <img alt="license" src="https://img.shields.io/badge/license-MIT%20%7C%20Apache--2.0-0D9488">
   <img alt="mojo 1.3" src="https://img.shields.io/badge/mojo-1.3.0-0D9488">
-  <img alt="vocab 268" src="https://img.shields.io/badge/vocab-268%20raw%20bytes-0D9488">
+  <img alt="vocab 256+" src="https://img.shields.io/badge/vocab-256%2B%20raw%20bytes-0D9488">
   <img alt="jax tpu" src="https://img.shields.io/badge/tpu-JAX%20%2F%20StableHLO-0D9488">
 </p>
 
@@ -33,7 +33,7 @@ Five choices define the architecture:
 
 | Component | Design | Why |
 | --- | --- | --- |
-| Frontend | Raw UTF-8 bytes plus 12 protected role tokens (`vocab=268`) | Preserves bitfields, checksums, and multilingual scripts with zero BPE dead rows |
+| Frontend | Raw UTF-8 bytes (`0..255`) plus extensible protected role tokens (`12` by default) | Preserves bitfields, checksums, and multilingual scripts with zero BPE dead rows |
 | Local mixer | `GatedDeltaNet` with reverse-cumsum monotone slot decay | Exact delta-rule overwrite across ordered timescales in constant state |
 | Global door | `NoPE` full attention with unshared per-role log-trust bias | Stops `K=50` repeated lies in `<speech>` or `<data>` from overriding `<obs>` |
 | Depth loop | Weight-shared passes (`1..4`) with a linear stick-breaking exit gate | Gives extra passes to harder prompts and backs out with `<abstain>` |
