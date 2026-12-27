@@ -14,6 +14,7 @@
   <img alt="mojo 1.3" src="https://img.shields.io/badge/mojo-1.3.0-0D9488">
   <img alt="vocab 256+" src="https://img.shields.io/badge/vocab-256%2B%20raw%20bytes-0D9488">
   <img alt="jax tpu" src="https://img.shields.io/badge/tpu-JAX%20%2F%20StableHLO-0D9488">
+  <a href="https://huggingface.co/eastriver/hirpa-28m-core"><img alt="huggingface" src="https://img.shields.io/badge/weights-eastriver%2Fhirpa--28m--core-0D9488"></a>
 </p>
 
 ## Overview
@@ -58,6 +59,21 @@ Every score below runs with zero host LLMs at evaluation time. Full tables, nega
 An internal probe caught a negation skew in `tasksource/proofwriter` (`neg=0.628`: `111` positive `True` vs `9` negated, `5` positive `False` vs `115` negated). Earlier `62-63%` scores reproduced the one-line `"not"` heuristic and were invalidated. Rebuilding a negation-balanced split (uniform chance across majority, negation, subject, and tool-count rules) exposed the true `28M` multi-hop ceiling recorded in the table above.
 
 Every new dataset must pass [scripts/audit_decision_shortcuts.py](scripts/audit_decision_shortcuts.py) before its scores count.
+
+### Checkpoints
+
+Verified `28M` weights (`model.safetensors`, `exit_gate.safetensors`, `config.json`) live on Hugging Face at [eastriver/hirpa-28m-core](https://huggingface.co/eastriver/hirpa-28m-core), tagged to match experiment milestones:
+
+| Tag | Checkpoint |
+| --- | --- |
+| `main` / `clean-pw-nb-fwd-dec-28m-v1` | Decoupled forward-chain `<thought>` flagship (`ans + 0.2·thk`) |
+| `clean-pw-nb-28m-v1` | Latent-only clean `ProofWriter` NB baseline |
+| `ouro-abstain-28m-v2` | Stage 3 Ouro + `<abstain>` base (zero `ProofWriter` exposure) |
+
+```sh
+hf download eastriver/hirpa-28m-core
+hf download eastriver/hirpa-28m-core --revision ouro-abstain-28m-v2
+```
 
 ## Scale presets and LastKV
 
