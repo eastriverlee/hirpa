@@ -346,6 +346,85 @@ def _collect_proofwriter_neg_balanced(
     return collected
 
 
+def build_verdict_free_forward_thought(
+    question: str,
+    all_proofs: str,
+    max_facts: int = 4,
+    max_bytes: int = 160,
+) -> str:
+    entries = [(depth, fact) for depth, fact in _parse_proof_entries(all_proofs) if depth >= 1]
+    if not entries:
+        return "none"
+    stopwords = {"the", "is", "not", "does", "are", "and", "or", "a", "an"}
+    query_terms = {
+        word.strip(".,").lower()
+        for word in question.split()
+        if word.strip(".,").lower() not in stopwords and len(word.strip(".,")) > 1
+    }
+
+    def relevance_key(entry: tuple[int, str]) -> tuple[int, int]:
+        depth, fact = entry
+        fact_terms = {word.strip(".,").lower() for word in fact.split()}
+        overlap = len(query_terms & fact_terms)
+        return (-overlap, depth)
+
+    ordered = sorted(entries, key=relevance_key)
+    kept: list[str] = []
+    seen: set[str] = set()
+    for depth, fact in ordered:
+        text = f"@{depth}:{fact}"
+        if text in seen:
+            continue
+        candidate = " ".join(kept + [text])
+        if len(candidate.encode("utf-8")) > max_bytes:
+            break
+        kept.append(text)
+        seen.add(text)
+        if len(kept) >= max_facts:
+            break
+    return _escape_role_literals(" ".join(kept)) if kept else "none"
+
+
+def _attach_forward_thoughts(
+    jsonl_path: Path,
+    parquet_paths: list[Path],
+    out_path: Path,
+) -> list[dict[str, object]]:
+    import pyarrow.parquet as pq
+
+    rows = [
+        json.loads(line)
+        for line in jsonl_path.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    wanted = {
+        (
+            str(row["group_id"]),
+            str(row["prompt"]).split("false? ", 1)[1].split(" [Y/N]", 1)[0].strip(),
+        )
+        for row in rows
+    }
+    proof_lookup: dict[tuple[str, str], str] = {}
+    for path in parquet_paths:
+        table = pq.read_table(path, columns=["id", "question", "allProofs"])
+        for record in table.to_pylist():
+            key = (str(record.get("id", "")), str(record.get("question", "")).strip())
+            if key in wanted and key not in proof_lookup:
+                proof_lookup[key] = str(record.get("allProofs", "") or "")
+
+    enriched: list[dict[str, object]] = []
+    for row in rows:
+        question = str(row["prompt"]).split("false? ", 1)[1].split(" [Y/N]", 1)[0].strip()
+        key = (str(row["group_id"]), question)
+        updated = dict(row)
+        updated["thought"] = build_verdict_free_forward_thought(
+            question, proof_lookup.get(key, "")
+        )
+        enriched.append(updated)
+    _write_jsonl(out_path, enriched)
+    return enriched
+
+
 def _summarize_tools(raw_tools: list[object]) -> str:
     lines: list[str] = []
     for tool in raw_tools:
@@ -534,6 +613,7 @@ def main() -> None:
     parser.add_argument("--pw-neg-balanced", action="store_true")
     parser.add_argument("--pw-nb-train-per-cell", type=int, default=100)
     parser.add_argument("--pw-nb-eval-per-cell", type=int, default=20)
+    parser.add_argument("--pw-nb-forward-thought", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
@@ -545,6 +625,21 @@ def main() -> None:
     pw_val_path = _ensure_parquet(raw_dir, "pw_val_0.parquet")
     w2c_path = _ensure_parquet(raw_dir, "w2c_test_mcq.parquet")
     w2c_pref_path = _ensure_parquet(raw_dir, "w2c_train_pref.parquet")
+
+    if args.pw_nb_forward_thought:
+        fwd_train = _attach_forward_thoughts(
+            args.out_dir / "proofwriter_nb_train.jsonl",
+            pw_train_paths,
+            args.out_dir / "proofwriter_nb_fwd_train.jsonl",
+        )
+        fwd_eval = _attach_forward_thoughts(
+            args.out_dir / "proofwriter_nb_eval.jsonl",
+            [pw_val_path],
+            args.out_dir / "proofwriter_nb_fwd_eval.jsonl",
+        )
+        _print_stats("proofwriter_nb_fwd_train", fwd_train)
+        _print_stats("proofwriter_nb_fwd_eval", fwd_eval)
+        return
 
     if args.pw_neg_balanced:
         pw_nb_eval = _collect_proofwriter_neg_balanced(

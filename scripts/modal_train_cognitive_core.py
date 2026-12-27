@@ -1050,6 +1050,7 @@ def main(
     include_empty_train: bool = False,
     pw_contrast_groups: bool = False,
     use_pw_nb: bool = False,
+    use_pw_nb_fwd: bool = False,
     decision_weight: float = 0.5,
     other_weight: float = 0.5,
     host_model_id: str = "Qwen/Qwen3.5-9B-Base",
@@ -1269,18 +1270,26 @@ def main(
             else ""
         )
         pw_train_file = (
-            Path("data/decision/proofwriter_nb_train.jsonl")
-            if use_pw_nb
+            Path("data/decision/proofwriter_nb_fwd_train.jsonl")
+            if use_pw_nb_fwd
             else (
-                Path("data/decision/proofwriter_contrast_train.jsonl")
-                if pw_contrast_groups
-                else Path("data/decision/proofwriter_train.jsonl")
+                Path("data/decision/proofwriter_nb_train.jsonl")
+                if use_pw_nb
+                else (
+                    Path("data/decision/proofwriter_contrast_train.jsonl")
+                    if pw_contrast_groups
+                    else Path("data/decision/proofwriter_train.jsonl")
+                )
             )
         )
         pw_eval_file = (
-            Path("data/decision/proofwriter_nb_eval.jsonl")
-            if use_pw_nb
-            else Path("data/decision/proofwriter_eval.jsonl")
+            Path("data/decision/proofwriter_nb_fwd_eval.jsonl")
+            if use_pw_nb_fwd
+            else (
+                Path("data/decision/proofwriter_nb_eval.jsonl")
+                if use_pw_nb
+                else Path("data/decision/proofwriter_eval.jsonl")
+            )
         )
         print(
             run_l4_proofwriter_ouro.remote(

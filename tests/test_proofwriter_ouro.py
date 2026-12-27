@@ -5,7 +5,10 @@ from __future__ import annotations
 import torch
 import torch.nn as nn
 
-from scripts.fetch_public_decision_benchmarks import build_proofwriter_thought
+from scripts.fetch_public_decision_benchmarks import (
+    build_proofwriter_thought,
+    build_verdict_free_forward_thought,
+)
 from scripts.run_25m_pure_pilot import _build_scaled_arm
 from scripts.run_proofwriter_ouro import (
     _sample_proofwriter_contrast_chunks,
@@ -113,6 +116,20 @@ def test_build_proofwriter_thought_covers_true_false_and_unknown() -> None:
     assert build_proofwriter_thought("The mouse is blue.", "True", 1, proofs, thought_style="symbolic") == "@1:match"
     assert build_proofwriter_thought("The mouse visits the rabbit.", "False", 2, proofs, thought_style="symbolic") == "@2:contra"
     assert build_proofwriter_thought("The mouse is round.", "Unknown", 3, proofs, thought_style="symbolic") == "no_proof"
+
+
+def test_build_verdict_free_forward_thought_contains_no_labels() -> None:
+    proofs = (
+        "@0: Erin is cold.[(triple1)] "
+        "@1: Erin is blue.[(((triple1) -> rule1))] "
+        "@1: Gary is red.[(((triple2) -> rule2))] "
+        "@2: Gary is young.[(((triple2) -> rule3))]"
+    )
+    thought = build_verdict_free_forward_thought("Gary is young.", proofs)
+    assert thought.startswith("@2:Gary is young.")
+    for forbidden in ("match", "contra", "no_proof", "<abstain>", "True", "False", "Unknown"):
+        assert forbidden not in thought
+    assert build_verdict_free_forward_thought("Gary is young.", "@0: Gary is cold.[(t1)]") == "none"
 
 
 def test_evaluate_proofwriter_thought_smoke() -> None:
