@@ -182,6 +182,24 @@ def _collect_decision_trajectories(
                 "option_mass": float(full_probs[option_ids].sum().item()),
                 "full_max_prob": float(full_probs.max().item()),
                 "full_entropy": _entropy_nats(full_probs),
+                "abstain_prob": (
+                    float(opt_probs[options.index("<abstain>")].item())
+                    if "<abstain>" in options
+                    else 0.0
+                ),
+                "non_abstain_correct": (
+                    int(
+                        options[
+                            max(
+                                (idx for idx, opt in enumerate(options) if opt != "<abstain>"),
+                                key=lambda idx: float(opt_probs[idx].item()),
+                            )
+                        ]
+                        == label
+                    )
+                    if "<abstain>" in options and label != "<abstain>"
+                    else 0
+                ),
                 "opt_kl_prev": (
                     _kl_divergence(opt_probs, prev_opt_probs)
                     if prev_opt_probs is not None
@@ -208,6 +226,8 @@ def _collect_decision_trajectories(
                 "role": str(item["role"]),
                 "lang": str(item["lang"]),
                 "target_index": target_index,
+                "has_abstain_option": "<abstain>" in options,
+                "is_abstain_target": label == "<abstain>",
                 "passes": pass_rows,
             }
         )
@@ -419,6 +439,90 @@ def _summarize_two_axis_oracle(
     return rows
 
 
+def _summarize_abstain_option_probe(
+    records: list[dict[str, object]],
+    max_passes: int,
+) -> dict[str, object]:
+    scoped = [rec for rec in records if bool(rec.get("has_abstain_option", False))]
+    if not scoped or not any(bool(rec["is_abstain_target"]) for rec in scoped):
+        return {}
+    per_pass: list[dict[str, object]] = []
+    for pass_index in range(max_passes):
+        pos_p = [float(r["passes"][pass_index]["abstain_prob"]) for r in scoped if r["is_abstain_target"]]
+        neg_p = [float(r["passes"][pass_index]["abstain_prob"]) for r in scoped if not r["is_abstain_target"]]
+        pos_ent = [float(r["passes"][pass_index]["entropy"]) for r in scoped if r["is_abstain_target"]]
+        neg_ent = [float(r["passes"][pass_index]["entropy"]) for r in scoped if not r["is_abstain_target"]]
+        pos_full_ent = [float(r["passes"][pass_index]["full_entropy"]) for r in scoped if r["is_abstain_target"]]
+        neg_full_ent = [float(r["passes"][pass_index]["full_entropy"]) for r in scoped if not r["is_abstain_target"]]
+        entry: dict[str, object] = {
+            "pass": pass_index + 1,
+            "p_abstain_unknown_vs_ans": [round(_mean(pos_p), 4), round(_mean(neg_p), 4)],
+            "p_abstain_quantiles_all": [
+                round(sorted(pos_p + neg_p)[int(q * (len(scoped) - 1))], 4)
+                for q in (0.1, 0.25, 0.5, 0.75, 0.9)
+            ],
+            "auroc_by_p_abstain": round(_compute_auroc(pos_p, neg_p), 4),
+            "auroc_by_opt_entropy": round(_compute_auroc(pos_ent, neg_ent), 4),
+            "auroc_by_full_entropy": round(_compute_auroc(pos_full_ent, neg_full_ent), 4),
+        }
+        if pass_index > 0:
+            pos_hd = [float(r["passes"][pass_index]["hidden_delta"]) for r in scoped if r["is_abstain_target"]]
+            neg_hd = [float(r["passes"][pass_index]["hidden_delta"]) for r in scoped if not r["is_abstain_target"]]
+            entry["auroc_by_hidden_delta"] = round(_compute_auroc(pos_hd, neg_hd), 4)
+        sweep: list[dict[str, float]] = []
+        for threshold in (0.20, 0.25, 0.30, 0.33, 0.36, 0.40, 0.45):
+            abs_hits = sum(1 for p in pos_p if p >= threshold)
+            ans_hits = sum(
+                int(r["passes"][pass_index]["non_abstain_correct"])
+                for r in scoped
+                if (not r["is_abstain_target"])
+                and float(r["passes"][pass_index]["abstain_prob"]) < threshold
+            )
+            false_abs = sum(1 for p in neg_p if p >= threshold)
+            recall = abs_hits / max(1, len(pos_p))
+            ans_e2e = ans_hits / max(1, len(neg_p))
+            overall = (abs_hits + ans_hits) / max(1, len(scoped))
+            sweep.append(
+                {
+                    "tau": threshold,
+                    "overall": round(overall, 4),
+                    "abstain_recall": round(recall, 4),
+                    "answerable_e2e": round(ans_e2e, 4),
+                    "false_abstain": round(false_abs / max(1, len(neg_p)), 4),
+                    "balanced": round(0.5 * (recall + ans_e2e), 4),
+                }
+            )
+        entry["tau_sweep"] = sweep
+        per_pass.append(entry)
+
+    hybrid: list[dict[str, float]] = []
+    if max_passes >= 2:
+        for threshold in (0.25, 0.30, 0.35, 0.40, 0.45, 0.50):
+            abs_hits = sum(
+                1
+                for r in scoped
+                if r["is_abstain_target"] and float(r["passes"][0]["abstain_prob"]) >= threshold
+            )
+            ans_hits = sum(
+                int(r["passes"][1]["non_abstain_correct"])
+                for r in scoped
+                if (not r["is_abstain_target"])
+                and float(r["passes"][0]["abstain_prob"]) < threshold
+            )
+            recall = abs_hits / max(1, sum(1 for r in scoped if r["is_abstain_target"]))
+            ans_e2e = ans_hits / max(1, sum(1 for r in scoped if not r["is_abstain_target"]))
+            hybrid.append(
+                {
+                    "tau_p1": threshold,
+                    "overall": round((abs_hits + ans_hits) / max(1, len(scoped)), 4),
+                    "abstain_recall": round(recall, 4),
+                    "answerable_e2e": round(ans_e2e, 4),
+                    "balanced": round(0.5 * (recall + ans_e2e), 4),
+                }
+            )
+    return {"per_pass": per_pass, "hybrid_p1_abstain_p2_yn": hybrid}
+
+
 def probe_checkpoint(
     checkpoint_dir: str,
     suite_items: list[dict[str, object]],
@@ -453,6 +557,7 @@ def probe_checkpoint(
         "abstention_vs_ood": _summarize_abstention_separation(
             records, abstention_trajectories, max_passes
         ),
+        "abstain_option_probe": _summarize_abstain_option_probe(records, max_passes),
         "two_axis_at_pass2_kl005": _summarize_two_axis_oracle(records, min(1, max_passes - 1)),
     }
 

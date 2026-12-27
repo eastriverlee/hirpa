@@ -469,3 +469,27 @@ Replaced symbolic `<thought>` (identified as post-hoc label echo creating a 2-wa
   3. **Tight 2-seed replication:** `ProofWriter` (`61.7/63.3%`, `Brier 0.499/0.502`), `When2Call` (`44.3/45.3%`, `sel_acc 56.8/57.0%`, `loop 4–9%`), `empty_shelf` (`AUROC 0.719 / 0.719`, `bal 56.7/63.6%`, `loop 0.56–0.6%`), `policy_allow` (`Sel@50=100%`), and `risk_score` (`Sel@50=100%`) all replicated cleanly with zero host LLMs.
   4. **Honest remaining gaps:** `abstention_trivia` (`"UNKNOWN"`) dropped to `31.3% / 18.8%` (`25.0%` mean vs `unified_v1` `68.8%`), `state_verify` stayed at `3.3%` grp, and `s43`'s `exit_gate` locked onto Pass 2 (`[0, 100%, 0, 0]`).
 - **Next highest-ROI step (cheap read-only probe first!):** run a **1-minute read-only `ProofWriter` `P(<abstain>)` AUROC probe** on the saved `v2_latent` `s42/s43` checkpoints across Passes `1..4` to verify directly whether `Unknown` is *already* separated from `True/False` inside `P(<abstain>)` (just masked by `argmax`), before training a bigger run or scaling to `100M+`.
+
+## Read-Only `ProofWriter` `P(<abstain>)` Probe & Negation-Shortcut Catch (`ap-NsGWfg7Rn2YQT1IZgi67Py`, 2026-12-27)
+
+Zero-weight-update probe across Passes `1..4` (`360` `proofwriter_eval.jsonl` items) on `v2_latent s42`, `v2_latent s43`, and `unified_v1 s42`.
+
+| Checkpoint | Pass 2 `p_abs` (`Unknown` vs `T/F`) | Pass 2 `AUROC(p_abs)` | Pass 2 `AUROC(optH / hd)` | Best Hybrid `P1→P2` Balanced | Pass 2 `conf AUROC` |
+|---|---:|---:|---:|---:|---:|
+| `v2_latent s42` | `[0.3500, 0.3503]` | **`0.4960`** | `0.4653 / 0.5601` | `0.4937` | `0.5419` |
+| `v2_latent s43` | `[0.3415, 0.3439]` | **`0.4822`** | `0.4331 / 0.5044` | `0.5000` | `0.4741` |
+| `unified_v1 s42` | `[0.3717, 0.3583]` | **`0.5265`** | `0.4629 / 0.5568` | `0.4896` | `0.5480` |
+
+- **CRITICAL shortcut caught (invalidates `ProofWriter` `63.3% / 94.2%` as reasoning proof!):**
+  - Auditing `proofwriter_eval.jsonl` revealed a massive `tasksource/proofwriter` negation-polarity skew:
+    - `Y` (`True`): **`111` positive / `9` `"not"` (`92.5%` positive)**
+    - `N` (`False`): **`5` positive / `115` `"not"` (`95.8%` `"not"`)**
+    - `<abstain>` (`Unknown`): **`59` positive / `61` `"not"` (`50/50`)**
+  - A trivial 1-line heuristic (`"not" in question -> N(0.63) else Y(0.63)`, always `P(<abstain>)=0.33`) matches **`94.17%` `answerable_acc`, `62.78%` overall accuracy, `0.0%` `abstain_recall`, `Brier ≈ 0.50`, `ECE ≈ 0.04`, `AUROC(p_abs)=0.50`** — reproducing `v2_latent` Pass 2–3 **to the exact decimal place**.
+  - **What remains 100% real (unaffected by `ProofWriter` skew):**
+    1. `eval_ood.jsonl` contrast-group consistency (`unified_v1 82.9% / 41.7% grp`, `v2_latent` 2-seed mean `76.7% / 29.5% grp` vs Control `5.0%` — **must** pass all siblings with flipped `<obs>`).
+    2. `empty_shelf_eval_ood.jsonl` (`AUROC 0.719–0.881`, `0.56–3.3%` loop rate — exact same templates, balanced `2:2`).
+    3. `When2Call` (`33.3% → 44.8–45.3%`, `AUROC 0.621`, real JSON tool schemas).
+    4. `/goal` randomized open-noun & raw-byte gates (`obs/K5/K50/causal/temporal/bitfield 94–100%`).
+  - **Data fix verified in `pw_val_0.parquet`:** `NatLang` is 100% skewed (`1001:0`), whereas `depth` contains **`1,617` positive-`False`** and **`1,686` negated-`True`** plus `18,534 + 18,534` `Unknown` — enabling a **100% negation-balanced `ProofWriter` split (`50/50` `"not"` inside EVERY label class `Y/N/<abstain>`)**, where the `"not"` heuristic scores exact random guessing (`33.3%`).
+- **Rule added going forward:** every new public or synthetic benchmark must pass a **surface-shortcut audit** (negation, length, first-byte, subject-presence) before trusting accuracy jumps.
