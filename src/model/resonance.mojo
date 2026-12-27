@@ -27,6 +27,8 @@ deeper slots weigh their resonance more heavily — the structural
 
 from std.math import exp, log, sqrt
 
+from layout import row_major
+
 from src.tensor import (
     F32,
     Float1D,
@@ -36,7 +38,7 @@ from src.tensor import (
     _allocate_normal,
     _allocate_zeros,
     _as_1d,
-    _as_2d,
+    _as_2d_at,
     _matvec,
     _sigmoid,
     _softplus,
@@ -50,7 +52,7 @@ struct ResonanceModel:
     var _N: Int
     var _d: Int
 
-    fn __init__(out self, N: Int, d: Int, init_scale: Float32):
+    def __init__(out self, N: Int, d: Int, init_scale: Float32):
         self._N = N
         self._d = d
         self._w_pred_outer_storage = _allocate_normal(N * d * d, init_scale)
@@ -58,25 +60,25 @@ struct ResonanceModel:
         # non-decreasing depth weights at lookup time.
         self._depth_weight_raw_storage = _allocate_filled(N, Float32(0.0))
 
-    fn __del__(deinit self):
+    def __deinit__(deinit self):
         self._w_pred_outer_storage.free()
         self._depth_weight_raw_storage.free()
 
-    fn slot_count(self) -> Int:
+    def slot_count(self) -> Int:
         return self._N
 
-    fn embedding_dim(self) -> Int:
+    def embedding_dim(self) -> Int:
         return self._d
 
-    fn w_pred_outer_slot(self, slot_index: Int) -> Float2D:
+    def w_pred_outer_slot(self, slot_index: Int) -> Float2D:
         var offset = slot_index * self._d * self._d
-        return _as_2d(self._w_pred_outer_storage + offset, self._d, self._d)
+        return _as_2d_at(self._w_pred_outer_storage, offset, self._d, self._d)
 
-    fn depth_weight_storage(self) -> Float1D:
+    def depth_weight_storage(self) -> Float1D:
         return _as_1d(self._depth_weight_raw_storage, self._N)
 
 
-fn _cosine_similarity(
+def _cosine_similarity(
     left: Float1D, right: Float1D, dimension: Int
 ) -> Float32:
     var dot: Float32 = 0.0
@@ -93,13 +95,13 @@ fn _cosine_similarity(
     return dot / (sqrt(left_norm_squared) * sqrt(right_norm_squared))
 
 
-fn compute_depth_weights(
+def compute_depth_weights(
     raw: Float1D, cumulative_out: Float1D, slot_count: Int
 ):
     _cumulative_softplus(cumulative_out, raw, slot_count)
 
 
-fn compute_resonance_tensor(
+def compute_resonance_tensor(
     char_embeddings: Float2D,
     slots: Float2D,
     model: ResonanceModel,
@@ -112,18 +114,19 @@ fn compute_resonance_tensor(
     var predicted = _as_1d(predicted_storage, embedding_dim)
     for slot_index in range(slot_count):
         var w_pred = model.w_pred_outer_slot(slot_index)
-        var slot_row_storage = slots.ptr + slot_index * embedding_dim
-        var slot_row = _as_1d(slot_row_storage, embedding_dim)
+        var slot_row = Float1D(slots.ptr.unsafe_offset(slot_index * embedding_dim), row_major(embedding_dim))
         _matvec(predicted, w_pred, slot_row, embedding_dim, embedding_dim)
         for token_index in range(token_count):
-            var char_row_storage = char_embeddings.ptr + token_index * embedding_dim
-            var char_row = _as_1d(char_row_storage, embedding_dim)
+            var char_row = Float1D(
+                char_embeddings.ptr.unsafe_offset(token_index * embedding_dim),
+                row_major(embedding_dim),
+            )
             var similarity = _cosine_similarity(char_row, predicted, embedding_dim)
             resonance_out[token_index, slot_index] = similarity
     predicted_storage.free()
 
 
-fn doubt_weighted_mean_pool_encode(
+def doubt_weighted_mean_pool_encode(
     char_embeddings: Float2D,
     resonance: Float2D,
     depth_weights: Float1D,

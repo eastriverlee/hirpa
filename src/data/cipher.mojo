@@ -5,7 +5,7 @@ so the ciphers compose cleanly with punctuation and digits.
 """
 
 
-fn caesar_shift(text: String, shift: Int) -> String:
+def caesar_shift(text: String, shift: Int) -> String:
     var normalized_shift = ((shift % 26) + 26) % 26
     var bytes = text.as_bytes()
     var result = String("")
@@ -24,11 +24,11 @@ fn caesar_shift(text: String, shift: Int) -> String:
     return result
 
 
-fn rot13(text: String) -> String:
+def rot13(text: String) -> String:
     return caesar_shift(text, 13)
 
 
-fn is_anagram(left: String, right: String) -> Bool:
+def is_anagram(left: String, right: String) -> Bool:
     var left_bytes = left.as_bytes()
     var right_bytes = right.as_bytes()
     if len(left_bytes) != len(right_bytes):
@@ -47,7 +47,7 @@ fn is_anagram(left: String, right: String) -> Bool:
     return True
 
 
-fn are_brackets_balanced(text: String) -> Bool:
+def are_brackets_balanced(text: String) -> Bool:
     var bytes = text.as_bytes()
     var stack = List[Int]()
     for index in range(len(bytes)):
@@ -69,7 +69,7 @@ fn are_brackets_balanced(text: String) -> Bool:
     return len(stack) == 0
 
 
-fn dedup_consecutive(text: String) -> String:
+def dedup_consecutive(text: String) -> String:
     var bytes = text.as_bytes()
     if len(bytes) == 0:
         return String("")
@@ -83,7 +83,7 @@ fn dedup_consecutive(text: String) -> String:
     return result
 
 
-fn most_common_character(text: String) -> String:
+def most_common_character(text: String) -> String:
     var bytes = text.as_bytes()
     if len(bytes) == 0:
         return String("")

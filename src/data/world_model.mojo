@@ -32,7 +32,7 @@ struct ScenarioCard(Copyable, Movable):
     var setting_pool: List[String]
     var beat_templates: List[String]
 
-    fn __init__(
+    def __init__(
         out self,
         var scenario_id: String,
         var character_pool: List[String],
@@ -44,20 +44,20 @@ struct ScenarioCard(Copyable, Movable):
         self.setting_pool = setting_pool^
         self.beat_templates = beat_templates^
 
-    fn __moveinit__(out self, deinit take: Self):
-        self.scenario_id = take.scenario_id^
-        self.character_pool = take.character_pool^
-        self.setting_pool = take.setting_pool^
-        self.beat_templates = take.beat_templates^
+    def __init__(out self, *, deinit move: Self):
+        self.scenario_id = move.scenario_id^
+        self.character_pool = move.character_pool^
+        self.setting_pool = move.setting_pool^
+        self.beat_templates = move.beat_templates^
 
-    fn __copyinit__(out self, read copy: Self):
+    def __init__(out self, *, copy: Self):
         self.scenario_id = String(copy.scenario_id)
         self.character_pool = copy.character_pool.copy()
         self.setting_pool = copy.setting_pool.copy()
         self.beat_templates = copy.beat_templates.copy()
 
 
-fn _pick_distinct_characters(
+def _pick_distinct_characters(
     pool: List[String], count: Int,
 ) raises -> List[String]:
     if count > len(pool):
@@ -78,14 +78,14 @@ fn _pick_distinct_characters(
     return picked^
 
 
-fn _pick_one(pool: List[String]) raises -> String:
+def _pick_one(pool: List[String]) raises -> String:
     if len(pool) == 0:
         raise Error("_pick_one: empty pool")
     var picked_index = Int(random_si64(0, Int64(len(pool) - 1)))
     return String(pool[picked_index])
 
 
-fn _substitute_placeholder(
+def _substitute_placeholder(
     text: String, placeholder: String, replacement: String
 ) -> String:
     var text_bytes = text.as_bytes()
@@ -109,7 +109,7 @@ fn _substitute_placeholder(
     return result
 
 
-fn fill_beat(
+def fill_beat(
     template: String,
     character_bindings: List[String],
     setting_binding: String,
@@ -125,7 +125,7 @@ fn fill_beat(
     return result
 
 
-fn _count_distinct_character_slots(card: ScenarioCard) -> Int:
+def _count_distinct_character_slots(card: ScenarioCard) -> Int:
     var uses_char_1 = False
     var uses_char_2 = False
     var uses_char_3 = False
@@ -151,7 +151,7 @@ fn _count_distinct_character_slots(card: ScenarioCard) -> Int:
     return distinct
 
 
-fn generate_scenario_text(card: ScenarioCard) raises -> String:
+def generate_scenario_text(card: ScenarioCard) raises -> String:
     var distinct_characters = _count_distinct_character_slots(card)
     var character_bindings = _pick_distinct_characters(
         card.character_pool, distinct_characters
@@ -170,7 +170,7 @@ fn generate_scenario_text(card: ScenarioCard) raises -> String:
     return filled
 
 
-fn _park_meeting_scenario() raises -> ScenarioCard:
+def _park_meeting_scenario() raises -> ScenarioCard:
     var characters = List[String]()
     characters.append(String("Alice"))
     characters.append(String("Bob"))
@@ -191,7 +191,7 @@ fn _park_meeting_scenario() raises -> ScenarioCard:
     )
 
 
-fn _cooking_lesson_scenario() raises -> ScenarioCard:
+def _cooking_lesson_scenario() raises -> ScenarioCard:
     var characters = List[String]()
     characters.append(String("Grace"))
     characters.append(String("Henry"))
@@ -211,7 +211,7 @@ fn _cooking_lesson_scenario() raises -> ScenarioCard:
     )
 
 
-fn _library_study_scenario() raises -> ScenarioCard:
+def _library_study_scenario() raises -> ScenarioCard:
     var characters = List[String]()
     characters.append(String("Liam"))
     characters.append(String("Mia"))
@@ -231,7 +231,7 @@ fn _library_study_scenario() raises -> ScenarioCard:
     )
 
 
-fn default_scenario_library() raises -> List[ScenarioCard]:
+def default_scenario_library() raises -> List[ScenarioCard]:
     var library = List[ScenarioCard]()
     library.append(_park_meeting_scenario())
     library.append(_cooking_lesson_scenario())
@@ -239,7 +239,7 @@ fn default_scenario_library() raises -> List[ScenarioCard]:
     return library^
 
 
-fn generate_random_scenario_text(
+def generate_random_scenario_text(
     library: List[ScenarioCard],
 ) raises -> String:
     if len(library) == 0:

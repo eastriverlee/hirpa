@@ -20,7 +20,6 @@ that M2c neuromodulation can read them for the `||errors||` signal
 without crossing strategy boundaries.
 """
 
-from std.memory import alloc
 
 from src.tensor import (
     F32,
@@ -45,7 +44,7 @@ struct PredictivePath(PathStrategy):
     var _N: Int
     var _d: Int
 
-    fn __init__(
+    def __init__(
         out self, batch: Int, N: Int, d: Int, init_scale: Float32,
     ):
         self._batch = batch
@@ -55,15 +54,15 @@ struct PredictivePath(PathStrategy):
         self._source_storage = _allocate_zeros(batch * d)
         self._target_storage = _allocate_zeros(batch * d)
 
-    fn __del__(deinit self):
+    def __deinit__(deinit self):
         self._W_pred_storage.free()
         self._source_storage.free()
         self._target_storage.free()
 
-    fn W_pred(self, slot_index: Int) -> Float2D:
+    def W_pred(self, slot_index: Int) -> Float2D:
         return _offset_2d(self._W_pred_storage, slot_index, self._d, self._d)
 
-    fn build_mlp_input(
+    def build_mlp_input(
         self,
         mlp_input: Float3D,
         errors: Float3D,

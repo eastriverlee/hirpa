@@ -20,7 +20,6 @@ call; cross-turn persistence is the caller's concern. Batch fixed to 1
 here since each `react()` services one stimulus at a time.
 """
 
-from std.memory import alloc
 
 from src.tensor import (
     F32,
@@ -55,16 +54,16 @@ from src.model.signals.text import TextEncoder, TextSignal
 
 
 @fieldwise_init
-struct Reaction(Movable, ImplicitlyDestructible):
+struct Reaction(Movable, Deinitable):
     var segment_kinds: List[Int]
     var segment_token_ids: List[Int]
 
 
-fn make_empty_reaction() -> Reaction:
+def make_empty_reaction() -> Reaction:
     return Reaction(List[Int](), List[Int]())
 
 
-fn react[
+def react[
     P: PathStrategy,
     G: GateModulator,
     R: ReadStrategy,
@@ -159,7 +158,7 @@ fn react[
     u_0_storage.free()
 
 
-fn react_with_resonance[
+def react_with_resonance[
     P: PathStrategy,
     G: GateModulator,
     R: ReadStrategy,

@@ -62,7 +62,7 @@ struct WordBanks(Movable):
     var hindi: List[String]
     var swahili: List[String]
 
-    fn __init__(out self):
+    def __init__(out self):
         self.ascii = default_ascii_word_bank()
         self.korean = default_korean_word_bank()
         self.hiragana = default_hiragana_word_bank()
@@ -74,20 +74,20 @@ struct WordBanks(Movable):
         self.hindi = default_hindi_word_bank()
         self.swahili = default_swahili_word_bank()
 
-    fn __moveinit__(out self, deinit take: Self):
-        self.ascii = take.ascii^
-        self.korean = take.korean^
-        self.hiragana = take.hiragana^
-        self.katakana = take.katakana^
-        self.russian = take.russian^
-        self.european = take.european^
-        self.chinese = take.chinese^
-        self.arabic = take.arabic^
-        self.hindi = take.hindi^
-        self.swahili = take.swahili^
+    def __init__(out self, *, deinit move: Self):
+        self.ascii = move.ascii^
+        self.korean = move.korean^
+        self.hiragana = move.hiragana^
+        self.katakana = move.katakana^
+        self.russian = move.russian^
+        self.european = move.european^
+        self.chinese = move.chinese^
+        self.arabic = move.arabic^
+        self.hindi = move.hindi^
+        self.swahili = move.swahili^
 
 
-fn dispatch_task_example(
+def dispatch_task_example(
     task_name: String,
     language_code: String,
     banks: WordBanks,
@@ -119,7 +119,7 @@ fn dispatch_task_example(
     raise Error("dispatch_task_example: unknown task_name")
 
 
-fn generate_training_examples(
+def generate_training_examples(
     manifest: List[ManifestEntry],
     banks: WordBanks,
     example_count: Int,
@@ -133,7 +133,7 @@ fn generate_training_examples(
     return examples^
 
 
-fn tokenize_examples(
+def tokenize_examples(
     examples: List[VerifiableExample],
     mut tokenizer: GraphemeTokenizer,
 ) raises -> List[TokenizedExample]:
@@ -147,7 +147,7 @@ fn tokenize_examples(
     return tokenized_examples^
 
 
-fn generate_training_dataset(
+def generate_training_dataset(
     manifest: List[ManifestEntry],
     banks: WordBanks,
     mut tokenizer: GraphemeTokenizer,

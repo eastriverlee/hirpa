@@ -18,7 +18,7 @@ from std.random import random_si64
 from src.data.batch import TokenizedExample
 
 
-fn shuffle_tokenized_examples_in_place(
+def shuffle_tokenized_examples_in_place(
     mut examples: List[TokenizedExample],
 ) raises:
     var last_index = len(examples) - 1
@@ -31,7 +31,7 @@ fn shuffle_tokenized_examples_in_place(
         examples[target] = moved^
 
 
-fn partition_into_fixed_batches(
+def partition_into_fixed_batches(
     examples: List[TokenizedExample],
     batch_size: Int,
     include_final_partial: Bool,

@@ -46,7 +46,7 @@ struct ManifestEntry(Copyable, Movable):
     var task_name: String
     var language_code: String
 
-    fn __init__(
+    def __init__(
         out self,
         weight: Float32,
         var task_name: String,
@@ -56,18 +56,18 @@ struct ManifestEntry(Copyable, Movable):
         self.task_name = task_name^
         self.language_code = language_code^
 
-    fn __copyinit__(out self, read copy: Self):
+    def __init__(out self, *, copy: Self):
         self.weight = copy.weight
         self.task_name = String(copy.task_name)
         self.language_code = String(copy.language_code)
 
-    fn __moveinit__(out self, deinit take: Self):
-        self.weight = take.weight
-        self.task_name = take.task_name^
-        self.language_code = take.language_code^
+    def __init__(out self, *, deinit move: Self):
+        self.weight = move.weight
+        self.task_name = move.task_name^
+        self.language_code = move.language_code^
 
 
-fn _parse_manifest_line(line: String) raises -> ManifestEntry:
+def _parse_manifest_line(line: String) raises -> ManifestEntry:
     var parts = line.split(String("\t"))
     if len(parts) != 3:
         raise Error("_parse_manifest_line: expected weight\\ttask\\tlanguage")
@@ -80,14 +80,14 @@ fn _parse_manifest_line(line: String) raises -> ManifestEntry:
     )
 
 
-fn _line_is_comment_or_empty(line: String) -> Bool:
+def _line_is_comment_or_empty(line: String) -> Bool:
     var bytes = line.as_bytes()
     if len(bytes) == 0:
         return True
     return bytes[0] == UInt8(ord("#"))
 
 
-fn load_manifest(path: String) raises -> List[ManifestEntry]:
+def load_manifest(path: String) raises -> List[ManifestEntry]:
     var entries = List[ManifestEntry]()
     with open(path, "r") as file_handle:
         var content = file_handle.read()
@@ -100,14 +100,14 @@ fn load_manifest(path: String) raises -> List[ManifestEntry]:
     return entries^
 
 
-fn total_weight(entries: List[ManifestEntry]) -> Float32:
+def total_weight(entries: List[ManifestEntry]) -> Float32:
     var accumulator: Float32 = 0.0
     for entry_index in range(len(entries)):
         accumulator += entries[entry_index].weight
     return accumulator
 
 
-fn sample_entry(entries: List[ManifestEntry]) raises -> ManifestEntry:
+def sample_entry(entries: List[ManifestEntry]) raises -> ManifestEntry:
     if len(entries) == 0:
         raise Error("sample_entry: manifest is empty")
     var total = total_weight(entries)

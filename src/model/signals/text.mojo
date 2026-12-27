@@ -24,7 +24,6 @@ text. For ASCII-only workloads the tokenizer stays empty and every
 byte under 128 encodes via identity (no registration needed).
 """
 
-from std.memory import alloc
 
 from src.data.tokenizer import GraphemeTokenizer
 from src.tensor import (
@@ -56,23 +55,23 @@ struct TextSignal(Signal):
     var _subject_id: Int
     var _text: String
 
-    fn __init__(out self, kind: Int, subject_id: Int, var text: String):
+    def __init__(out self, kind: Int, subject_id: Int, var text: String):
         self._kind = kind
         self._subject_id = subject_id
         self._text = text^
 
-    fn __copyinit__(out self, read copy: Self):
+    def __init__(out self, *, copy: Self):
         self._kind = copy._kind
         self._subject_id = copy._subject_id
         self._text = copy._text
 
-    fn kind(self) -> Int:
+    def kind(self) -> Int:
         return self._kind
 
-    fn subject_id(self) -> Int:
+    def subject_id(self) -> Int:
         return self._subject_id
 
-    fn text(self) -> String:
+    def text(self) -> String:
         return self._text
 
 
@@ -82,7 +81,7 @@ struct TextEncoder:
     var _d: Int
     var _tokenizer: GraphemeTokenizer
 
-    fn __init__(
+    def __init__(
         out self,
         vocab_size: Int,
         d: Int,
@@ -93,22 +92,22 @@ struct TextEncoder:
         self._embedding_storage = _allocate_normal(vocab_size * d, init_scale)
         self._tokenizer = GraphemeTokenizer()
 
-    fn __del__(deinit self):
+    def __deinit__(deinit self):
         self._embedding_storage.free()
 
-    fn register_corpus_text(mut self, text: String) raises:
+    def register_corpus_text(mut self, text: String) raises:
         self._tokenizer.build_from_text(text)
 
-    fn tokenizer_vocab_size(self) -> Int:
+    def tokenizer_vocab_size(self) -> Int:
         return self._tokenizer.vocab_size()
 
-    fn embedding_table(self) -> Float2D:
+    def embedding_table(self) -> Float2D:
         return _as_2d(self._embedding_storage, self._vocab_size, self._d)
 
-    fn token_count(self, text: String) -> Int:
+    def token_count(self, text: String) -> Int:
         return self._tokenizer.token_count(text)
 
-    fn encode(self, text: String, output_storage: FloatStorage) raises:
+    def encode(self, text: String, mut output_storage: FloatStorage) raises:
         var token_ids = List[Int]()
         self._tokenizer.encode(text, token_ids)
         var embedding = self.embedding_table()
@@ -123,7 +122,7 @@ struct TextEncoder:
                     embedding[safe_token_id, feature_index][0]
                 )
 
-    fn decode_next_token(self, u_0: Float2D) -> Int:
+    def decode_next_token(self, u_0: Float2D) -> Int:
         # Tied-embedding decode: argmax over vocab of dot(u_0[0, :],
         # embedding[token, :]). Single-sample (batch 0). Returns the token
         # ID whose embedding row best matches u_0.

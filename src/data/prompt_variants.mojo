@@ -15,7 +15,7 @@ check) or an arabic digit (Sino-Korean reading table).
 from std.random import random_si64
 
 
-fn _last_char_has_batchim(text: String) -> Bool:
+def _last_char_has_batchim(text: String) -> Bool:
     """Does the last character of `text` end in a batchim?
 
     Handles:
@@ -55,19 +55,19 @@ fn _last_char_has_batchim(text: String) -> Bool:
     return False
 
 
-fn eun_neun(previous: String) -> String:
+def eun_neun(previous: String) -> String:
     return String("은") if _last_char_has_batchim(previous) else String("는")
 
 
-fn i_ga(previous: String) -> String:
+def i_ga(previous: String) -> String:
     return String("이") if _last_char_has_batchim(previous) else String("가")
 
 
-fn eul_reul(previous: String) -> String:
+def eul_reul(previous: String) -> String:
     return String("을") if _last_char_has_batchim(previous) else String("를")
 
 
-fn wa_gwa(previous: String) -> String:
+def wa_gwa(previous: String) -> String:
     return String("과") if _last_char_has_batchim(previous) else String("와")
 
 
@@ -75,7 +75,7 @@ struct PromptVariant(Copyable, Movable):
     var prompt_template: String
     var answer_template: String
 
-    fn __init__(
+    def __init__(
         out self,
         var prompt_template: String,
         var answer_template: String,
@@ -83,22 +83,22 @@ struct PromptVariant(Copyable, Movable):
         self.prompt_template = prompt_template^
         self.answer_template = answer_template^
 
-    fn __copyinit__(out self, read copy: Self):
+    def __init__(out self, *, copy: Self):
         self.prompt_template = String(copy.prompt_template)
         self.answer_template = String(copy.answer_template)
 
-    fn __moveinit__(out self, deinit take: Self):
-        self.prompt_template = take.prompt_template^
-        self.answer_template = take.answer_template^
+    def __init__(out self, *, deinit move: Self):
+        self.prompt_template = move.prompt_template^
+        self.answer_template = move.answer_template^
 
 
-fn _append_bytes(mut buffer: List[UInt8], text: String):
+def _append_bytes(mut buffer: List[UInt8], text: String):
     var raw = text.as_bytes()
     for index in range(len(raw)):
         buffer.append(raw[index])
 
 
-fn _substitute_all(
+def _substitute_all(
     text: String, placeholder: String, replacement: String
 ) -> String:
     var text_bytes = text.as_bytes()
@@ -122,7 +122,7 @@ fn _substitute_all(
     return String(unsafe_from_utf8=Span(buffer))
 
 
-fn _fill_korean_particles(text: String) -> String:
+def _fill_korean_particles(text: String) -> String:
     """Replace `{은는}` / `{이가}` / `{을를}` / `{과와}` by looking at the
     text accumulated so far (preceding character decides batchim)."""
     var text_bytes = text.as_bytes()
@@ -176,7 +176,7 @@ fn _fill_korean_particles(text: String) -> String:
     return String(unsafe_from_utf8=Span(buffer))
 
 
-fn fill_binary_variant(
+def fill_binary_variant(
     variant: PromptVariant,
     left_value: Int,
     right_value: Int,
@@ -199,7 +199,7 @@ fn fill_binary_variant(
     return (prompt, answer)
 
 
-fn fill_unary_variant(
+def fill_unary_variant(
     variant: PromptVariant,
     value: Int,
     result_text: String,
@@ -214,13 +214,13 @@ fn fill_unary_variant(
     return (prompt, answer)
 
 
-fn pick_random_variant(variants: List[PromptVariant]) raises -> PromptVariant:
+def pick_random_variant(variants: List[PromptVariant]) raises -> PromptVariant:
     var last_index = len(variants) - 1
     var picked_index = Int(random_si64(0, Int64(last_index)))
     return variants[picked_index].copy()
 
 
-fn addition_variants(language_code: String) raises -> List[PromptVariant]:
+def addition_variants(language_code: String) raises -> List[PromptVariant]:
     var variants = List[PromptVariant]()
     if language_code == String("en"):
         variants.append(PromptVariant(
@@ -379,7 +379,7 @@ fn addition_variants(language_code: String) raises -> List[PromptVariant]:
     raise Error("addition_variants: unsupported language")
 
 
-fn subtraction_variants(language_code: String) raises -> List[PromptVariant]:
+def subtraction_variants(language_code: String) raises -> List[PromptVariant]:
     var variants = List[PromptVariant]()
     if language_code == String("en"):
         variants.append(PromptVariant(
@@ -538,7 +538,7 @@ fn subtraction_variants(language_code: String) raises -> List[PromptVariant]:
     raise Error("subtraction_variants: unsupported language")
 
 
-fn multiplication_variants(language_code: String) raises -> List[PromptVariant]:
+def multiplication_variants(language_code: String) raises -> List[PromptVariant]:
     var variants = List[PromptVariant]()
     if language_code == String("en"):
         variants.append(PromptVariant(

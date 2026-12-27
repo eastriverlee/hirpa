@@ -40,7 +40,7 @@ struct HangulJamoIndices(Copyable, Movable):
     var jungseong_index: Int
     var jongseong_index: Int
 
-    fn __init__(
+    def __init__(
         out self,
         choseong_index: Int,
         jungseong_index: Int,
@@ -51,11 +51,11 @@ struct HangulJamoIndices(Copyable, Movable):
         self.jongseong_index = jongseong_index
 
 
-fn is_hangul_syllable(codepoint: Int) -> Bool:
+def is_hangul_syllable(codepoint: Int) -> Bool:
     return codepoint >= HangulSyllableStart and codepoint <= HangulSyllableEnd
 
 
-fn decompose_hangul_syllable(codepoint: Int) raises -> HangulJamoIndices:
+def decompose_hangul_syllable(codepoint: Int) raises -> HangulJamoIndices:
     if not is_hangul_syllable(codepoint):
         raise Error("decompose_hangul_syllable: codepoint is not a Hangul syllable")
     var syllable_offset = codepoint - HangulSyllableStart
@@ -66,7 +66,7 @@ fn decompose_hangul_syllable(codepoint: Int) raises -> HangulJamoIndices:
     return HangulJamoIndices(choseong_index, jungseong_index, jongseong_index)
 
 
-fn compose_hangul_syllable(
+def compose_hangul_syllable(
     choseong_index: Int,
     jungseong_index: Int,
     jongseong_index: Int,
@@ -85,12 +85,12 @@ fn compose_hangul_syllable(
     )
 
 
-fn has_batchim(codepoint: Int) raises -> Bool:
+def has_batchim(codepoint: Int) raises -> Bool:
     var indices = decompose_hangul_syllable(codepoint)
     return indices.jongseong_index != 0
 
 
-fn hangul_syllable_codepoints(text: String) raises -> List[Int]:
+def hangul_syllable_codepoints(text: String) raises -> List[Int]:
     var codepoints = List[Int]()
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
@@ -103,11 +103,11 @@ fn hangul_syllable_codepoints(text: String) raises -> List[Int]:
     return codepoints^
 
 
-fn count_hangul_syllables(text: String) raises -> Int:
+def count_hangul_syllables(text: String) raises -> Int:
     return len(hangul_syllable_codepoints(text))
 
 
-fn choseong_compatibility_codepoint(choseong_index: Int) raises -> Int:
+def choseong_compatibility_codepoint(choseong_index: Int) raises -> Int:
     # 초성 lookup table — Hangul Compatibility Jamo codepoints. The
     # mapping is *not* linear because HCJ interleaves single/double
     # consonants; doing this by index table avoids a long branching
@@ -118,13 +118,13 @@ fn choseong_compatibility_codepoint(choseong_index: Int) raises -> Int:
     return table[choseong_index]
 
 
-fn jungseong_compatibility_codepoint(jungseong_index: Int) raises -> Int:
+def jungseong_compatibility_codepoint(jungseong_index: Int) raises -> Int:
     if jungseong_index < 0 or jungseong_index >= JungseongCount:
         raise Error("jungseong_compatibility_codepoint: index out of range")
     return 0x314F + jungseong_index
 
 
-fn jongseong_compatibility_codepoint(jongseong_index: Int) raises -> Int:
+def jongseong_compatibility_codepoint(jongseong_index: Int) raises -> Int:
     # 종성 index 0 means "no 받침" — caller must check with has_batchim
     # first. For index 1..27 the HCJ codepoints are returned via table.
     if jongseong_index <= 0 or jongseong_index >= JongseongCount:
@@ -133,7 +133,7 @@ fn jongseong_compatibility_codepoint(jongseong_index: Int) raises -> Int:
     return table[jongseong_index - 1]
 
 
-fn _choseong_codepoint_table() -> List[Int]:
+def _choseong_codepoint_table() -> List[Int]:
     var table = List[Int]()
     table.append(0x3131)  # ㄱ
     table.append(0x3132)  # ㄲ
@@ -157,7 +157,7 @@ fn _choseong_codepoint_table() -> List[Int]:
     return table^
 
 
-fn _jongseong_codepoint_table() -> List[Int]:
+def _jongseong_codepoint_table() -> List[Int]:
     var table = List[Int]()
     table.append(0x3131)  # ㄱ
     table.append(0x3132)  # ㄲ

@@ -18,14 +18,14 @@ comptime CjkUnifiedIdeographsStart = 0x4E00
 comptime CjkUnifiedIdeographsEnd = 0x9FFF
 
 
-fn is_cjk_ideograph(codepoint: Int) -> Bool:
+def is_cjk_ideograph(codepoint: Int) -> Bool:
     return (
         codepoint >= CjkUnifiedIdeographsStart
         and codepoint <= CjkUnifiedIdeographsEnd
     )
 
 
-fn contains_cjk_ideograph(text: String) raises -> Bool:
+def contains_cjk_ideograph(text: String) raises -> Bool:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -37,7 +37,7 @@ fn contains_cjk_ideograph(text: String) raises -> Bool:
     return False
 
 
-fn count_cjk_ideographs(text: String) raises -> Int:
+def count_cjk_ideographs(text: String) raises -> Int:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -50,7 +50,7 @@ fn count_cjk_ideographs(text: String) raises -> Int:
     return count
 
 
-fn extract_cjk_ideographs(text: String) raises -> String:
+def extract_cjk_ideographs(text: String) raises -> String:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0

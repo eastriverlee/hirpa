@@ -18,7 +18,7 @@ end-to-end. Mean-pool stays here as a named baseline for ablation.
 from src.tensor import Float2D
 
 
-fn mean_pool_encode(
+def mean_pool_encode(
     char_embeddings: Float2D,
     v_0_out: Float2D,
     token_count: Int,

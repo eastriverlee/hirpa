@@ -25,19 +25,19 @@ comptime ArabicHarakatStart = 0x064B
 comptime ArabicHarakatEnd = 0x0652
 
 
-fn is_arabic_letter(codepoint: Int) -> Bool:
+def is_arabic_letter(codepoint: Int) -> Bool:
     return (
         codepoint >= ArabicLetterStart and codepoint <= ArabicLetterEnd
     )
 
 
-fn is_arabic_harakat(codepoint: Int) -> Bool:
+def is_arabic_harakat(codepoint: Int) -> Bool:
     return (
         codepoint >= ArabicHarakatStart and codepoint <= ArabicHarakatEnd
     )
 
 
-fn count_arabic_letters(text: String) raises -> Int:
+def count_arabic_letters(text: String) raises -> Int:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -50,7 +50,7 @@ fn count_arabic_letters(text: String) raises -> Int:
     return count
 
 
-fn count_arabic_harakat(text: String) raises -> Int:
+def count_arabic_harakat(text: String) raises -> Int:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -63,7 +63,7 @@ fn count_arabic_harakat(text: String) raises -> Int:
     return count
 
 
-fn strip_arabic_harakat(text: String) raises -> String:
+def strip_arabic_harakat(text: String) raises -> String:
     var bytes = text.as_bytes()
     var total_bytes = len(bytes)
     var offset = 0
@@ -85,7 +85,7 @@ fn strip_arabic_harakat(text: String) raises -> String:
 # الـ they stay distinctly pronounced (al-qamar, al-kitaab).
 
 
-fn is_arabic_sun_letter(codepoint: Int) -> Bool:
+def is_arabic_sun_letter(codepoint: Int) -> Bool:
     if codepoint == 0x062A:   # ت
         return True
     if codepoint == 0x062B:   # ث
@@ -117,13 +117,13 @@ fn is_arabic_sun_letter(codepoint: Int) -> Bool:
     return False
 
 
-fn is_arabic_moon_letter(codepoint: Int) -> Bool:
+def is_arabic_moon_letter(codepoint: Int) -> Bool:
     if not is_arabic_letter(codepoint):
         return False
     return not is_arabic_sun_letter(codepoint)
 
 
-fn starts_with_arabic_sun_letter(word: String) raises -> Bool:
+def starts_with_arabic_sun_letter(word: String) raises -> Bool:
     var bytes = word.as_bytes()
     if len(bytes) == 0:
         return False
@@ -135,5 +135,5 @@ comptime ArabicAlif = 0x0627
 comptime ArabicLam = 0x0644
 
 
-fn prepend_definite_article(word: String) -> String:
+def prepend_definite_article(word: String) -> String:
     return String(chr(ArabicAlif)) + String(chr(ArabicLam)) + word

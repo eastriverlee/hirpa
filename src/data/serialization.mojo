@@ -23,7 +23,7 @@ strict on shape (exactly one tab per line, non-empty both sides).
 from src.data.batch import TokenizedExample
 
 
-fn _ids_to_comma_text(ids: List[Int]) -> String:
+def _ids_to_comma_text(ids: List[Int]) -> String:
     var result = String("")
     for index in range(len(ids)):
         if index > 0:
@@ -32,7 +32,7 @@ fn _ids_to_comma_text(ids: List[Int]) -> String:
     return result
 
 
-fn _parse_comma_ids(text: String) raises -> List[Int]:
+def _parse_comma_ids(text: String) raises -> List[Int]:
     var ids = List[Int]()
     if len(text.as_bytes()) == 0:
         return ids^
@@ -45,7 +45,7 @@ fn _parse_comma_ids(text: String) raises -> List[Int]:
     return ids^
 
 
-fn serialize_tokenized_example(example: TokenizedExample) -> String:
+def serialize_tokenized_example(example: TokenizedExample) -> String:
     return (
         _ids_to_comma_text(example.question_token_ids)
         + String("\t")
@@ -53,7 +53,7 @@ fn serialize_tokenized_example(example: TokenizedExample) -> String:
     )
 
 
-fn deserialize_tokenized_example(line: String) raises -> TokenizedExample:
+def deserialize_tokenized_example(line: String) raises -> TokenizedExample:
     var parts = line.split(String("\t"))
     if len(parts) != 2:
         raise Error("deserialize_tokenized_example: expected exactly one tab")
@@ -62,7 +62,7 @@ fn deserialize_tokenized_example(line: String) raises -> TokenizedExample:
     return TokenizedExample(question_ids^, answer_ids^)
 
 
-fn write_tokenized_examples_to_tsv(
+def write_tokenized_examples_to_tsv(
     examples: List[TokenizedExample],
     path: String,
 ) raises:
@@ -74,14 +74,14 @@ fn write_tokenized_examples_to_tsv(
             file_handle.write("\n")
 
 
-fn _line_is_comment_or_empty(line: String) -> Bool:
+def _line_is_comment_or_empty(line: String) -> Bool:
     var bytes = line.as_bytes()
     if len(bytes) == 0:
         return True
     return bytes[0] == UInt8(ord("#"))
 
 
-fn read_tokenized_examples_from_tsv(path: String) raises -> List[TokenizedExample]:
+def read_tokenized_examples_from_tsv(path: String) raises -> List[TokenizedExample]:
     var examples = List[TokenizedExample]()
     with open(path, "r") as file_handle:
         var content = file_handle.read()

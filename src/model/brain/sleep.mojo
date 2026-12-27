@@ -20,7 +20,7 @@ currently active.
 from src.tensor import Float2D, Float3D, Float4D
 
 
-fn distill_hebbian_into_slow(
+def distill_hebbian_into_slow(
     W_v: Float2D,
     hebbian: Float4D,
     alpha: Float32,
@@ -42,7 +42,7 @@ fn distill_hebbian_into_slow(
             W_v[row, col] = W_v[row, col][0] + alpha * (accumulator / normalizer)
 
 
-fn decay_hebbian(
+def decay_hebbian(
     hebbian_out: Float4D,
     hebbian_in: Float4D,
     beta: Float32,
@@ -63,7 +63,7 @@ fn decay_hebbian(
                     )
 
 
-fn reset_shallow_slots(
+def reset_shallow_slots(
     slots: Float3D,
     shallow_count: Int,
     reset_factor: Float32,

@@ -131,12 +131,12 @@ struct VerifiableExample(Copyable, Movable):
     var question: String
     var answer: String
 
-    fn __init__(out self, question: String, answer: String):
+    def __init__(out self, question: String, answer: String):
         self.question = question
         self.answer = answer
 
 
-fn default_ascii_word_bank() -> List[String]:
+def default_ascii_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("apple"))
     bank.append(String("banana"))
@@ -161,7 +161,7 @@ fn default_ascii_word_bank() -> List[String]:
     return bank^
 
 
-fn count_ascii_character(text: String, target: String) -> Int:
+def count_ascii_character(text: String, target: String) -> Int:
     var text_bytes = text.as_bytes()
     var target_bytes = target.as_bytes()
     if len(target_bytes) != 1:
@@ -174,7 +174,7 @@ fn count_ascii_character(text: String, target: String) -> Int:
     return count
 
 
-fn reverse_ascii(text: String) -> String:
+def reverse_ascii(text: String) -> String:
     var reversed = String("")
     var bytes = text.as_bytes()
     for reverse_index in range(len(bytes) - 1, -1, -1):
@@ -182,32 +182,32 @@ fn reverse_ascii(text: String) -> String:
     return reversed
 
 
-fn repeat_ascii(text: String, times: Int) -> String:
+def repeat_ascii(text: String, times: Int) -> String:
     var result = String("")
     for _ in range(times):
         result += text
     return result
 
 
-fn ascii_character_at(text: String, position_one_indexed: Int) -> String:
+def ascii_character_at(text: String, position_one_indexed: Int) -> String:
     var bytes = text.as_bytes()
     if position_one_indexed < 1 or position_one_indexed > len(bytes):
         return String("")
     return String(chr(Int(bytes[position_one_indexed - 1])))
 
 
-fn _pick_random_word(word_bank: List[String]) raises -> String:
+def _pick_random_word(word_bank: List[String]) raises -> String:
     var last_index = len(word_bank) - 1
     var picked_index = Int(random_si64(0, Int64(last_index)))
     return String(word_bank[picked_index])
 
 
-fn _pick_random_lowercase_letter() raises -> String:
+def _pick_random_lowercase_letter() raises -> String:
     var offset = Int(random_si64(0, 25))
     return String(chr(ord("a") + offset))
 
 
-fn _phrase_char_count_question(word: String, letter: String) raises -> String:
+def _phrase_char_count_question(word: String, letter: String) raises -> String:
     var kind = Int(random_si64(0, 2))
     if kind == 0:
         return (
@@ -225,7 +225,7 @@ fn _phrase_char_count_question(word: String, letter: String) raises -> String:
     )
 
 
-fn generate_char_count_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_char_count_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var letter = _pick_random_lowercase_letter()
     var count = count_ascii_character(word, letter)
@@ -233,7 +233,7 @@ fn generate_char_count_example(word_bank: List[String]) raises -> VerifiableExam
     return VerifiableExample(question, String(count))
 
 
-fn generate_random_ascii_string(
+def generate_random_ascii_string(
     min_length: Int, max_length: Int
 ) raises -> String:
     var length = Int(random_si64(Int64(min_length), Int64(max_length)))
@@ -244,7 +244,7 @@ fn generate_random_ascii_string(
     return result
 
 
-fn perturb_ascii_string(
+def perturb_ascii_string(
     text: String, perturbation_count: Int
 ) raises -> String:
     var bytes = text.as_bytes()
@@ -264,7 +264,7 @@ fn perturb_ascii_string(
     return result
 
 
-fn generate_nonsense_char_count_example() raises -> VerifiableExample:
+def generate_nonsense_char_count_example() raises -> VerifiableExample:
     """Count occurrences of a letter in a random gibberish string.
 
     No dictionary: the string is a uniformly sampled run of lowercase
@@ -276,7 +276,7 @@ fn generate_nonsense_char_count_example() raises -> VerifiableExample:
     return VerifiableExample(question, String(count))
 
 
-fn generate_perturbed_char_count_example(
+def generate_perturbed_char_count_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     """Count occurrences in a real word with 1–2 random letter swaps.
@@ -292,7 +292,7 @@ fn generate_perturbed_char_count_example(
     return VerifiableExample(question, String(count))
 
 
-fn _phrase_length_question(word: String) raises -> String:
+def _phrase_length_question(word: String) raises -> String:
     var kind = Int(random_si64(0, 2))
     if kind == 0:
         return (
@@ -304,14 +304,14 @@ fn _phrase_length_question(word: String) raises -> String:
     return String("Count the characters in '") + word + String("'.")
 
 
-fn generate_length_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_length_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var length = len(word.as_bytes())
     var question = _phrase_length_question(word)
     return VerifiableExample(question, String(length))
 
 
-fn _phrase_repeat_question(word: String, times: Int) raises -> String:
+def _phrase_repeat_question(word: String, times: Int) raises -> String:
     var kind = Int(random_si64(0, 2))
     var times_text = String(times)
     if kind == 0:
@@ -330,7 +330,7 @@ fn _phrase_repeat_question(word: String, times: Int) raises -> String:
     )
 
 
-fn generate_repeat_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_repeat_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var times = Int(random_si64(2, 4))
     var repeated = repeat_ascii(word, times)
@@ -338,7 +338,7 @@ fn generate_repeat_example(word_bank: List[String]) raises -> VerifiableExample:
     return VerifiableExample(question, repeated)
 
 
-fn _phrase_reverse_question(word: String) raises -> String:
+def _phrase_reverse_question(word: String) raises -> String:
     var kind = Int(random_si64(0, 2))
     if kind == 0:
         return String("Reverse '") + word + String("' character by character.")
@@ -347,14 +347,14 @@ fn _phrase_reverse_question(word: String) raises -> String:
     return String("What is '") + word + String("' reversed?")
 
 
-fn generate_reverse_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_reverse_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var reversed_word = reverse_ascii(word)
     var question = _phrase_reverse_question(word)
     return VerifiableExample(question, reversed_word)
 
 
-fn _phrase_position_question(word: String, position: Int) raises -> String:
+def _phrase_position_question(word: String, position: Int) raises -> String:
     var kind = Int(random_si64(0, 2))
     var position_text = String(position)
     if kind == 0:
@@ -373,7 +373,7 @@ fn _phrase_position_question(word: String, position: Int) raises -> String:
     )
 
 
-fn generate_position_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_position_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var last_position = len(word.as_bytes())
     var position = Int(random_si64(1, Int64(last_position)))
@@ -382,7 +382,7 @@ fn generate_position_example(word_bank: List[String]) raises -> VerifiableExampl
     return VerifiableExample(question, character)
 
 
-fn count_ascii_substring(text: String, substring: String) -> Int:
+def count_ascii_substring(text: String, substring: String) -> Int:
     var text_bytes = text.as_bytes()
     var substring_bytes = substring.as_bytes()
     var text_length = len(text_bytes)
@@ -403,7 +403,7 @@ fn count_ascii_substring(text: String, substring: String) -> Int:
     return count
 
 
-fn replace_ascii_character(text: String, original: String, replacement: String) -> String:
+def replace_ascii_character(text: String, original: String, replacement: String) -> String:
     var text_bytes = text.as_bytes()
     var original_bytes = original.as_bytes()
     var replacement_bytes = replacement.as_bytes()
@@ -420,7 +420,7 @@ fn replace_ascii_character(text: String, original: String, replacement: String) 
     return result
 
 
-fn count_unique_ascii_characters(text: String) -> Int:
+def count_unique_ascii_characters(text: String) -> Int:
     var text_bytes = text.as_bytes()
     var seen = List[Bool]()
     for _ in range(256):
@@ -434,7 +434,7 @@ fn count_unique_ascii_characters(text: String) -> Int:
     return unique_count
 
 
-fn is_ascii_palindrome(text: String) -> Bool:
+def is_ascii_palindrome(text: String) -> Bool:
     var text_bytes = text.as_bytes()
     var length = len(text_bytes)
     for offset in range(length // 2):
@@ -443,7 +443,7 @@ fn is_ascii_palindrome(text: String) -> Bool:
     return True
 
 
-fn sort_ascii_characters(text: String) -> String:
+def sort_ascii_characters(text: String) -> String:
     var bytes = text.as_bytes()
     var byte_values = List[Int]()
     for index in range(len(bytes)):
@@ -462,7 +462,7 @@ fn sort_ascii_characters(text: String) -> String:
     return result
 
 
-fn first_occurrence_position(text: String, target: String) -> Int:
+def first_occurrence_position(text: String, target: String) -> Int:
     var text_bytes = text.as_bytes()
     var target_bytes = target.as_bytes()
     if len(target_bytes) != 1:
@@ -474,7 +474,7 @@ fn first_occurrence_position(text: String, target: String) -> Int:
     return 0
 
 
-fn to_ascii_uppercase(text: String) -> String:
+def to_ascii_uppercase(text: String) -> String:
     var bytes = text.as_bytes()
     var result = String("")
     for index in range(len(bytes)):
@@ -486,7 +486,7 @@ fn to_ascii_uppercase(text: String) -> String:
     return result
 
 
-fn to_ascii_lowercase(text: String) -> String:
+def to_ascii_lowercase(text: String) -> String:
     var bytes = text.as_bytes()
     var result = String("")
     for index in range(len(bytes)):
@@ -498,7 +498,7 @@ fn to_ascii_lowercase(text: String) -> String:
     return result
 
 
-fn is_ascii_isogram(text: String) -> Bool:
+def is_ascii_isogram(text: String) -> Bool:
     var bytes = text.as_bytes()
     var seen = List[Bool]()
     for _ in range(256):
@@ -511,15 +511,15 @@ fn is_ascii_isogram(text: String) -> Bool:
     return True
 
 
-fn contains_ascii_substring(text: String, substring: String) -> Bool:
+def contains_ascii_substring(text: String, substring: String) -> Bool:
     return count_ascii_substring(text, substring) > 0
 
 
-fn avoids_ascii_character(text: String, target: String) -> Bool:
+def avoids_ascii_character(text: String, target: String) -> Bool:
     return count_ascii_character(text, target) == 0
 
 
-fn starts_with_ascii(text: String, prefix: String) -> Bool:
+def starts_with_ascii(text: String, prefix: String) -> Bool:
     var text_bytes = text.as_bytes()
     var prefix_bytes = prefix.as_bytes()
     if len(prefix_bytes) > len(text_bytes):
@@ -530,7 +530,7 @@ fn starts_with_ascii(text: String, prefix: String) -> Bool:
     return True
 
 
-fn ends_with_ascii(text: String, suffix: String) -> Bool:
+def ends_with_ascii(text: String, suffix: String) -> Bool:
     var text_bytes = text.as_bytes()
     var suffix_bytes = suffix.as_bytes()
     if len(suffix_bytes) > len(text_bytes):
@@ -542,7 +542,7 @@ fn ends_with_ascii(text: String, suffix: String) -> Bool:
     return True
 
 
-fn is_ascii_pangram(text: String) -> Bool:
+def is_ascii_pangram(text: String) -> Bool:
     var bytes = text.as_bytes()
     var seen_letters = List[Bool]()
     for _ in range(26):
@@ -560,13 +560,13 @@ fn is_ascii_pangram(text: String) -> Bool:
     return True
 
 
-fn _pick_character_from_word(word: String) raises -> String:
+def _pick_character_from_word(word: String) raises -> String:
     var word_bytes = word.as_bytes()
     var position = Int(random_si64(0, Int64(len(word_bytes) - 1)))
     return String(chr(Int(word_bytes[position])))
 
 
-fn _pick_distinct_lowercase_letter(avoided: String) raises -> String:
+def _pick_distinct_lowercase_letter(avoided: String) raises -> String:
     var avoided_bytes = avoided.as_bytes()
     var avoided_value = Int(avoided_bytes[0]) if len(avoided_bytes) == 1 else -1
     while True:
@@ -576,7 +576,7 @@ fn _pick_distinct_lowercase_letter(avoided: String) raises -> String:
             return candidate
 
 
-fn generate_substring_count_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_substring_count_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var first_character = _pick_character_from_word(word)
     var second_character = _pick_random_lowercase_letter()
@@ -590,7 +590,7 @@ fn generate_substring_count_example(word_bank: List[String]) raises -> Verifiabl
     return VerifiableExample(question, String(occurrence_count))
 
 
-fn generate_replace_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_replace_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var original = _pick_character_from_word(word)
     var replacement = _pick_distinct_lowercase_letter(original)
@@ -604,7 +604,7 @@ fn generate_replace_example(word_bank: List[String]) raises -> VerifiableExample
     return VerifiableExample(question, replaced)
 
 
-fn generate_unique_characters_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_unique_characters_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var unique_count = count_unique_ascii_characters(word)
     var question = (
@@ -614,7 +614,7 @@ fn generate_unique_characters_example(word_bank: List[String]) raises -> Verifia
     return VerifiableExample(question, String(unique_count))
 
 
-fn default_korean_word_bank() -> List[String]:
+def default_korean_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("안녕"))
     bank.append(String("사과"))
@@ -634,7 +634,7 @@ fn default_korean_word_bank() -> List[String]:
     return bank^
 
 
-fn generate_has_batchim_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_has_batchim_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var syllables = hangul_syllable_codepoints(word)
     if len(syllables) == 0:
@@ -650,7 +650,7 @@ fn generate_has_batchim_example(word_bank: List[String]) raises -> VerifiableExa
     return VerifiableExample(question, answer)
 
 
-fn generate_choseong_extraction_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_choseong_extraction_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var syllables = hangul_syllable_codepoints(word)
     if len(syllables) == 0:
@@ -666,7 +666,7 @@ fn generate_choseong_extraction_example(word_bank: List[String]) raises -> Verif
     return VerifiableExample(question, answer)
 
 
-fn generate_jungseong_extraction_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_jungseong_extraction_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var syllables = hangul_syllable_codepoints(word)
     if len(syllables) == 0:
@@ -682,7 +682,7 @@ fn generate_jungseong_extraction_example(word_bank: List[String]) raises -> Veri
     return VerifiableExample(question, answer)
 
 
-fn count_jamo_in_word(word: String, target_jamo_codepoint: Int) raises -> Int:
+def count_jamo_in_word(word: String, target_jamo_codepoint: Int) raises -> Int:
     var syllables = hangul_syllable_codepoints(word)
     var count = 0
     for syllable_index in range(len(syllables)):
@@ -706,7 +706,7 @@ comptime KoreanParticleKindTopic = 2
 comptime KoreanParticleKindCount = 3
 
 
-fn generate_korean_particle_example(
+def generate_korean_particle_example(
     noun_bank: List[String],
 ) raises -> VerifiableExample:
     var noun = _pick_random_word(noun_bank)
@@ -733,7 +733,7 @@ fn generate_korean_particle_example(
     return VerifiableExample(question, particle)
 
 
-fn generate_jamo_count_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_jamo_count_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var choseong_pool_index = Int(random_si64(0, Int64(ChoseongCount - 1)))
     var target_jamo_cp = choseong_compatibility_codepoint(choseong_pool_index)
@@ -746,7 +746,7 @@ fn generate_jamo_count_example(word_bank: List[String]) raises -> VerifiableExam
     return VerifiableExample(question, String(occurrence_count))
 
 
-fn _phrase_palindrome_question(subject: String) raises -> String:
+def _phrase_palindrome_question(subject: String) raises -> String:
     var kind = Int(random_si64(0, 2))
     if kind == 0:
         return (
@@ -764,7 +764,7 @@ fn _phrase_palindrome_question(subject: String) raises -> String:
     )
 
 
-fn generate_palindrome_check_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_palindrome_check_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var test_against = _pick_random_lowercase_letter()
     var coin = Int(random_si64(0, 1))
@@ -774,7 +774,7 @@ fn generate_palindrome_check_example(word_bank: List[String]) raises -> Verifiab
     return VerifiableExample(question, answer)
 
 
-fn split_text_lines(text: String) raises -> List[String]:
+def split_text_lines(text: String) raises -> List[String]:
     var lines = List[String]()
     var current_line = String("")
     var bytes = text.as_bytes()
@@ -792,7 +792,7 @@ fn split_text_lines(text: String) raises -> List[String]:
     return lines^
 
 
-fn first_codepoint_of_text(text: String) raises -> Int:
+def first_codepoint_of_text(text: String) raises -> Int:
     var bytes = text.as_bytes()
     if len(bytes) == 0:
         return -1
@@ -800,7 +800,7 @@ fn first_codepoint_of_text(text: String) raises -> Int:
     return decoded.codepoint
 
 
-fn _join_with_newlines(var pieces: List[String]) -> String:
+def _join_with_newlines(var pieces: List[String]) -> String:
     var result = String("")
     for piece_index in range(len(pieces)):
         if piece_index > 0:
@@ -809,7 +809,7 @@ fn _join_with_newlines(var pieces: List[String]) -> String:
     return result
 
 
-fn default_pangram_sentence_bank() -> List[String]:
+def default_pangram_sentence_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("The quick brown fox jumps over the lazy dog"))
     bank.append(String("Pack my box with five dozen liquor jugs"))
@@ -824,7 +824,7 @@ fn default_pangram_sentence_bank() -> List[String]:
     return bank^
 
 
-fn generate_sort_characters_example(
+def generate_sort_characters_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -836,7 +836,7 @@ fn generate_sort_characters_example(
     return VerifiableExample(question, sorted_word)
 
 
-fn generate_first_occurrence_example(
+def generate_first_occurrence_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -850,7 +850,7 @@ fn generate_first_occurrence_example(
     return VerifiableExample(question, String(position))
 
 
-fn generate_to_uppercase_example(
+def generate_to_uppercase_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -862,7 +862,7 @@ fn generate_to_uppercase_example(
     return VerifiableExample(question, uppercase_word)
 
 
-fn generate_to_lowercase_example(
+def generate_to_lowercase_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -875,7 +875,7 @@ fn generate_to_lowercase_example(
     return VerifiableExample(question, lowercase_word)
 
 
-fn generate_is_isogram_example(
+def generate_is_isogram_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -887,7 +887,7 @@ fn generate_is_isogram_example(
     return VerifiableExample(question, answer)
 
 
-fn _pick_substring_of_length_from_word(word: String, length: Int) raises -> String:
+def _pick_substring_of_length_from_word(word: String, length: Int) raises -> String:
     var bytes = word.as_bytes()
     if length >= len(bytes):
         return String(word)
@@ -898,13 +898,13 @@ fn _pick_substring_of_length_from_word(word: String, length: Int) raises -> Stri
     return result
 
 
-fn _pick_random_letter_pair() raises -> String:
+def _pick_random_letter_pair() raises -> String:
     var first = _pick_random_lowercase_letter()
     var second = _pick_random_lowercase_letter()
     return first + second
 
 
-fn generate_contains_substring_example(
+def generate_contains_substring_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -924,7 +924,7 @@ fn generate_contains_substring_example(
     return VerifiableExample(question, answer)
 
 
-fn generate_avoids_letter_example(
+def generate_avoids_letter_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -939,7 +939,7 @@ fn generate_avoids_letter_example(
     return VerifiableExample(question, answer)
 
 
-fn generate_starts_with_example(
+def generate_starts_with_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -958,7 +958,7 @@ fn generate_starts_with_example(
     return VerifiableExample(question, answer)
 
 
-fn generate_ends_with_example(
+def generate_ends_with_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -978,7 +978,7 @@ fn generate_ends_with_example(
     return VerifiableExample(question, answer)
 
 
-fn generate_is_pangram_example(
+def generate_is_pangram_example(
     sentence_bank: List[String],
 ) raises -> VerifiableExample:
     var sentence = _pick_random_word(sentence_bank)
@@ -1037,7 +1037,7 @@ comptime EuropeanTaskKindDiacriticCount = 1
 comptime EuropeanTaskKindCount = 2
 
 
-fn default_chinese_word_bank() -> List[String]:
+def default_chinese_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("你好"))
     bank.append(String("世界"))
@@ -1057,7 +1057,7 @@ fn default_chinese_word_bank() -> List[String]:
     return bank^
 
 
-fn default_arabic_word_bank() -> List[String]:
+def default_arabic_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("مَرْحَبًا"))
     bank.append(String("كِتَابٌ"))
@@ -1074,7 +1074,7 @@ fn default_arabic_word_bank() -> List[String]:
     return bank^
 
 
-fn default_hindi_word_bank() -> List[String]:
+def default_hindi_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("नमस्ते"))
     bank.append(String("पानी"))
@@ -1091,7 +1091,7 @@ fn default_hindi_word_bank() -> List[String]:
     return bank^
 
 
-fn default_swahili_word_bank() -> List[String]:
+def default_swahili_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("habari"))
     bank.append(String("jambo"))
@@ -1110,7 +1110,7 @@ fn default_swahili_word_bank() -> List[String]:
     return bank^
 
 
-fn generate_cjk_count_example(
+def generate_cjk_count_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -1122,7 +1122,7 @@ fn generate_cjk_count_example(
     return VerifiableExample(question, String(cjk_count))
 
 
-fn generate_strip_harakat_example(
+def generate_strip_harakat_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -1134,7 +1134,7 @@ fn generate_strip_harakat_example(
     return VerifiableExample(question, stripped)
 
 
-fn generate_devanagari_letter_count_example(
+def generate_devanagari_letter_count_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -1146,7 +1146,7 @@ fn generate_devanagari_letter_count_example(
     return VerifiableExample(question, String(letter_count))
 
 
-fn default_hindi_consonant_bank() -> List[Int]:
+def default_hindi_consonant_bank() -> List[Int]:
     var bank = List[Int]()
     bank.append(0x0915)   # क
     bank.append(0x0917)   # ग
@@ -1169,7 +1169,7 @@ fn default_hindi_consonant_bank() -> List[Int]:
     return bank^
 
 
-fn default_hindi_matra_bank() -> List[Int]:
+def default_hindi_matra_bank() -> List[Int]:
     var bank = List[Int]()
     bank.append(0x093E)   # ा (aa)
     bank.append(0x093F)   # ि (i)
@@ -1183,7 +1183,7 @@ fn default_hindi_matra_bank() -> List[Int]:
     return bank^
 
 
-fn generate_attach_matra_example(
+def generate_attach_matra_example(
     consonant_bank: List[Int],
     matra_bank: List[Int],
 ) raises -> VerifiableExample:
@@ -1200,7 +1200,7 @@ fn generate_attach_matra_example(
     return VerifiableExample(question, composed)
 
 
-fn generate_arabic_sun_letter_check_example(
+def generate_arabic_sun_letter_check_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -1217,7 +1217,7 @@ fn generate_arabic_sun_letter_check_example(
     return VerifiableExample(question, answer)
 
 
-fn generate_arabic_definite_article_example(
+def generate_arabic_definite_article_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -1243,7 +1243,7 @@ comptime LanguageCodeHindi = "hi"
 comptime LanguageCodeSwahili = "sw"
 
 
-fn supported_language_codes() -> List[String]:
+def supported_language_codes() -> List[String]:
     var codes = List[String]()
     codes.append(String("en"))
     codes.append(String("ko"))
@@ -1259,13 +1259,13 @@ fn supported_language_codes() -> List[String]:
     return codes^
 
 
-fn _pick_random_language_code() raises -> String:
+def _pick_random_language_code() raises -> String:
     var codes = supported_language_codes()
     var picked_index = Int(random_si64(0, Int64(len(codes) - 1)))
     return String(codes[picked_index])
 
 
-fn _format_binary_operation_question(
+def _format_binary_operation_question(
     left: Int,
     right: Int,
     operator: String,
@@ -1297,7 +1297,7 @@ fn _format_binary_operation_question(
     raise Error("_format_binary_operation_question: unsupported language")
 
 
-fn _format_digit_sum_question(value: Int, language: String) raises -> String:
+def _format_digit_sum_question(value: Int, language: String) raises -> String:
     var number_text = String(value)
     if language == String("en"):
         return String("What is the sum of the digits of ") + number_text + String("? Answer with a number only.")
@@ -1324,7 +1324,7 @@ fn _format_digit_sum_question(value: Int, language: String) raises -> String:
     raise Error("_format_digit_sum_question: unsupported language")
 
 
-fn _format_digit_count_question(value: Int, language: String) raises -> String:
+def _format_digit_count_question(value: Int, language: String) raises -> String:
     var number_text = String(value)
     if language == String("en"):
         return String("How many digits does ") + number_text + String(" have? Answer with a number only.")
@@ -1351,7 +1351,7 @@ fn _format_digit_count_question(value: Int, language: String) raises -> String:
     raise Error("_format_digit_count_question: unsupported language")
 
 
-fn _format_digit_reverse_question(value: Int, language: String) raises -> String:
+def _format_digit_reverse_question(value: Int, language: String) raises -> String:
     var number_text = String(value)
     if language == String("en"):
         return String("Reverse the digits of ") + number_text + String(". Answer with digits only.")
@@ -1378,7 +1378,7 @@ fn _format_digit_reverse_question(value: Int, language: String) raises -> String
     raise Error("_format_digit_reverse_question: unsupported language")
 
 
-fn _format_digit_sort_question(value: Int, language: String) raises -> String:
+def _format_digit_sort_question(value: Int, language: String) raises -> String:
     var number_text = String(value)
     if language == String("en"):
         return String("Sort the digits of ") + number_text + String(" in ascending order. Answer with digits only.")
@@ -1405,7 +1405,7 @@ fn _format_digit_sort_question(value: Int, language: String) raises -> String:
     raise Error("_format_digit_sort_question: unsupported language")
 
 
-fn _format_division_question(
+def _format_division_question(
     left: Int, right: Int, language: String
 ) raises -> String:
     var expression = String(left) + String(" ÷ ") + String(right)
@@ -1434,7 +1434,7 @@ fn _format_division_question(
     raise Error("_format_division_question: unsupported language")
 
 
-fn _format_modulo_question(
+def _format_modulo_question(
     left: Int, right: Int, language: String
 ) raises -> String:
     var left_text = String(left)
@@ -1464,7 +1464,7 @@ fn _format_modulo_question(
     raise Error("_format_modulo_question: unsupported language")
 
 
-fn _format_even_odd_question(value: Int, language: String) raises -> String:
+def _format_even_odd_question(value: Int, language: String) raises -> String:
     var value_text = String(value)
     if language == String("en"):
         return String("Is ") + value_text + String(" even? Answer with 'yes' or 'no'.")
@@ -1491,7 +1491,7 @@ fn _format_even_odd_question(value: Int, language: String) raises -> String:
     raise Error("_format_even_odd_question: unsupported language")
 
 
-fn _format_prime_check_question(value: Int, language: String) raises -> String:
+def _format_prime_check_question(value: Int, language: String) raises -> String:
     var value_text = String(value)
     if language == String("en"):
         return String("Is ") + value_text + String(" a prime number? Answer with 'yes' or 'no'.")
@@ -1518,7 +1518,7 @@ fn _format_prime_check_question(value: Int, language: String) raises -> String:
     raise Error("_format_prime_check_question: unsupported language")
 
 
-fn _format_compare_question(
+def _format_compare_question(
     left: Int, right: Int, language: String
 ) raises -> String:
     var left_text = String(left)
@@ -1548,7 +1548,7 @@ fn _format_compare_question(
     raise Error("_format_compare_question: unsupported language")
 
 
-fn _format_factorial_question(value: Int, language: String) raises -> String:
+def _format_factorial_question(value: Int, language: String) raises -> String:
     var value_text = String(value)
     if language == String("en"):
         return String("What is ") + value_text + String("! (factorial)? Answer with a number only.")
@@ -1575,7 +1575,7 @@ fn _format_factorial_question(value: Int, language: String) raises -> String:
     raise Error("_format_factorial_question: unsupported language")
 
 
-fn _format_number_to_word_question(value: Int, language: String) raises -> String:
+def _format_number_to_word_question(value: Int, language: String) raises -> String:
     var value_text = String(value)
     if language == String("en"):
         return String("Write the number ") + value_text + String(" as an English word.")
@@ -1602,7 +1602,7 @@ fn _format_number_to_word_question(value: Int, language: String) raises -> Strin
     raise Error("_format_number_to_word_question: unsupported language")
 
 
-fn _format_word_to_number_question(word: String, language: String) raises -> String:
+def _format_word_to_number_question(word: String, language: String) raises -> String:
     if language == String("en"):
         return String("What number does the word '") + word + String("' represent? Answer with a number only.")
     if language == String("ko"):
@@ -1628,7 +1628,7 @@ fn _format_word_to_number_question(word: String, language: String) raises -> Str
     raise Error("_format_word_to_number_question: unsupported language")
 
 
-fn generate_addition_example(language: String) raises -> VerifiableExample:
+def generate_addition_example(language: String) raises -> VerifiableExample:
     var left = Int(random_si64(0, 99))
     var right = Int(random_si64(0, 99))
     var result = add(left, right)
@@ -1637,16 +1637,16 @@ fn generate_addition_example(language: String) raises -> VerifiableExample:
     return VerifiableExample(filled[0], filled[1])
 
 
-fn generate_subtraction_example(language: String) raises -> VerifiableExample:
+def generate_subtraction_example(language: String) raises -> VerifiableExample:
     var left = Int(random_si64(0, 99))
-    var right = Int(random_si64(0, left))  # prevent negative
+    var right = Int(random_si64(0, Int64(left)))  # prevent negative
     var result = subtract(left, right)
     var variant = pick_random_variant(subtraction_variants(language))
     var filled = fill_binary_variant(variant, left, right, result)
     return VerifiableExample(filled[0], filled[1])
 
 
-fn generate_multiplication_example(language: String) raises -> VerifiableExample:
+def generate_multiplication_example(language: String) raises -> VerifiableExample:
     var left = Int(random_si64(0, 12))
     var right = Int(random_si64(0, 12))
     var result = multiply(left, right)
@@ -1655,7 +1655,7 @@ fn generate_multiplication_example(language: String) raises -> VerifiableExample
     return VerifiableExample(filled[0], filled[1])
 
 
-fn generate_division_example(language: String) raises -> VerifiableExample:
+def generate_division_example(language: String) raises -> VerifiableExample:
     var right = Int(random_si64(1, 12))
     var left = Int(random_si64(0, 99))
     var quotient = divide_quotient(left, right)
@@ -1663,7 +1663,7 @@ fn generate_division_example(language: String) raises -> VerifiableExample:
     return VerifiableExample(question, String(quotient))
 
 
-fn generate_modulo_example(language: String) raises -> VerifiableExample:
+def generate_modulo_example(language: String) raises -> VerifiableExample:
     var right = Int(random_si64(2, 12))
     var left = Int(random_si64(0, 99))
     var remainder = divide_remainder(left, right)
@@ -1671,21 +1671,21 @@ fn generate_modulo_example(language: String) raises -> VerifiableExample:
     return VerifiableExample(question, String(remainder))
 
 
-fn generate_even_odd_example(language: String) raises -> VerifiableExample:
+def generate_even_odd_example(language: String) raises -> VerifiableExample:
     var value = Int(random_si64(0, 99))
     var answer = String("yes") if is_even(value) else String("no")
     var question = _format_even_odd_question(value, language)
     return VerifiableExample(question, answer)
 
 
-fn generate_prime_check_example(language: String) raises -> VerifiableExample:
+def generate_prime_check_example(language: String) raises -> VerifiableExample:
     var value = Int(random_si64(2, 50))
     var answer = String("yes") if is_prime(value) else String("no")
     var question = _format_prime_check_question(value, language)
     return VerifiableExample(question, answer)
 
 
-fn generate_number_compare_example(
+def generate_number_compare_example(
     language: String,
 ) raises -> VerifiableExample:
     var left = Int(random_si64(0, 99))
@@ -1702,14 +1702,14 @@ fn generate_number_compare_example(
     return VerifiableExample(question, answer)
 
 
-fn generate_factorial_example(language: String) raises -> VerifiableExample:
+def generate_factorial_example(language: String) raises -> VerifiableExample:
     var value = Int(random_si64(0, 7))
     var result = factorial(value)
     var question = _format_factorial_question(value, language)
     return VerifiableExample(question, String(result))
 
 
-fn generate_number_to_word_example(
+def generate_number_to_word_example(
     language: String,
 ) raises -> VerifiableExample:
     var value = Int(random_si64(0, 10))
@@ -1718,7 +1718,7 @@ fn generate_number_to_word_example(
     return VerifiableExample(question, word)
 
 
-fn generate_word_to_number_example(
+def generate_word_to_number_example(
     language: String,
 ) raises -> VerifiableExample:
     var value = Int(random_si64(0, 10))
@@ -1727,7 +1727,7 @@ fn generate_word_to_number_example(
     return VerifiableExample(question, String(value))
 
 
-fn generate_caesar_encode_example(
+def generate_caesar_encode_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -1740,7 +1740,7 @@ fn generate_caesar_encode_example(
     return VerifiableExample(question, encoded)
 
 
-fn generate_caesar_decode_example(
+def generate_caesar_decode_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var plaintext = _pick_random_word(word_bank)
@@ -1754,7 +1754,7 @@ fn generate_caesar_decode_example(
     return VerifiableExample(question, plaintext)
 
 
-fn generate_rot13_example(
+def generate_rot13_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -1766,7 +1766,7 @@ fn generate_rot13_example(
     return VerifiableExample(question, encoded)
 
 
-fn _shuffle_ascii_characters(text: String) raises -> String:
+def _shuffle_ascii_characters(text: String) raises -> String:
     var bytes = text.as_bytes()
     var characters = List[Int]()
     for index in range(len(bytes)):
@@ -1782,7 +1782,7 @@ fn _shuffle_ascii_characters(text: String) raises -> String:
     return result
 
 
-fn generate_anagram_check_example(
+def generate_anagram_check_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -1800,7 +1800,7 @@ fn generate_anagram_check_example(
     return VerifiableExample(question, answer)
 
 
-fn _generate_random_bracket_string(length: Int) raises -> String:
+def _generate_random_bracket_string(length: Int) raises -> String:
     var openers = List[String]()
     openers.append(String("("))
     openers.append(String("["))
@@ -1834,7 +1834,7 @@ fn _generate_random_bracket_string(length: Int) raises -> String:
     return result
 
 
-fn generate_bracket_match_example() raises -> VerifiableExample:
+def generate_bracket_match_example() raises -> VerifiableExample:
     var length = Int(random_si64(4, 12))
     var text = _generate_random_bracket_string(length)
     var introduce_mismatch = random_si64(0, 1) == 0
@@ -1863,7 +1863,7 @@ fn generate_bracket_match_example() raises -> VerifiableExample:
     return VerifiableExample(question, answer)
 
 
-fn _introduce_consecutive_duplicates(text: String) raises -> String:
+def _introduce_consecutive_duplicates(text: String) raises -> String:
     var bytes = text.as_bytes()
     if len(bytes) == 0:
         return String("")
@@ -1877,7 +1877,7 @@ fn _introduce_consecutive_duplicates(text: String) raises -> String:
     return result
 
 
-fn generate_dedup_example(
+def generate_dedup_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -1890,7 +1890,7 @@ fn generate_dedup_example(
     return VerifiableExample(question, expected)
 
 
-fn generate_most_common_char_example(
+def generate_most_common_char_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -1902,35 +1902,35 @@ fn generate_most_common_char_example(
     return VerifiableExample(question, most_common)
 
 
-fn generate_digit_sum_example(language: String) raises -> VerifiableExample:
+def generate_digit_sum_example(language: String) raises -> VerifiableExample:
     var value = Int(random_si64(0, 99999))
     var total = sum_of_digits(value)
     var question = _format_digit_sum_question(value, language)
     return VerifiableExample(question, String(total))
 
 
-fn generate_digit_count_example(language: String) raises -> VerifiableExample:
+def generate_digit_count_example(language: String) raises -> VerifiableExample:
     var value = Int(random_si64(0, 99999999))
     var digit_count_value = count_digits(value)
     var question = _format_digit_count_question(value, language)
     return VerifiableExample(question, String(digit_count_value))
 
 
-fn generate_digit_reverse_example(language: String) raises -> VerifiableExample:
+def generate_digit_reverse_example(language: String) raises -> VerifiableExample:
     var value = Int(random_si64(0, 99999))
     var reversed_text = reverse_digits_string(value)
     var question = _format_digit_reverse_question(value, language)
     return VerifiableExample(question, reversed_text)
 
 
-fn generate_digit_sort_example(language: String) raises -> VerifiableExample:
+def generate_digit_sort_example(language: String) raises -> VerifiableExample:
     var value = Int(random_si64(0, 99999))
     var sorted_text = sorted_digits_ascending_string(value)
     var question = _format_digit_sort_question(value, language)
     return VerifiableExample(question, sorted_text)
 
 
-fn generate_digit_max_example(language: String) raises -> VerifiableExample:
+def generate_digit_max_example(language: String) raises -> VerifiableExample:
     var value = Int(random_si64(0, 99999))
     var maximum = max_digit(value)
     var number_text = String(value)
@@ -1962,7 +1962,7 @@ fn generate_digit_max_example(language: String) raises -> VerifiableExample:
     return VerifiableExample(question, String(maximum))
 
 
-fn generate_digit_min_example(language: String) raises -> VerifiableExample:
+def generate_digit_min_example(language: String) raises -> VerifiableExample:
     var value = Int(random_si64(0, 99999))
     var minimum = min_digit(value)
     var number_text = String(value)
@@ -2006,7 +2006,7 @@ comptime ArithmeticTaskKindDigitMin = 8
 comptime ArithmeticTaskKindCount = 9
 
 
-fn generate_random_arithmetic_example(language: String) raises -> VerifiableExample:
+def generate_random_arithmetic_example(language: String) raises -> VerifiableExample:
     var kind = Int(random_si64(0, Int64(ArithmeticTaskKindCount - 1)))
     if kind == ArithmeticTaskKindAddition:
         return generate_addition_example(language)
@@ -2027,12 +2027,12 @@ fn generate_random_arithmetic_example(language: String) raises -> VerifiableExam
     return generate_digit_min_example(language)
 
 
-fn generate_random_multilingual_arithmetic_example() raises -> VerifiableExample:
+def generate_random_multilingual_arithmetic_example() raises -> VerifiableExample:
     var language = _pick_random_language_code()
     return generate_random_arithmetic_example(language)
 
 
-fn _format_pad_question(value: Int, width: Int, language: String) raises -> String:
+def _format_pad_question(value: Int, width: Int, language: String) raises -> String:
     var base = String(value)
     var width_text = String(width)
     if language == String("en"):
@@ -2060,7 +2060,7 @@ fn _format_pad_question(value: Int, width: Int, language: String) raises -> Stri
     raise Error("_format_pad_question: unsupported language")
 
 
-fn generate_zero_pad_example(language: String) raises -> VerifiableExample:
+def generate_zero_pad_example(language: String) raises -> VerifiableExample:
     var value = Int(random_si64(0, 9999))
     var value_digit_count = count_digits(value)
     var width = value_digit_count + Int(random_si64(1, 4))
@@ -2069,7 +2069,7 @@ fn generate_zero_pad_example(language: String) raises -> VerifiableExample:
     return VerifiableExample(question, answer)
 
 
-fn _format_date_question(iso_text: String, language: String) raises -> String:
+def _format_date_question(iso_text: String, language: String) raises -> String:
     if language == String("en"):
         return String("Reformat the ISO date ") + iso_text + String(" in English long form.")
     if language == String("ko"):
@@ -2095,7 +2095,7 @@ fn _format_date_question(iso_text: String, language: String) raises -> String:
     raise Error("_format_date_question: unsupported language")
 
 
-fn _pick_random_date() raises -> IsoDate:
+def _pick_random_date() raises -> IsoDate:
     var year = Int(random_si64(1900, 2100))
     var month = Int(random_si64(1, 12))
     var max_day = days_in_month(year, month)
@@ -2103,7 +2103,7 @@ fn _pick_random_date() raises -> IsoDate:
     return IsoDate(year, month, day)
 
 
-fn generate_localized_date_example(language: String) raises -> VerifiableExample:
+def generate_localized_date_example(language: String) raises -> VerifiableExample:
     var date = _pick_random_date()
     var iso_text = format_iso_date(date)
     var localized = format_localized_date(date, language)
@@ -2111,7 +2111,7 @@ fn generate_localized_date_example(language: String) raises -> VerifiableExample
     return VerifiableExample(question, localized)
 
 
-fn _format_leap_year_question(year: Int, language: String) raises -> String:
+def _format_leap_year_question(year: Int, language: String) raises -> String:
     var year_text = String(year)
     if language == String("en"):
         return String("Is ") + year_text + String(" a leap year? Answer with 'yes' or 'no'.")
@@ -2138,7 +2138,7 @@ fn _format_leap_year_question(year: Int, language: String) raises -> String:
     raise Error("_format_leap_year_question: unsupported language")
 
 
-fn _format_day_of_week_question(
+def _format_day_of_week_question(
     iso_text: String, language: String
 ) raises -> String:
     if language == String("en"):
@@ -2166,7 +2166,7 @@ fn _format_day_of_week_question(
     raise Error("_format_day_of_week_question: unsupported language")
 
 
-fn _format_days_between_question(
+def _format_days_between_question(
     iso_a: String, iso_b: String, language: String
 ) raises -> String:
     if language == String("en"):
@@ -2194,7 +2194,7 @@ fn _format_days_between_question(
     raise Error("_format_days_between_question: unsupported language")
 
 
-fn _format_days_in_month_question(
+def _format_days_in_month_question(
     year: Int, month: Int, language: String
 ) raises -> String:
     var year_text = String(year)
@@ -2224,14 +2224,14 @@ fn _format_days_in_month_question(
     raise Error("_format_days_in_month_question: unsupported language")
 
 
-fn generate_leap_year_example(language: String) raises -> VerifiableExample:
+def generate_leap_year_example(language: String) raises -> VerifiableExample:
     var year = Int(random_si64(1800, 2400))
     var answer = String("yes") if is_leap_year(year) else String("no")
     var question = _format_leap_year_question(year, language)
     return VerifiableExample(question, answer)
 
 
-fn generate_day_of_week_example(language: String) raises -> VerifiableExample:
+def generate_day_of_week_example(language: String) raises -> VerifiableExample:
     var date = _pick_random_date()
     var iso_text = format_iso_date(date)
     var weekday = day_of_week_iso(date)
@@ -2239,7 +2239,7 @@ fn generate_day_of_week_example(language: String) raises -> VerifiableExample:
     return VerifiableExample(question, String(weekday))
 
 
-fn generate_days_between_example(
+def generate_days_between_example(
     language: String,
 ) raises -> VerifiableExample:
     var left = _pick_random_date()
@@ -2251,7 +2251,7 @@ fn generate_days_between_example(
     return VerifiableExample(question, String(difference))
 
 
-fn generate_days_in_month_example(
+def generate_days_in_month_example(
     language: String,
 ) raises -> VerifiableExample:
     var year = Int(random_si64(1900, 2100))
@@ -2261,28 +2261,28 @@ fn generate_days_in_month_example(
     return VerifiableExample(question, String(answer))
 
 
-fn generate_random_multilingual_localized_date_example() raises -> VerifiableExample:
+def generate_random_multilingual_localized_date_example() raises -> VerifiableExample:
     var language = _pick_random_language_code()
     return generate_localized_date_example(language)
 
 
-fn generate_random_multilingual_zero_pad_example() raises -> VerifiableExample:
+def generate_random_multilingual_zero_pad_example() raises -> VerifiableExample:
     var language = _pick_random_language_code()
     return generate_zero_pad_example(language)
 
 
-fn _pick_line_count() raises -> Int:
+def _pick_line_count() raises -> Int:
     return Int(random_si64(2, 4))
 
 
-fn _pick_random_words(word_bank: List[String], count: Int) raises -> List[String]:
+def _pick_random_words(word_bank: List[String], count: Int) raises -> List[String]:
     var picked = List[String]()
     for _ in range(count):
         picked.append(_pick_random_word(word_bank))
     return picked^
 
 
-fn _syllable_counts_to_pattern_string(counts: List[Int]) -> String:
+def _syllable_counts_to_pattern_string(counts: List[Int]) -> String:
     var result = String("")
     for count_index in range(len(counts)):
         if count_index > 0:
@@ -2291,7 +2291,7 @@ fn _syllable_counts_to_pattern_string(counts: List[Int]) -> String:
     return result
 
 
-fn generate_korean_syllable_pattern_example(
+def generate_korean_syllable_pattern_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var line_count = _pick_line_count()
@@ -2308,7 +2308,7 @@ fn generate_korean_syllable_pattern_example(
     return VerifiableExample(question, answer)
 
 
-fn generate_japanese_morae_pattern_example(
+def generate_japanese_morae_pattern_example(
     hiragana_bank: List[String],
     katakana_bank: List[String],
 ) raises -> VerifiableExample:
@@ -2333,13 +2333,13 @@ fn generate_japanese_morae_pattern_example(
     return VerifiableExample(question, answer)
 
 
-fn _pick_random_haiku(haiku_bank: List[CuratedHaiku]) raises -> CuratedHaiku:
+def _pick_random_haiku(haiku_bank: List[CuratedHaiku]) raises -> CuratedHaiku:
     var last_index = len(haiku_bank) - 1
     var picked_index = Int(random_si64(0, Int64(last_index)))
     return haiku_bank[picked_index].copy()
 
 
-fn generate_haiku_morae_pattern_example(
+def generate_haiku_morae_pattern_example(
     haiku_bank: List[CuratedHaiku],
 ) raises -> VerifiableExample:
     var haiku = _pick_random_haiku(haiku_bank)
@@ -2355,7 +2355,7 @@ fn generate_haiku_morae_pattern_example(
     return VerifiableExample(question, answer)
 
 
-fn generate_haiku_is_traditional_example(
+def generate_haiku_is_traditional_example(
     haiku_bank: List[CuratedHaiku],
 ) raises -> VerifiableExample:
     var haiku = _pick_random_haiku(haiku_bank)
@@ -2369,7 +2369,7 @@ fn generate_haiku_is_traditional_example(
     return VerifiableExample(question, answer)
 
 
-fn generate_haiku_furigana_example(
+def generate_haiku_furigana_example(
     haiku_bank: List[CuratedHaiku],
 ) raises -> VerifiableExample:
     var haiku = _pick_random_haiku(haiku_bank)
@@ -2380,7 +2380,7 @@ fn generate_haiku_furigana_example(
     return VerifiableExample(question, haiku.full_furigana())
 
 
-fn _pick_kanji_with_nonempty_japanese(
+def _pick_kanji_with_nonempty_japanese(
     table: CjkReadingsTable,
 ) raises -> CjkReading:
     var last_index = table.size() - 1
@@ -2392,7 +2392,7 @@ fn _pick_kanji_with_nonempty_japanese(
     raise Error("_pick_kanji_with_nonempty_japanese: exhausted retries")
 
 
-fn _pick_kanji_with_nonempty_mandarin(
+def _pick_kanji_with_nonempty_mandarin(
     table: CjkReadingsTable,
 ) raises -> CjkReading:
     var last_index = table.size() - 1
@@ -2404,7 +2404,7 @@ fn _pick_kanji_with_nonempty_mandarin(
     raise Error("_pick_kanji_with_nonempty_mandarin: exhausted retries")
 
 
-fn generate_kanji_japanese_reading_example(
+def generate_kanji_japanese_reading_example(
     table: CjkReadingsTable,
 ) raises -> VerifiableExample:
     var entry = _pick_kanji_with_nonempty_japanese(table)
@@ -2416,7 +2416,7 @@ fn generate_kanji_japanese_reading_example(
     return VerifiableExample(question, entry.japanese)
 
 
-fn generate_kanji_mandarin_reading_example(
+def generate_kanji_mandarin_reading_example(
     table: CjkReadingsTable,
 ) raises -> VerifiableExample:
     var entry = _pick_kanji_with_nonempty_mandarin(table)
@@ -2427,7 +2427,7 @@ fn generate_kanji_mandarin_reading_example(
     return VerifiableExample(question, entry.mandarin)
 
 
-fn generate_kanji_hangul_reading_example(
+def generate_kanji_hangul_reading_example(
     table: CjkReadingsTable,
 ) raises -> VerifiableExample:
     var last_index = table.size() - 1
@@ -2443,7 +2443,7 @@ fn generate_kanji_hangul_reading_example(
     raise Error("generate_kanji_hangul_reading_example: exhausted retries")
 
 
-fn generate_kanji_stroke_count_example(
+def generate_kanji_stroke_count_example(
     table: CjkReadingsTable,
 ) raises -> VerifiableExample:
     var last_index = table.size() - 1
@@ -2460,7 +2460,7 @@ fn generate_kanji_stroke_count_example(
     raise Error("generate_kanji_stroke_count_example: exhausted retries")
 
 
-fn generate_acrostic_extraction_example(
+def generate_acrostic_extraction_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var line_count = _pick_line_count()
@@ -2477,7 +2477,7 @@ fn generate_acrostic_extraction_example(
     return VerifiableExample(question, acrostic)
 
 
-fn default_european_word_bank() -> List[String]:
+def default_european_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("niño"))
     bank.append(String("mañana"))
@@ -2500,7 +2500,7 @@ fn default_european_word_bank() -> List[String]:
     return bank^
 
 
-fn generate_strip_diacritics_example(
+def generate_strip_diacritics_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -2512,7 +2512,7 @@ fn generate_strip_diacritics_example(
     return VerifiableExample(question, stripped)
 
 
-fn generate_french_elision_example(
+def generate_french_elision_example(
     short_word_bank: List[String],
     noun_bank: List[String],
 ) raises -> VerifiableExample:
@@ -2526,7 +2526,7 @@ fn generate_french_elision_example(
     return VerifiableExample(question, elided)
 
 
-fn generate_diacritic_count_example(
+def generate_diacritic_count_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -2538,7 +2538,7 @@ fn generate_diacritic_count_example(
     return VerifiableExample(question, String(diacritic_count))
 
 
-fn default_russian_word_bank() -> List[String]:
+def default_russian_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("привет"))
     bank.append(String("мир"))
@@ -2558,7 +2558,7 @@ fn default_russian_word_bank() -> List[String]:
     return bank^
 
 
-fn generate_russian_vowel_count_example(
+def generate_russian_vowel_count_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -2570,7 +2570,7 @@ fn generate_russian_vowel_count_example(
     return VerifiableExample(question, String(vowel_count))
 
 
-fn generate_russian_to_uppercase_example(
+def generate_russian_to_uppercase_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -2582,7 +2582,7 @@ fn generate_russian_to_uppercase_example(
     return VerifiableExample(question, converted)
 
 
-fn generate_russian_to_lowercase_example(
+def generate_russian_to_lowercase_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
@@ -2595,7 +2595,7 @@ fn generate_russian_to_lowercase_example(
     return VerifiableExample(question, converted)
 
 
-fn default_hiragana_word_bank() -> List[String]:
+def default_hiragana_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("あり"))
     bank.append(String("はな"))
@@ -2615,7 +2615,7 @@ fn default_hiragana_word_bank() -> List[String]:
     return bank^
 
 
-fn default_katakana_word_bank() -> List[String]:
+def default_katakana_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("テスト"))
     bank.append(String("ピアノ"))
@@ -2632,7 +2632,7 @@ fn default_katakana_word_bank() -> List[String]:
     return bank^
 
 
-fn generate_hiragana_to_katakana_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_hiragana_to_katakana_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var converted = convert_hiragana_to_katakana(word)
     var question = (
@@ -2641,7 +2641,7 @@ fn generate_hiragana_to_katakana_example(word_bank: List[String]) raises -> Veri
     return VerifiableExample(question, converted)
 
 
-fn default_dakuten_capable_hiragana_bank() -> List[String]:
+def default_dakuten_capable_hiragana_bank() -> List[String]:
     var bank = List[String]()
     # K-row
     bank.append(String("か"))
@@ -2670,7 +2670,7 @@ fn default_dakuten_capable_hiragana_bank() -> List[String]:
     return bank^
 
 
-fn default_handakuten_capable_hiragana_bank() -> List[String]:
+def default_handakuten_capable_hiragana_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("は"))
     bank.append(String("ひ"))
@@ -2680,7 +2680,7 @@ fn default_handakuten_capable_hiragana_bank() -> List[String]:
     return bank^
 
 
-fn generate_add_dakuten_example(
+def generate_add_dakuten_example(
     kana_bank: List[String],
 ) raises -> VerifiableExample:
     var kana = _pick_random_word(kana_bank)
@@ -2695,7 +2695,7 @@ fn generate_add_dakuten_example(
     return VerifiableExample(question, answer)
 
 
-fn generate_add_handakuten_example(
+def generate_add_handakuten_example(
     kana_bank: List[String],
 ) raises -> VerifiableExample:
     var kana = _pick_random_word(kana_bank)
@@ -2709,7 +2709,7 @@ fn generate_add_handakuten_example(
     return VerifiableExample(question, answer)
 
 
-fn generate_katakana_to_hiragana_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_katakana_to_hiragana_example(word_bank: List[String]) raises -> VerifiableExample:
     var word = _pick_random_word(word_bank)
     var converted = convert_katakana_to_hiragana(word)
     var question = (
@@ -2718,7 +2718,7 @@ fn generate_katakana_to_hiragana_example(word_bank: List[String]) raises -> Veri
     return VerifiableExample(question, converted)
 
 
-fn generate_random_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_random_example(word_bank: List[String]) raises -> VerifiableExample:
     var task_kind = Int(random_si64(0, Int64(TaskKindCount - 1)))
     if task_kind == TaskKindCharCount:
         return generate_char_count_example(word_bank)
@@ -2761,7 +2761,7 @@ fn generate_random_example(word_bank: List[String]) raises -> VerifiableExample:
     return generate_perturbed_char_count_example(word_bank)
 
 
-fn generate_random_korean_example(word_bank: List[String]) raises -> VerifiableExample:
+def generate_random_korean_example(word_bank: List[String]) raises -> VerifiableExample:
     var task_kind = Int(random_si64(0, Int64(KoreanTaskKindCount - 1)))
     if task_kind == KoreanTaskKindHasBatchim:
         return generate_has_batchim_example(word_bank)
@@ -2774,7 +2774,7 @@ fn generate_random_korean_example(word_bank: List[String]) raises -> VerifiableE
     return generate_korean_particle_example(word_bank)
 
 
-fn generate_random_japanese_example(
+def generate_random_japanese_example(
     hiragana_bank: List[String],
     katakana_bank: List[String],
 ) raises -> VerifiableExample:
@@ -2784,7 +2784,7 @@ fn generate_random_japanese_example(
     return generate_katakana_to_hiragana_example(katakana_bank)
 
 
-fn generate_random_russian_example(
+def generate_random_russian_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var task_kind = Int(random_si64(0, Int64(RussianTaskKindCount - 1)))
@@ -2807,7 +2807,7 @@ comptime LanguageChoiceSwahili = 8
 comptime LanguageChoiceCount = 9
 
 
-fn generate_random_european_example(
+def generate_random_european_example(
     word_bank: List[String],
 ) raises -> VerifiableExample:
     var task_kind = Int(random_si64(0, Int64(EuropeanTaskKindCount - 1)))
@@ -2816,7 +2816,7 @@ fn generate_random_european_example(
     return generate_diacritic_count_example(word_bank)
 
 
-fn generate_random_multilingual_example(
+def generate_random_multilingual_example(
     ascii_bank: List[String],
     korean_bank: List[String],
     hiragana_bank: List[String],

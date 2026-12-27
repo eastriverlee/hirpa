@@ -14,7 +14,7 @@ module if we want them.
 """
 
 
-fn sum_of_digits(value: Int) -> Int:
+def sum_of_digits(value: Int) -> Int:
     var absolute_value = value if value >= 0 else -value
     var total = 0
     var remaining = absolute_value
@@ -26,7 +26,7 @@ fn sum_of_digits(value: Int) -> Int:
     return total
 
 
-fn count_digits(value: Int) -> Int:
+def count_digits(value: Int) -> Int:
     var absolute_value = value if value >= 0 else -value
     if absolute_value == 0:
         return 1
@@ -38,7 +38,7 @@ fn count_digits(value: Int) -> Int:
     return count
 
 
-fn reverse_digits_string(value: Int) raises -> String:
+def reverse_digits_string(value: Int) raises -> String:
     if value < 0:
         raise Error("reverse_digits_string: negative not supported")
     if value == 0:
@@ -51,7 +51,7 @@ fn reverse_digits_string(value: Int) raises -> String:
     return result
 
 
-fn sorted_digits_ascending_string(value: Int) raises -> String:
+def sorted_digits_ascending_string(value: Int) raises -> String:
     if value < 0:
         raise Error("sorted_digits_ascending_string: negative not supported")
     if value == 0:
@@ -75,7 +75,7 @@ fn sorted_digits_ascending_string(value: Int) raises -> String:
     return result
 
 
-fn max_digit(value: Int) raises -> Int:
+def max_digit(value: Int) raises -> Int:
     if value < 0:
         raise Error("max_digit: negative not supported")
     if value == 0:
@@ -90,7 +90,7 @@ fn max_digit(value: Int) raises -> Int:
     return current_max
 
 
-fn min_digit(value: Int) raises -> Int:
+def min_digit(value: Int) raises -> Int:
     if value < 0:
         raise Error("min_digit: negative not supported")
     if value == 0:
@@ -105,37 +105,37 @@ fn min_digit(value: Int) raises -> Int:
     return current_min
 
 
-fn is_number_palindrome(value: Int) raises -> Bool:
+def is_number_palindrome(value: Int) raises -> Bool:
     if value < 0:
         return False
     return reverse_digits_string(value) == String(value)
 
 
-fn add(left: Int, right: Int) -> Int:
+def add(left: Int, right: Int) -> Int:
     return left + right
 
 
-fn subtract(left: Int, right: Int) -> Int:
+def subtract(left: Int, right: Int) -> Int:
     return left - right
 
 
-fn multiply(left: Int, right: Int) -> Int:
+def multiply(left: Int, right: Int) -> Int:
     return left * right
 
 
-fn divide_quotient(dividend: Int, divisor: Int) -> Int:
+def divide_quotient(dividend: Int, divisor: Int) -> Int:
     return dividend // divisor
 
 
-fn divide_remainder(dividend: Int, divisor: Int) -> Int:
+def divide_remainder(dividend: Int, divisor: Int) -> Int:
     return dividend % divisor
 
 
-fn is_even(value: Int) -> Bool:
+def is_even(value: Int) -> Bool:
     return value % 2 == 0
 
 
-fn is_prime(value: Int) -> Bool:
+def is_prime(value: Int) -> Bool:
     if value < 2:
         return False
     if value == 2:
@@ -150,14 +150,14 @@ fn is_prime(value: Int) -> Bool:
     return True
 
 
-fn factorial(value: Int) -> Int:
+def factorial(value: Int) -> Int:
     var result = 1
     for factor in range(2, value + 1):
         result *= factor
     return result
 
 
-fn compare(left: Int, right: Int) -> Int:
+def compare(left: Int, right: Int) -> Int:
     if left < right:
         return -1
     if left > right:

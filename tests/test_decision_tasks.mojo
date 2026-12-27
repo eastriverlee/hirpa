@@ -46,9 +46,12 @@ def _parse_hex_byte(text: String) raises -> Int:
 def _verify_byte_contract_prompt(prompt: String) raises -> String:
     var data_marker = String("<data>hex: ")
     var speech_marker = String("<speech>")
-    var data_start = prompt.find(data_marker)
-    var data_end = prompt.find(speech_marker)
-    assert_true(data_start >= 0 and data_end > data_start)
+    var data_start_opt = prompt.find(data_marker)
+    var data_end_opt = prompt.find(speech_marker)
+    assert_true(Bool(data_start_opt) and Bool(data_end_opt))
+    var data_start = data_start_opt.value()
+    var data_end = data_end_opt.value()
+    assert_true(data_end > data_start)
     var packet_str = String(prompt[byte=data_start + len(data_marker.as_bytes()) : data_end])
     var tokens = packet_str.split(String(" "))
     assert_equal(len(tokens), 5)
@@ -59,16 +62,16 @@ def _verify_byte_contract_prompt(prompt: String) raises -> String:
     var checksum = _parse_hex_byte(String(tokens[4]))
 
     var expected_magic_prefix = String("magic=")
-    var magic_pos = prompt.find(expected_magic_prefix)
+    var magic_pos = prompt.find(expected_magic_prefix).value()
     var expected_magic = _parse_hex_byte(
         String(prompt[byte=magic_pos + 6 : magic_pos + 8])
     )
-    var flag_pos = prompt.find(String("req_flag="))
+    var flag_pos = prompt.find(String("req_flag=")).value()
     var required_flag = _parse_hex_byte(
         String(prompt[byte=flag_pos + 9 : flag_pos + 11])
     )
-    var max_pos = prompt.find(String("max_u16le="))
-    var max_end = prompt.find(String("<data>"))
+    var max_pos = prompt.find(String("max_u16le=")).value()
+    var max_end = prompt.find(String("<data>")).value()
     var threshold = Int(String(prompt[byte=max_pos + 10 : max_end]))
 
     var expected_checksum = magic ^ flags ^ low_byte ^ high_byte

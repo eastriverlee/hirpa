@@ -16,7 +16,6 @@ summary of the external input. `m^t` then multiplies the raw gate signal
 - Output: 1 scalar, sigmoid
 """
 
-from std.memory import alloc
 from std.math import exp, sqrt
 
 from src.tensor import (
@@ -37,7 +36,7 @@ from src.model.contracts import GateModulator
 comptime MODULATION_HIDDEN = 32
 
 
-fn _silu(x: Float32) -> Float32:
+def _silu(x: Float32) -> Float32:
     return x / (Float32(1.0) + exp(-x))
 
 
@@ -52,7 +51,7 @@ struct NeuromodGate(GateModulator):
     var _N: Int
     var _d: Int
 
-    fn __init__(
+    def __init__(
         out self, batch: Int, N: Int, d: Int, init_scale: Float32,
     ):
         self._batch = batch
@@ -66,7 +65,7 @@ struct NeuromodGate(GateModulator):
         self._input_storage = _allocate_zeros(batch * input_dim)
         self._hidden_storage = _allocate_zeros(batch * MODULATION_HIDDEN)
 
-    fn __del__(deinit self):
+    def __deinit__(deinit self):
         self._W1_storage.free()
         self._b1_storage.free()
         self._W2_storage.free()
@@ -74,7 +73,7 @@ struct NeuromodGate(GateModulator):
         self._input_storage.free()
         self._hidden_storage.free()
 
-    fn compute(
+    def compute(
         self,
         modulation: Float1D,
         errors: Float3D,
@@ -94,7 +93,7 @@ struct NeuromodGate(GateModulator):
         _apply_output_layer(modulation, hidden_view, W2, b2, batch)
 
 
-fn _fill_input_vector(
+def _fill_input_vector(
     input_view: Float2D,
     errors: Float3D,
     v_0: Float2D,
@@ -114,7 +113,7 @@ fn _fill_input_vector(
         input_view[b, N] = sqrt(v_0_sum_sq)
 
 
-fn _apply_hidden_layer(
+def _apply_hidden_layer(
     hidden_view: Float2D,
     input_view: Float2D,
     W1: Float2D,
@@ -129,7 +128,7 @@ fn _apply_hidden_layer(
             hidden_view[b, h] = _silu(accumulator)
 
 
-fn _apply_output_layer(
+def _apply_output_layer(
     modulation: Float1D,
     hidden_view: Float2D,
     W2: Float1D,

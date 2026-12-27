@@ -10,7 +10,7 @@ Used by verifiable-task generators for `generate_number_to_word` and
   templates in `prompt_variants.mojo` (오 더하기 삼, not 다섯 더하기 셋).
 """
 
-fn number_to_word(language_code: String, value: Int) raises -> String:
+def number_to_word(language_code: String, value: Int) raises -> String:
     if value < 0 or value > 10:
         raise Error("number_to_word: value out of supported 0..10 range")
     if language_code == String("en"):
@@ -38,7 +38,7 @@ fn number_to_word(language_code: String, value: Int) raises -> String:
     raise Error("number_to_word: unsupported language")
 
 
-fn word_to_number(language_code: String, word: String) raises -> Int:
+def word_to_number(language_code: String, word: String) raises -> Int:
     var table = _table_for_language(language_code)
     for value in range(len(table)):
         if String(table[value]) == word:
@@ -46,7 +46,7 @@ fn word_to_number(language_code: String, word: String) raises -> Int:
     raise Error("word_to_number: word not in table for language")
 
 
-fn _table_for_language(language_code: String) raises -> List[String]:
+def _table_for_language(language_code: String) raises -> List[String]:
     if language_code == String("en"):
         return _table_english()
     if language_code == String("ko"):
@@ -72,7 +72,7 @@ fn _table_for_language(language_code: String) raises -> List[String]:
     raise Error("_table_for_language: unsupported language")
 
 
-fn _build(
+def _build(
     zero: String, one: String, two: String, three: String, four: String,
     five: String, six: String, seven: String, eight: String,
     nine: String, ten: String,
@@ -92,7 +92,7 @@ fn _build(
     return table^
 
 
-fn _table_english() -> List[String]:
+def _table_english() -> List[String]:
     return _build(
         String("zero"), String("one"), String("two"), String("three"),
         String("four"), String("five"), String("six"), String("seven"),
@@ -100,7 +100,7 @@ fn _table_english() -> List[String]:
     )
 
 
-fn _table_korean_sino() -> List[String]:
+def _table_korean_sino() -> List[String]:
     return _build(
         String("영"), String("일"), String("이"), String("삼"),
         String("사"), String("오"), String("육"), String("칠"),
@@ -108,7 +108,7 @@ fn _table_korean_sino() -> List[String]:
     )
 
 
-fn _table_japanese() -> List[String]:
+def _table_japanese() -> List[String]:
     return _build(
         String("零"), String("一"), String("二"), String("三"),
         String("四"), String("五"), String("六"), String("七"),
@@ -116,7 +116,7 @@ fn _table_japanese() -> List[String]:
     )
 
 
-fn _table_chinese() -> List[String]:
+def _table_chinese() -> List[String]:
     return _build(
         String("零"), String("一"), String("二"), String("三"),
         String("四"), String("五"), String("六"), String("七"),
@@ -124,7 +124,7 @@ fn _table_chinese() -> List[String]:
     )
 
 
-fn _table_spanish() -> List[String]:
+def _table_spanish() -> List[String]:
     return _build(
         String("cero"), String("uno"), String("dos"), String("tres"),
         String("cuatro"), String("cinco"), String("seis"), String("siete"),
@@ -132,7 +132,7 @@ fn _table_spanish() -> List[String]:
     )
 
 
-fn _table_french() -> List[String]:
+def _table_french() -> List[String]:
     return _build(
         String("zéro"), String("un"), String("deux"), String("trois"),
         String("quatre"), String("cinq"), String("six"), String("sept"),
@@ -140,7 +140,7 @@ fn _table_french() -> List[String]:
     )
 
 
-fn _table_german() -> List[String]:
+def _table_german() -> List[String]:
     return _build(
         String("null"), String("eins"), String("zwei"), String("drei"),
         String("vier"), String("fünf"), String("sechs"), String("sieben"),
@@ -148,7 +148,7 @@ fn _table_german() -> List[String]:
     )
 
 
-fn _table_russian() -> List[String]:
+def _table_russian() -> List[String]:
     return _build(
         String("ноль"), String("один"), String("два"), String("три"),
         String("четыре"), String("пять"), String("шесть"), String("семь"),
@@ -156,7 +156,7 @@ fn _table_russian() -> List[String]:
     )
 
 
-fn _table_arabic() -> List[String]:
+def _table_arabic() -> List[String]:
     return _build(
         String("صفر"), String("واحد"), String("اثنان"), String("ثلاثة"),
         String("أربعة"), String("خمسة"), String("ستة"), String("سبعة"),
@@ -164,7 +164,7 @@ fn _table_arabic() -> List[String]:
     )
 
 
-fn _table_hindi() -> List[String]:
+def _table_hindi() -> List[String]:
     return _build(
         String("शून्य"), String("एक"), String("दो"), String("तीन"),
         String("चार"), String("पाँच"), String("छह"), String("सात"),
@@ -172,7 +172,7 @@ fn _table_hindi() -> List[String]:
     )
 
 
-fn _table_swahili() -> List[String]:
+def _table_swahili() -> List[String]:
     return _build(
         String("sifuri"), String("moja"), String("mbili"), String("tatu"),
         String("nne"), String("tano"), String("sita"), String("saba"),

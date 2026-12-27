@@ -33,7 +33,7 @@ comptime LowercaseALatin = 0x0061
 comptime CaseShift = 0x20
 
 
-fn _to_lowercase_codepoint(codepoint: Int) -> Int:
+def _to_lowercase_codepoint(codepoint: Int) -> Int:
     if codepoint >= UppercaseALatin and codepoint <= UppercaseALatin + 25:
         return codepoint + CaseShift
     # Latin-1 Supplement uppercase À..Þ → lowercase à..þ (offset 0x20)
@@ -42,7 +42,7 @@ fn _to_lowercase_codepoint(codepoint: Int) -> Int:
     return codepoint
 
 
-fn _is_french_vowel_codepoint(codepoint: Int) -> Bool:
+def _is_french_vowel_codepoint(codepoint: Int) -> Bool:
     var lowered = _to_lowercase_codepoint(codepoint)
     # Basic vowels a e i o u y
     if lowered == LowercaseALatin:
@@ -79,7 +79,7 @@ fn _is_french_vowel_codepoint(codepoint: Int) -> Bool:
     return False
 
 
-fn starts_with_french_vowel(word: String) raises -> Bool:
+def starts_with_french_vowel(word: String) raises -> Bool:
     var bytes = word.as_bytes()
     if len(bytes) == 0:
         return False
@@ -87,7 +87,7 @@ fn starts_with_french_vowel(word: String) raises -> Bool:
     return _is_french_vowel_codepoint(decoded.codepoint)
 
 
-fn elide_short_word(short_word: String, noun: String) raises -> String:
+def elide_short_word(short_word: String, noun: String) raises -> String:
     if not starts_with_french_vowel(noun):
         return short_word + String(" ") + noun
     var short_bytes = short_word.as_bytes()
@@ -103,7 +103,7 @@ fn elide_short_word(short_word: String, noun: String) raises -> String:
     return trimmed + String("'") + noun
 
 
-fn default_french_short_word_bank() -> List[String]:
+def default_french_short_word_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("le"))
     bank.append(String("la"))
@@ -117,7 +117,7 @@ fn default_french_short_word_bank() -> List[String]:
     return bank^
 
 
-fn default_french_noun_bank() -> List[String]:
+def default_french_noun_bank() -> List[String]:
     var bank = List[String]()
     # Vowel-initial (elision triggers)
     bank.append(String("arbre"))
@@ -144,13 +144,13 @@ fn default_french_noun_bank() -> List[String]:
     return bank^
 
 
-fn _pick_random_entry(bank: List[String]) raises -> String:
+def _pick_random_entry(bank: List[String]) raises -> String:
     var last_index = len(bank) - 1
     var picked_index = Int(random_si64(0, Int64(last_index)))
     return String(bank[picked_index])
 
 
-fn generate_french_elided_phrase(
+def generate_french_elided_phrase(
     short_word_bank: List[String],
     noun_bank: List[String],
 ) raises -> String:

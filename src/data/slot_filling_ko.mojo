@@ -32,7 +32,7 @@ from src.data.hangul import (
 )
 
 
-fn _last_hangul_syllable_has_batchim(noun: String) raises -> Bool:
+def _last_hangul_syllable_has_batchim(noun: String) raises -> Bool:
     var syllables = hangul_syllable_codepoints(noun)
     if len(syllables) == 0:
         raise Error("_last_hangul_syllable_has_batchim: no Hangul syllables")
@@ -40,25 +40,25 @@ fn _last_hangul_syllable_has_batchim(noun: String) raises -> Bool:
     return has_batchim(last_syllable_codepoint)
 
 
-fn select_subject_particle(noun: String) raises -> String:
+def select_subject_particle(noun: String) raises -> String:
     if _last_hangul_syllable_has_batchim(noun):
         return String("이")
     return String("가")
 
 
-fn select_object_particle(noun: String) raises -> String:
+def select_object_particle(noun: String) raises -> String:
     if _last_hangul_syllable_has_batchim(noun):
         return String("을")
     return String("를")
 
 
-fn select_topic_particle(noun: String) raises -> String:
+def select_topic_particle(noun: String) raises -> String:
     if _last_hangul_syllable_has_batchim(noun):
         return String("은")
     return String("는")
 
 
-fn default_korean_noun_bank() -> List[String]:
+def default_korean_noun_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("고양이"))   # no batchim
     bank.append(String("강아지"))   # no batchim
@@ -81,7 +81,7 @@ fn default_korean_noun_bank() -> List[String]:
     return bank^
 
 
-fn default_korean_verb_bank() -> List[String]:
+def default_korean_verb_bank() -> List[String]:
     var bank = List[String]()
     bank.append(String("먹는다"))
     bank.append(String("마신다"))
@@ -96,13 +96,13 @@ fn default_korean_verb_bank() -> List[String]:
     return bank^
 
 
-fn _pick_random_entry(bank: List[String]) raises -> String:
+def _pick_random_entry(bank: List[String]) raises -> String:
     var last_index = len(bank) - 1
     var picked_index = Int(random_si64(0, Int64(last_index)))
     return String(bank[picked_index])
 
 
-fn generate_korean_topic_sentence(
+def generate_korean_topic_sentence(
     noun_bank: List[String],
     verb_bank: List[String],
 ) raises -> String:
@@ -112,7 +112,7 @@ fn generate_korean_topic_sentence(
     return subject + topic_particle + String(" ") + verb
 
 
-fn generate_korean_transitive_sentence(
+def generate_korean_transitive_sentence(
     noun_bank: List[String],
     verb_bank: List[String],
 ) raises -> String:

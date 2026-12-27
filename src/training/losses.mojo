@@ -23,7 +23,7 @@ from std.math import exp, log
 from src.tensor import F32, Float1D, Float2D, FloatStorage, _as_1d
 
 
-fn _row_max(logits_row: Float1D, vocab_size: Int) -> Float32:
+def _row_max(logits_row: Float1D, vocab_size: Int) -> Float32:
     var maximum = logits_row[0][0]
     for vocab_index in range(1, vocab_size):
         var value = logits_row[vocab_index][0]
@@ -32,7 +32,7 @@ fn _row_max(logits_row: Float1D, vocab_size: Int) -> Float32:
     return maximum
 
 
-fn _row_log_sum_exp(logits_row: Float1D, vocab_size: Int) -> Float32:
+def _row_log_sum_exp(logits_row: Float1D, vocab_size: Int) -> Float32:
     var maximum = _row_max(logits_row, vocab_size)
     var total: Float32 = 0.0
     for vocab_index in range(vocab_size):
@@ -40,7 +40,7 @@ fn _row_log_sum_exp(logits_row: Float1D, vocab_size: Int) -> Float32:
     return maximum + log(total)
 
 
-fn softmax_log_probabilities(
+def softmax_log_probabilities(
     logits_row: Float1D,
     output: Float1D,
     vocab_size: Int,
@@ -50,7 +50,7 @@ fn softmax_log_probabilities(
         output[vocab_index] = logits_row[vocab_index][0] - log_denominator
 
 
-fn cross_entropy_loss_row(
+def cross_entropy_loss_row(
     logits_row: Float1D,
     target_token_id: Int,
     vocab_size: Int,
@@ -61,7 +61,7 @@ fn cross_entropy_loss_row(
     return log_denominator - logits_row[target_token_id][0]
 
 
-fn batch_cross_entropy_mean(
+def batch_cross_entropy_mean(
     logits_2d: Float2D,
     target_token_ids: List[Int],
     batch_size: Int,
@@ -88,5 +88,5 @@ fn batch_cross_entropy_mean(
     return total_loss / Float32(batch_size)
 
 
-fn perplexity_from_loss(mean_loss: Float32) -> Float32:
+def perplexity_from_loss(mean_loss: Float32) -> Float32:
     return exp(mean_loss)
