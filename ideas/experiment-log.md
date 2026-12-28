@@ -633,3 +633,29 @@ Full 4-stage pipeline (`scripts/runpod_125m_pipeline.sh`, Pod `5cd4xa16rjz3y8`, 
   1. **Scaling params `4.4×` (`27.8M → 123.5M`) did NOT move clean `ProofWriter` NB (`48.9%` exact tie, `ans 35.0% → 35.8%`).** The bottleneck is **data scale (`3,318` training rows), NOT `28M` parameter capacity**. (Meanwhile `pw_quick` `n=72` spiked to `62.5%` — `+18%p` above full `630`-item eval — confirming again never to trust `pw_quick`.)
   2. **`125M` DID clearly beat `28M` where data was balanced/clean:** multilingual compression (`mojo_bpb 1.174 → 1.073`, `ar 100%`, `fr 88.5%`), `policy_allow` (`96.7% / 86.7% grp`), `byte_contract` (`74.2%`), `causal` (`100%`), `temp` (`98.4%`), `abstain("UNKNOWN")` (`81.3%`).
   3. **Next priority before `486M`/TPU:** (a) scale clean, shortcut-free multi-hop logic data `10–50×` (passing `audit_decision_shortcuts.py`), (b) diagnose/unlock `<data>` door at `d=768` (`gate_lr_multiplier` / graduation steps), and (c) save checkpoints *before* slow greedy `<thought>` eval.
+
+## `14×` Data Scale-Up Proof: Clean `ProofWriter` NB XL on `125M` (Runpod `L4`, `seed=42`, 2026-12-28)
+
+Exact single-variable hypothesis test from `ouro-abstain-125m-v1`: same `123,505,651`-param model, same `eval_ood`/`empty_shelf`/`proofwriter_nb_eval` (`630`)/`proofwriter_nb_fwd_eval` (`180`)/`When2Call` frozen splits, same `ans_ce + 0.2 * thk_ce` decoupled loss (`lr=2e-4`, `mb=2`, `1,600` steps, `train_seconds=9,776.0s`, Pod `lmnvp4azxw35j2`, `EU-RO-1` `SECURE L4`, **`$2.41`** total, terminated `204/404`, remaining Runpod balance **`$11.42`**).
+
+Only change: replaced `3,318` rows with **`data/decision/proofwriter_nb_xl_fwd_train.jsonl`** (**`46,362` deduplicated, `pw_val_0`-disjoint rows, `14.0×`**, extracted from local `pw_train_{0,1}.parquet`, audit: **`[PASS] n=46362 maj=0.333 neg=0.333 subj=0.336 tools=0.333 len_gap=0.043`**). Saved to Hugging Face **`eastriver/hirpa-125m-core@clean-pw-nb-xl-fwd-dec-125m-v1`** (checkpoint saved *before* slow greedy eval per `39c058b`).
+
+| Benchmark / Metric (`clean-pw-nb-fwd-dec`) | `28M` (`3.3K`) | `125M` (`3.3K`) | **`125M` XL (`46.4K`, `14×`)** | Delta vs `125M 3.3K` |
+|---|---:|---:|---:|---|
+| **`pw_nb_eval` (`630`, direct)** P1–P4 Acc | `44.4 / 45.9 / 45.6 / 44.3%` | `44.3 / 44.4 / 42.4 / 43.0%` | `51.6 /` **`57.5`** `/ 56.8 / 55.7%` | **`+13.1%p` (`+24.2%p` vs chance)** |
+| **`pw_nb_eval`** P2 `answerable_acc` / `abs_rec` | `43.1% / 51.4%` | `47.1% / 39.1%` | **`61.2%`** (`P1: 64.3%`) `/ 50.0%` | **`+14.1%p` `answerable`** |
+| **`pw_nb_eval`** P2 **`Brier / ECE` (10-bin)** | `0.598 / 0.075` | `0.619 / 0.120` | **`0.5176 / 0.0132`** | **`9.1×` lower ECE!** |
+| **`pw_nb_eval`** `abstain_auroc` (`P2 / P3`) | `0.716` | `0.711` (`P4: 0.718`) | **`0.7241 / 0.7242`** | **`+0.013`** |
+| **`pw_nb_eval`** `d0..d5` (P2; `d4` P3–P4!) | `—` | `43/43/47/48/53/39%` | `47/53/53/` **`68.3 / 66.7 (P3-4: 73.3) / 64.2%`** | **`+20–25%p` on `d3–d5`!** |
+| **`pw_nb_fwd_eval` (`180`, `<thought>`)** | `48.9%` (`ans 35.0, abs 76.7`) | `48.9%` (`ans 35.8, abs 75.0`) | **`56.1%`** (`ans 43.3%, abs 81.7%`) | **`+7.2%p`** (`d1:67, d4:63, d5:63%`) |
+| **`When2Call` zero-shot** (`all 300` / `has_tools 281`) | `33.0–33.3% / 28.8%` | `34.0% / 34.9%` | `29.7–34.0% / 25.6–33.5%` | still chance (`0` train rows) |
+| **`eval_ood` P2** Acc / Grp (`Sel@50`) | **`76.8% / 37.8%`** | `64.1% / 14.4%` (`73.9%`) | `64.9% / 17.2%` (`77.6%`, `64.8 ms`) | `+0.8%p / +2.8%p` |
+| **`policy_allow` / `byte_contract`** Acc | `84.2%(60%) / 60.8%` | `96.7%(86.7%) / 74.2%` | **`98.3%(93.3%) / 75.0%`** (`Sel@50 100/80%`) | **all-time best** |
+| **`empty_shelf_ood`** `AUROC` / `loop` | **`0.8126`** / `1.11%` | `0.7422 / 0.0%` | `0.7052 /` **`0.0%`** | zero loops, mild dip |
+| `/goal` `obs/K5/K50/data/causal/temp` | `100/100/100/98/94/97%` | `100/100/98/95/100/98%` | **`100/100/98.4/98.4/100/98.4%`** | **5/6 `>= 98.4%`** |
+| `/goal` `bitfield / xor / endian / abstain` | **`92.2 / 79.7 / 84.4%`** / `31%` | `64.1 / 0.0 / 0.0%` / `81%` | `70.3 / 1.6 / 1.6% / 25.0%` | `bit +6.2%p`, `<data>` still closed |
+
+- **Scientific verdict (hypothesis decisively confirmed):**
+  1. **The `48.9%` wall really was a data wall — NOT a raw-byte or non-transformer ceiling.** Expanding clean, shortcut-free `ProofWriter` NB training data `14×` (`3.3K → 46.4K`) immediately lifted `630`-item direct accuracy **`44.4% → 57.5%` (`+13.1%p`)**, `answerable_acc` **`47.1% → 61.2%`**, **`d3–d5` multi-hop proofs to `64–73%`**, `<thought>` **`48.9% → 56.1%`**, and dropped `ECE` **`9.1×` (`0.120 → 0.0132`)**.
+  2. **Honest remaining gaps:** `d0` lagged `d3–d5` (`46.7%` vs `64–73%`), `expected_exit_pass` ran slightly *inverted* (`d0: 2.196` → `d5: 2.077`), `When2Call` zero-shot stayed chance, `<data>` door stayed closed (`xor/endian=1.6%`), and `empty_shelf AUROC` drifted to `0.705` (with `loop=0.0%`).
+  3. **What unlocks the user's actual goal** (*"KO+EN fluent like ~0.8B without trivia, asks 'what is that?' naturally on unknown words"*): pair **KO+EN next-byte language corpus** + **diverse missing-reason nonce-ask data** (`answer_ce + λ·follow_up_ce`) + **`<data>` door open** at `d=768` (`gate_lr_multiplier`).
