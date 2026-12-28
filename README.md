@@ -14,7 +14,8 @@
   <img alt="mojo 1.3" src="https://img.shields.io/badge/mojo-1.3.0-0D9488">
   <img alt="vocab 256+" src="https://img.shields.io/badge/vocab-256%2B%20raw%20bytes-0D9488">
   <img alt="jax tpu" src="https://img.shields.io/badge/tpu-JAX%20%2F%20StableHLO-0D9488">
-  <a href="https://huggingface.co/eastriver/hirpa-28m-core"><img alt="huggingface" src="https://img.shields.io/badge/weights-eastriver%2Fhirpa--28m--core-0D9488"></a>
+  <a href="https://huggingface.co/eastriver/hirpa-28m-core"><img alt="huggingface 28m" src="https://img.shields.io/badge/weights-hirpa--28m--core-0D9488"></a>
+  <a href="https://huggingface.co/eastriver/hirpa-125m-core"><img alt="huggingface 125m" src="https://img.shields.io/badge/weights-hirpa--125m--core-0D9488"></a>
 </p>
 
 ## Overview
@@ -60,18 +61,36 @@ An internal probe caught a negation skew in `tasksource/proofwriter` (`neg=0.628
 
 Every new dataset must pass [scripts/audit_decision_shortcuts.py](scripts/audit_decision_shortcuts.py) before its scores count.
 
+### Verified 125M scale-up (`ProofWriter` NB XL)
+
+Scaling from `27.8M` to `123.5M` on the same `3,318` rows tied at `48.9%` (`pw_nb_fwd_eval`). Expanding clean, shortcut-free `ProofWriter` NB data `14x` (`46,362` rows; `maj=0.333`, `neg=0.333`, `subj=0.336`, `tools=0.333`, `len_gap=0.043`) broke the ceiling immediately on the same frozen splits:
+
+| Benchmark | `28M` (`3.3K`) | `125M` (`3.3K`) | `125M` XL (`46.4K`) |
+| --- | ---: | ---: | ---: |
+| `proofwriter_nb_eval` (`630`, direct) P2 Acc | `45.9%` | `44.4%` | `57.5%` |
+| `proofwriter_nb_eval` P2 `answerable_acc` / ECE | `43.1% / 0.075` | `47.1% / 0.120` | `61.2% / 0.0132` |
+| `proofwriter_nb_eval` `d3 / d4 / d5` (P2; `d4` P3-4) | `48 / 47 / 53%` | `48 / 53 / 39%` | `68.3 / 66.7 (73.3) / 64.2%` |
+| `proofwriter_nb_fwd_eval` (`180`, `<thought>`) Acc | `48.9%` | `48.9%` | `56.1%` (`ans 43.3%`, `abs 81.7%`) |
+| `policy_allow` Acc / Grp | `84.2% / 60.0%` | `96.7% / 86.7%` | `98.3% / 93.3%` |
+| Stage 2 `heldout_bpb` / `mojo_bpb` | `3.2737 / 1.1743` | `3.2589 / 1.0730` | — |
+
+The `<data>` door stayed near init at `lr=8e-4` (`xor` / `endian` `1.6%`), and `When2Call` zero-shot sits at chance (`29.7-34.0%`).
+
 ### Checkpoints
 
-Verified `28M` weights (`model.safetensors`, `exit_gate.safetensors`, `config.json`) live on Hugging Face at [eastriver/hirpa-28m-core](https://huggingface.co/eastriver/hirpa-28m-core), tagged to match experiment milestones:
+Verified weights (`model.safetensors`, `exit_gate.safetensors`, `config.json`) live on Hugging Face at [eastriver/hirpa-28m-core](https://huggingface.co/eastriver/hirpa-28m-core) and [eastriver/hirpa-125m-core](https://huggingface.co/eastriver/hirpa-125m-core):
 
-| Tag | Checkpoint |
+| Repo / Tag | Checkpoint |
 | --- | --- |
-| `main` / `clean-pw-nb-fwd-dec-28m-v1` | Decoupled forward-chain `<thought>` flagship (`ans + 0.2·thk`) |
-| `clean-pw-nb-28m-v1` | Latent-only clean `ProofWriter` NB baseline |
-| `ouro-abstain-28m-v2` | Stage 3 Ouro + `<abstain>` base (zero `ProofWriter` exposure) |
+| `eastriver/hirpa-125m-core` (`main` / `clean-pw-nb-xl-fwd-dec-125m-v1`) | `123.5M` `ProofWriter` NB XL flagship (`46,362` rows) |
+| `eastriver/hirpa-125m-core@clean-pw-nb-fwd-dec-125m-v1` | `123.5M` small-data control (`3,318` rows) |
+| `eastriver/hirpa-125m-core@ouro-abstain-125m-v1` | `123.5M` Stage 3 Ouro + `<abstain>` base |
+| `eastriver/hirpa-125m-core@stage12-125m-v1` | `123.5M` pure `/goal` + 11-language Mojo base |
+| `eastriver/hirpa-28m-core` (`main` / `clean-pw-nb-fwd-dec-28m-v1`) | `27.8M` decoupled `<thought>` flagship |
+| `eastriver/hirpa-28m-core@ouro-abstain-28m-v2` | `27.8M` Stage 3 Ouro + `<abstain>` base |
 
 ```sh
-hf download eastriver/hirpa-28m-core
+hf download eastriver/hirpa-125m-core
 hf download eastriver/hirpa-28m-core --revision ouro-abstain-28m-v2
 ```
 
@@ -141,6 +160,7 @@ hirpa/
 - [docs/scaleup_100m_and_tpu_relay.md](docs/scaleup_100m_and_tpu_relay.md) holds the `100M+` TPU scaling plan.
 - [ideas/lastkv-100m-ablation.md](ideas/lastkv-100m-ablation.md) details the `LastKV` A/B plan for `24-32` layers.
 - [docs/trc_proposal.md](docs/trc_proposal.md) holds the Google TPU Research Cloud proposal.
+- [docs/continual_mirror_repair_loop.md](docs/continual_mirror_repair_loop.md) designs the continual two-turn mirror-repair and sleep consolidation loop.
 
 ## License
 
