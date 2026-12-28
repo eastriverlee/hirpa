@@ -766,6 +766,24 @@ def run_proofwriter_ouro(
             )
 
     train_seconds = round(time.monotonic() - start_time, 2)
+    out_dir = Path(checkpoint_dir) / f"{arm_name}_seed{seed}" if checkpoint_dir else None
+    if out_dir is not None:
+        preliminary_metadata: dict[str, object] = {
+            "status": "trained_pending_eval",
+            "arm": arm_name,
+            "seed": seed,
+            "params": model.parameter_count(),
+            "steps": steps,
+            "train_seconds": train_seconds,
+            "curve": curve,
+        }
+        save_cognitive_checkpoint(model, out_dir, metadata=preliminary_metadata)
+        save_file(
+            {"weight": exit_gate.weight.detach().cpu(), "bias": exit_gate.bias.detach().cpu()},
+            str(out_dir / "exit_gate.safetensors"),
+        )
+        print(f"[pw-ouro] saved checkpoint before eval: {out_dir}", flush=True)
+
     pw_report = evaluate_proofwriter_by_depth(
         model, exit_gate, tokenizer, pw_eval_items, max_passes, device
     )
@@ -844,8 +862,7 @@ def run_proofwriter_ouro(
         "empty_shelf_ood_loop": empty_loop,
         "rc_gates": rc_gates,
     }
-    if checkpoint_dir:
-        out_dir = Path(checkpoint_dir) / f"{arm_name}_seed{seed}"
+    if out_dir is not None:
         save_cognitive_checkpoint(model, out_dir, metadata=result)
         save_file(
             {"weight": exit_gate.weight.detach().cpu(), "bias": exit_gate.bias.detach().cpu()},

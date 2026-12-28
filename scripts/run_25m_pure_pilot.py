@@ -265,6 +265,7 @@ def run_two_stage(
     device: torch.device,
     resume_stage1_dir: str = "",
     graduate_extra_steps: int = 0,
+    gate_lr_multiplier: float | None = None,
 ) -> dict[str, object]:
     torch.manual_seed(seed)
     rng = random.Random(seed)
@@ -300,7 +301,9 @@ def run_two_stage(
     mojo_langs = sorted(mojo_train_by_lang.keys())
 
     model, kind = _build_scaled_arm(arm_name, tokenizer.vocab_size, dimension, hirpa_layers, device)
-    optimizer, rate_multipliers = _build_optimizer(model, kind, stage1_lr)
+    optimizer, rate_multipliers = _build_optimizer(
+        model, kind, stage1_lr, gate_lr_multiplier=gate_lr_multiplier
+    )
     min_len = 256 if use_bf16 else 0
 
     start_time = time.monotonic()
@@ -368,9 +371,16 @@ def run_two_stage(
             )
             if (step_index + 1) in (50, 300, 600, 900, 1200, stage1_steps):
                 elapsed = time.monotonic() - start_time
+                door_log = ""
+                if kind == "zero_trust":
+                    all_kinds = torch.arange(model.config.kind_vocab_size, device=device)
+                    doors = model.compute_role_doors(all_kinds)
+                    write_data = float(doors["write_gate"][5].item())
+                    trust_data = float(doors["trust"][5].item())
+                    door_log = f" write_data={write_data:.4f} trust_data={trust_data:.4f}"
                 print(
                     f"[stage1 {arm_name}] step={step_index+1}/{stage1_steps} "
-                    f"loss={loss_val:.4f} elapsed={elapsed:.1f}s",
+                    f"loss={loss_val:.4f}{door_log} elapsed={elapsed:.1f}s",
                     flush=True,
                 )
 
@@ -524,6 +534,7 @@ def main() -> None:
     parser.add_argument("--checkpoint-dir", default="")
     parser.add_argument("--resume-stage1-dir", default="")
     parser.add_argument("--graduate-extra-steps", type=int, default=0)
+    parser.add_argument("--gate-lr-multiplier", type=float, default=None)
     parser.add_argument("--device", default="auto")
     args = parser.parse_args()
 
@@ -549,6 +560,7 @@ def main() -> None:
         device=device,
         resume_stage1_dir=args.resume_stage1_dir,
         graduate_extra_steps=args.graduate_extra_steps,
+        gate_lr_multiplier=args.gate_lr_multiplier,
     )
     print(json.dumps(row, ensure_ascii=False), flush=True)
 

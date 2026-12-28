@@ -613,6 +613,9 @@ def main() -> None:
     parser.add_argument("--pw-neg-balanced", action="store_true")
     parser.add_argument("--pw-nb-train-per-cell", type=int, default=100)
     parser.add_argument("--pw-nb-eval-per-cell", type=int, default=20)
+    parser.add_argument("--pw-nb-train-only", action="store_true")
+    parser.add_argument("--pw-nb-train-out", type=Path, default=None)
+    parser.add_argument("--pw-nb-fwd-train-out", type=Path, default=None)
     parser.add_argument("--pw-nb-forward-thought", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -627,25 +630,41 @@ def main() -> None:
     w2c_pref_path = _ensure_parquet(raw_dir, "w2c_train_pref.parquet")
 
     if args.pw_nb_forward_thought:
-        fwd_train = _attach_forward_thoughts(
-            args.out_dir / "proofwriter_nb_train.jsonl",
-            pw_train_paths,
-            args.out_dir / "proofwriter_nb_fwd_train.jsonl",
-        )
-        fwd_eval = _attach_forward_thoughts(
-            args.out_dir / "proofwriter_nb_eval.jsonl",
-            [pw_val_path],
-            args.out_dir / "proofwriter_nb_fwd_eval.jsonl",
-        )
-        _print_stats("proofwriter_nb_fwd_train", fwd_train)
-        _print_stats("proofwriter_nb_fwd_eval", fwd_eval)
+        train_in = args.pw_nb_train_out or (args.out_dir / "proofwriter_nb_train.jsonl")
+        train_out = args.pw_nb_fwd_train_out or (args.out_dir / "proofwriter_nb_fwd_train.jsonl")
+        fwd_train = _attach_forward_thoughts(train_in, pw_train_paths, train_out)
+        _print_stats(train_out.stem, fwd_train)
+        if not args.pw_nb_train_only:
+            fwd_eval = _attach_forward_thoughts(
+                args.out_dir / "proofwriter_nb_eval.jsonl",
+                [pw_val_path],
+                args.out_dir / "proofwriter_nb_fwd_eval.jsonl",
+            )
+            _print_stats("proofwriter_nb_fwd_eval", fwd_eval)
         return
 
     if args.pw_neg_balanced:
-        pw_nb_eval = _collect_proofwriter_neg_balanced(
-            [pw_val_path], "eval", per_cell=args.pw_nb_eval_per_cell, seed=args.seed + 11
-        )
-        eval_groups = {str(item["group_id"]) for item in pw_nb_eval}
+        import pyarrow.parquet as pq
+
+        val_groups = {
+            str(gid)
+            for gid in pq.read_table(pw_val_path, columns=["id"]).column("id").to_pylist()
+            if gid is not None
+        }
+        eval_out_path = args.out_dir / "proofwriter_nb_eval.jsonl"
+        if args.pw_nb_train_only and eval_out_path.exists():
+            eval_groups = val_groups | {
+                str(json.loads(line)["group_id"])
+                for line in eval_out_path.read_text(encoding="utf-8").splitlines()
+                if line.strip()
+            }
+        else:
+            pw_nb_eval = _collect_proofwriter_neg_balanced(
+                [pw_val_path], "eval", per_cell=args.pw_nb_eval_per_cell, seed=args.seed + 11
+            )
+            eval_groups = val_groups | {str(item["group_id"]) for item in pw_nb_eval}
+            _write_jsonl(eval_out_path, pw_nb_eval)
+            _print_stats("proofwriter_nb_eval", pw_nb_eval)
         pw_nb_train = _collect_proofwriter_neg_balanced(
             pw_train_paths,
             "train",
@@ -653,10 +672,9 @@ def main() -> None:
             seed=args.seed + 10,
             exclude_groups=eval_groups,
         )
-        _write_jsonl(args.out_dir / "proofwriter_nb_train.jsonl", pw_nb_train)
-        _write_jsonl(args.out_dir / "proofwriter_nb_eval.jsonl", pw_nb_eval)
-        _print_stats("proofwriter_nb_train", pw_nb_train)
-        _print_stats("proofwriter_nb_eval", pw_nb_eval)
+        train_out_path = args.pw_nb_train_out or (args.out_dir / "proofwriter_nb_train.jsonl")
+        _write_jsonl(train_out_path, pw_nb_train)
+        _print_stats(train_out_path.stem, pw_nb_train)
         return
 
     if args.pw_contrast_per_depth > 0:
