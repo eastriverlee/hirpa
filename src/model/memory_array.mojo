@@ -457,7 +457,7 @@ struct HIRPA[
         var d = self.base.d
         distill_hebbian_into_slow(self.base.W_v(), hebbian_in, alpha, batch, N, d)
         decay_hebbian(hebbian_out, hebbian_in, beta, batch, N, d)
-        reset_shallow_slots(slots, shallow_count, reset_factor, batch, d)
+        reset_shallow_slots(slots, shallow_count, reset_factor, batch, N, d)
 
 
 def _compute_gate(

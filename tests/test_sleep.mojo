@@ -120,7 +120,7 @@ def test_reset_shallow_slots_zeros_first_k() raises:
     reset_shallow_slots(
         _as_3d(slots_storage, batch, N, d),
         shallow_count=2, reset_factor=Float32(0.0),
-        batch=batch, d=d,
+        batch=batch, N=N, d=d,
     )
 
     # shallow slots (0, 1) should be zero

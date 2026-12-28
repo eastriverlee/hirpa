@@ -32,6 +32,8 @@ def distill_hebbian_into_slow(
     then nudges the slow value-projection matrix toward that average by
     `alpha`. Architecture §2.6 step 3 ("Fast → slow distillation").
     """
+    if batch <= 0 or N <= 0:
+        raise Error("distill_hebbian_into_slow: batch and N must be positive")
     var normalizer = Float32(batch * N)
     for row in range(d):
         for col in range(d):
@@ -67,8 +69,8 @@ def reset_shallow_slots(
     slots: Float3D,
     shallow_count: Int,
     reset_factor: Float32,
-    batch: Int, d: Int,
-):
+    batch: Int, N: Int, d: Int,
+) raises:
     """`slots[:, 0..shallow_count, :] *= reset_factor`.
 
     `reset_factor = 0.0` = full reset (zero); `0.5` = partial; `1.0` = no-op.
@@ -76,6 +78,8 @@ def reset_shallow_slots(
     the transient ones that benefit from periodic flushing; deep
     cortical-like slots are left alone.
     """
+    if shallow_count < 0 or shallow_count > N:
+        raise Error("reset_shallow_slots: shallow_count must satisfy 0 <= shallow_count <= N")
     for b in range(batch):
         for slot_index in range(shallow_count):
             for k in range(d):

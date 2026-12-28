@@ -37,31 +37,42 @@ struct CodepointDecoded(Copyable, Movable):
 
 def _decode_utf8_codepoint(text: String, offset: Int) -> CodepointDecoded:
     var bytes = text.as_bytes()
+    var total_bytes = len(bytes)
     var first = Int(bytes[offset])
     if first < 0x80:
         return CodepointDecoded(first, 1)
-    if (first & 0xE0) == 0xC0:
+    if (first & 0xE0) == 0xC0 and offset + 1 < total_bytes:
         var second = Int(bytes[offset + 1])
-        var codepoint = ((first & 0x1F) << 6) | (second & 0x3F)
-        return CodepointDecoded(codepoint, 2)
-    if (first & 0xF0) == 0xE0:
+        if (second & 0xC0) == 0x80:
+            var codepoint = ((first & 0x1F) << 6) | (second & 0x3F)
+            return CodepointDecoded(codepoint, 2)
+        return CodepointDecoded(-1, 1)
+    if (first & 0xF0) == 0xE0 and offset + 2 < total_bytes:
         var second = Int(bytes[offset + 1])
         var third = Int(bytes[offset + 2])
-        var codepoint = (
-            ((first & 0x0F) << 12) | ((second & 0x3F) << 6) | (third & 0x3F)
-        )
-        return CodepointDecoded(codepoint, 3)
-    if (first & 0xF8) == 0xF0:
+        if (second & 0xC0) == 0x80 and (third & 0xC0) == 0x80:
+            var codepoint = (
+                ((first & 0x0F) << 12) | ((second & 0x3F) << 6) | (third & 0x3F)
+            )
+            return CodepointDecoded(codepoint, 3)
+        return CodepointDecoded(-1, 1)
+    if (first & 0xF8) == 0xF0 and offset + 3 < total_bytes:
         var second = Int(bytes[offset + 1])
         var third = Int(bytes[offset + 2])
         var fourth = Int(bytes[offset + 3])
-        var codepoint = (
-            ((first & 0x07) << 18)
-            | ((second & 0x3F) << 12)
-            | ((third & 0x3F) << 6)
-            | (fourth & 0x3F)
-        )
-        return CodepointDecoded(codepoint, 4)
+        if (
+            (second & 0xC0) == 0x80
+            and (third & 0xC0) == 0x80
+            and (fourth & 0xC0) == 0x80
+        ):
+            var codepoint = (
+                ((first & 0x07) << 18)
+                | ((second & 0x3F) << 12)
+                | ((third & 0x3F) << 6)
+                | (fourth & 0x3F)
+            )
+            return CodepointDecoded(codepoint, 4)
+        return CodepointDecoded(-1, 1)
     return CodepointDecoded(-1, 1)
 
 
@@ -77,6 +88,8 @@ struct GraphemeTokenizer:
         return NonAsciiIDStart + len(self._token_to_codepoint)
 
     def register(mut self, codepoint: Int) raises -> Int:
+        if codepoint < 0:
+            return TokenUNK
         if codepoint < 128:
             return codepoint
         if codepoint in self._codepoint_to_token:
@@ -117,6 +130,8 @@ struct GraphemeTokenizer:
             offset += decoded.byte_length
 
     def _lookup_token(self, codepoint: Int) raises -> Int:
+        if codepoint < 0:
+            return TokenUNK
         if codepoint < 128:
             return codepoint
         if codepoint in self._codepoint_to_token:

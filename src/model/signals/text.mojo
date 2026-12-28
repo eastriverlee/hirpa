@@ -114,7 +114,9 @@ struct TextEncoder:
         for token_index in range(len(token_ids)):
             var raw_token_id = token_ids[token_index]
             var safe_token_id = (
-                raw_token_id if raw_token_id < self._vocab_size else TokenUNK
+                raw_token_id
+                if raw_token_id >= 0 and raw_token_id < self._vocab_size
+                else TokenUNK
             )
             var row_offset = token_index * self._d
             for feature_index in range(self._d):

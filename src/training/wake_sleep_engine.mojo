@@ -1,13 +1,13 @@
-"""Pure-Mojo biologically grounded wake-sleep consolidation engine.
+"""Pure-Mojo Layer 1 wake-sleep consolidation engine (M1-M3 baseline).
 
-Composes HIRPA's four Layer 1 brain strategies with `parent_infant.mojo`
-without Python or backpropagation:
+Composes HIRPA's four Layer 1 brain strategies with `parent_infant.mojo`'s
+canary promotion gate without Python or backpropagation:
   - Wake: PredictivePath error -> NeuromodGate m^t -> Hebbian fast weights H.
-    Fast-weight updates commit only on verified/accepted turns (blocks
-    self-poisoning from empty babble).
-  - Sleep: snapshot slow W_v -> replay accepted turns -> HIRPA.sleep_step
-    (distill H -> W_v, decay H, flush shallow slots) -> frozen canary gate
-    with bit-exact W_v rollback on regression.
+    Both `slots` and `hebbian_in` commit only when `accepted` is True so
+    rejected turns cannot leak into subsequent accepted updates.
+  - Sleep: split into `prepare_sleep_consolidation` (snapshot + `sleep_step`)
+    and `commit_or_rollback_sleep` (evaluate post-sleep canaries, restoring
+    `W_v`, `slots`, and `hebbian_out` bit-exactly on regression).
 """
 
 from std.math import sqrt
@@ -16,8 +16,12 @@ from src.model.brain.hebbian import HebbianPlasticity, HebbianRead
 from src.model.brain.neuromodulation import NeuromodGate
 from src.model.brain.predictive import PredictivePath
 from src.model.memory_array import HIRPA
-from src.tensor import Float2D, Float3D, Float4D, FloatStorage, _as_2d
-from src.training.parent_infant import CanarySnapshot, PromotionDecision, evaluate_promotion
+from src.tensor import Float2D, Float3D, Float4D, FloatStorage
+from src.training.parent_infant import (
+    CanarySnapshot,
+    PromotionDecision,
+    evaluate_promotion,
+)
 
 
 comptime BrainHIRPA = HIRPA[
@@ -41,6 +45,35 @@ struct SleepCycleReport(Copyable, Movable, Deinitable):
     var fast_weight_norm_after: Float32
 
 
+struct SleepConsolidationState(Movable, Deinitable):
+    var slow_snapshot: FloatStorage
+    var slots_snapshot: FloatStorage
+    var hebbian_out_snapshot: FloatStorage
+    var fast_weight_norm_before: Float32
+    var slow_weight_delta_norm: Float32
+
+    def __init__(
+        out self,
+        var slow_snapshot: FloatStorage,
+        var slots_snapshot: FloatStorage,
+        var hebbian_out_snapshot: FloatStorage,
+        fast_weight_norm_before: Float32,
+        slow_weight_delta_norm: Float32,
+    ):
+        self.slow_snapshot = slow_snapshot^
+        self.slots_snapshot = slots_snapshot^
+        self.hebbian_out_snapshot = hebbian_out_snapshot^
+        self.fast_weight_norm_before = fast_weight_norm_before
+        self.slow_weight_delta_norm = slow_weight_delta_norm
+
+    def __init__(out self, *, deinit move: Self):
+        self.slow_snapshot = move.slow_snapshot^
+        self.slots_snapshot = move.slots_snapshot^
+        self.hebbian_out_snapshot = move.hebbian_out_snapshot^
+        self.fast_weight_norm_before = move.fast_weight_norm_before
+        self.slow_weight_delta_norm = move.slow_weight_delta_norm
+
+
 def make_brain_hirpa(
     d: Int, N: Int, T_ref: Float32, init_scale: Float32, batch: Int
 ) -> BrainHIRPA:
@@ -62,7 +95,9 @@ def make_brain_hirpa(
     )
 
 
-def _copy_slots(destination: Float3D, source: Float3D, batch: Int, N: Int, d: Int):
+def _copy_slots(
+    destination: Float3D, source: Float3D, batch: Int, N: Int, d: Int
+):
     for b in range(batch):
         for slot_index in range(N):
             for feature_index in range(d):
@@ -97,6 +132,56 @@ def _restore_w_v(W_v: Float2D, snapshot: FloatStorage, d: Int):
             W_v[row, col] = snapshot[row * d + col]
 
 
+def _snapshot_slots(slots: Float3D, batch: Int, N: Int, d: Int) -> FloatStorage:
+    var snapshot = FloatStorage(batch * N * d)
+    for b in range(batch):
+        for slot_index in range(N):
+            for feature_index in range(d):
+                snapshot[(b * N + slot_index) * d + feature_index] = slots[
+                    b, slot_index, feature_index
+                ][0]
+    return snapshot^
+
+
+def _restore_slots(
+    slots: Float3D, snapshot: FloatStorage, batch: Int, N: Int, d: Int
+):
+    for b in range(batch):
+        for slot_index in range(N):
+            for feature_index in range(d):
+                slots[b, slot_index, feature_index] = snapshot[
+                    (b * N + slot_index) * d + feature_index
+                ]
+
+
+def _snapshot_hebbian(
+    hebbian: Float4D, batch: Int, N: Int, d: Int
+) -> FloatStorage:
+    var snapshot = FloatStorage(batch * N * d * d)
+    for b in range(batch):
+        for slot_index in range(N):
+            for row in range(d):
+                for col in range(d):
+                    var flat_index = (
+                        ((b * N + slot_index) * d + row) * d + col
+                    )
+                    snapshot[flat_index] = hebbian[b, slot_index, row, col][0]
+    return snapshot^
+
+
+def _restore_hebbian(
+    hebbian: Float4D, snapshot: FloatStorage, batch: Int, N: Int, d: Int
+):
+    for b in range(batch):
+        for slot_index in range(N):
+            for row in range(d):
+                for col in range(d):
+                    var flat_index = (
+                        ((b * N + slot_index) * d + row) * d + col
+                    )
+                    hebbian[b, slot_index, row, col] = snapshot[flat_index]
+
+
 def _matrix_delta_norm(W_v: Float2D, snapshot: FloatStorage, d: Int) -> Float32:
     var squared_sum: Float32 = 0.0
     for row in range(d):
@@ -117,7 +202,9 @@ def _hebbian_norm(hebbian: Float4D, batch: Int, N: Int, d: Int) -> Float32:
     return sqrt(squared_sum)
 
 
-def _mean_error_norm(errors: Float3D, batch: Int, N: Int, d: Int) -> Float32:
+def _mean_error_norm(errors: Float3D, batch: Int, N: Int, d: Int) raises -> Float32:
+    if batch <= 0 or N <= 0:
+        raise Error("_mean_error_norm: batch and N must be positive")
     var total: Float32 = 0.0
     for b in range(batch):
         for slot_index in range(N):
@@ -143,18 +230,22 @@ def run_wake_turn(
     var batch = model.scratch.batch
     var N = model.base.N
     var d = model.base.d
+    if batch != 1:
+        raise Error("run_wake_turn: batch must be 1 until per-sample masks exist")
 
-    model.forward(v_0, slots, new_slots, hebbian_in, hebbian_out, u_0, turn_length)
+    model.forward(
+        v_0, slots, new_slots, hebbian_in, hebbian_out, u_0, turn_length
+    )
     var modulation = model.scratch.modulation()[0][0]
     var error_norm = _mean_error_norm(model.scratch.errors(), batch, N, d)
 
-    _copy_slots(slots, new_slots, batch, N, d)
     if accepted:
+        _copy_slots(slots, new_slots, batch, N, d)
         _copy_hebbian(hebbian_in, hebbian_out, batch, N, d)
     return WakeTurnResult(modulation, error_norm, accepted)
 
 
-def run_sleep_cycle(
+def prepare_sleep_consolidation(
     model: BrainHIRPA,
     slots: Float3D,
     hebbian_in: Float4D,
@@ -163,51 +254,65 @@ def run_sleep_cycle(
     beta: Float32,
     shallow_count: Int,
     reset_factor: Float32,
-    baseline_canary: CanarySnapshot,
-    candidate_canary: CanarySnapshot,
-    max_drop: Float32,
-) raises -> SleepCycleReport:
+) raises -> SleepConsolidationState:
     var batch = model.scratch.batch
     var N = model.base.N
     var d = model.base.d
 
     var fast_norm_before = _hebbian_norm(hebbian_in, batch, N, d)
     var slow_snapshot = _snapshot_w_v(model.base.W_v(), d)
-    var slots_snapshot = FloatStorage(batch * N * d)
-    for b in range(batch):
-        for slot_index in range(N):
-            for k in range(d):
-                slots_snapshot[(b * N + slot_index) * d + k] = slots[
-                    b, slot_index, k
-                ][0]
+    var slots_snapshot = _snapshot_slots(slots, batch, N, d)
+    var hebbian_out_snapshot = _snapshot_hebbian(hebbian_out, batch, N, d)
 
     model.sleep_step(
         slots, hebbian_in, hebbian_out, alpha, beta, shallow_count, reset_factor
     )
     var delta_norm = _matrix_delta_norm(model.base.W_v(), slow_snapshot, d)
+    return SleepConsolidationState(
+        slow_snapshot^,
+        slots_snapshot^,
+        hebbian_out_snapshot^,
+        fast_norm_before,
+        delta_norm,
+    )
+
+
+def commit_or_rollback_sleep(
+    model: BrainHIRPA,
+    slots: Float3D,
+    hebbian_in: Float4D,
+    hebbian_out: Float4D,
+    state: SleepConsolidationState,
+    baseline_canary: CanarySnapshot,
+    candidate_canary: CanarySnapshot,
+    max_drop: Float32,
+) -> SleepCycleReport:
+    var batch = model.scratch.batch
+    var N = model.base.N
+    var d = model.base.d
+
     var decision: PromotionDecision = evaluate_promotion(
         baseline_canary, candidate_canary, max_drop
     )
-
     if not decision.promote:
-        _restore_w_v(model.base.W_v(), slow_snapshot, d)
-        for b in range(batch):
-            for slot_index in range(N):
-                for k in range(d):
-                    slots[b, slot_index, k] = slots_snapshot[
-                        (b * N + slot_index) * d + k
-                    ]
+        _restore_w_v(model.base.W_v(), state.slow_snapshot, d)
+        _restore_slots(slots, state.slots_snapshot, batch, N, d)
+        _restore_hebbian(hebbian_out, state.hebbian_out_snapshot, batch, N, d)
         var rolled_back_norm = _hebbian_norm(hebbian_in, batch, N, d)
         return SleepCycleReport(
             False,
             decision.failed_metric,
             Float32(0.0),
-            fast_norm_before,
+            state.fast_weight_norm_before,
             rolled_back_norm,
         )
 
     _copy_hebbian(hebbian_in, hebbian_out, batch, N, d)
     var fast_norm_after = _hebbian_norm(hebbian_in, batch, N, d)
     return SleepCycleReport(
-        True, "", delta_norm, fast_norm_before, fast_norm_after
+        True,
+        "",
+        state.slow_weight_delta_norm,
+        state.fast_weight_norm_before,
+        fast_norm_after,
     )
