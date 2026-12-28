@@ -601,3 +601,35 @@ Exact single-variable test from `clean_pw_nb_fwd v1` (`ckpt/ouro-abstain-28m-v2`
   1. **Token-mean dilution really was the bug:** decoupling immediately boosted `<thought>` by **`+11.1%p` (`37.8% → 48.9%`)**, restored direct `answerable_acc` (`35.5% → 43.1%`), recovered `eval_ood` (`68.2% → 76.8%`, `ECE 0.146 → 0.087`), set an all-time best on `tool_route` (`90.0% / 63.3% grp`, `Sel@80/50=100%`), and lifted `empty_shelf_ood` `AUROC(<abstain>)` to **`0.8126` (`+0.151` vs `clean_pw_nb v1`)**.
   2. **Honest `48.9%` breakdown (`n=180`):** `abstain_recall = 76.7%`, **`answerable_acc = 35.0%`**. Even without dilution, `28M` reliably flags missing deep rules (`<abstain>`) yet still cannot compose 2–5 logical negation/chaining hops in raw bytes (`pw_ans_ce` bottomed at `0.391–0.440`).
   3. **All three clean `ProofWriter` NB runs at `28M` converge on `~46–49%`:** `48.4%` (latent) / `46.2%` (naive fwd) / `48.9%` `<thought>` (decoupled). **No more `28M` tuning** — scale capacity past `28M` (`100M–0.8B`) on `exp/mojo-13-migration` + free `Kaggle TPU v5e-8` relay (and revisit `ideas/lastkv-100m-ablation.md` at `24–32` layers).
+
+## First `125M` Scale-Up Run (`123.5M` `slot_delta_3to1`, Runpod `L4`, `seed=42`, 2026-12-28)
+
+Full 4-stage pipeline (`scripts/runpod_125m_pipeline.sh`, Pod `5cd4xa16rjz3y8`, `SECURE` `NVIDIA L4 23 GB`, `$0.694/hr`, commits `4488d77` + `bc0a3b1`, total account spend **`$6.09`** incl. failed Community `A100-SXM4-80GB` `Error 802` probe `zxac346ia3ix6y`, both terminated `204/404`, remaining balance **`$13.86`**). All 3 stage checkpoints saved to Hugging Face **`eastriver/hirpa-125m-core`** (`123,505,651` params, `exit_gate=769` params, `d=768, ffn=2304, L=16, qh=24, kvh=1, hd=32`).
+
+- **Stage 1+2 (`stage12-125m-v1`, `2400+600` steps, `lr=8e-4/3e-4`, `mb=2`, `12,395s + 3,127s`):**
+  - Stage 1 `/goal`: `obs/K5/K50/data_inject/abstain/causal=100%`, `temp=75.0%`, `bit=59.4%`, `xor/endian=0.0%`.
+  - Stage 2 multilingual compression **beat `28M`**: **`heldout_bpb=3.2589` (@450; `28M`: `3.2737`, `full_attn_rope`: `3.4021`)**, **`mojo_bpb=1.0730` (`28M`: `1.1743`)**, `mojo_exact`: `ar 100% (+50%p)`, `de 100%`, `hi 100%`, `fr 88.5% (+46.2%p)`, `es 75.0%`, `zh 40.0%`, `ko 28.0%`, `en 26.4%`, `ja 16.7%`, `sw 16.7%`, `ru 10.0%`.
+  - `<data>` door stayed closed at init (`trust_sp_th_da_ob=[0.0177, 0.0308, 0.0315, 0.0384]`, `write_sp_th_da_ob=[0.0255, 0.0320, 0.0311, 0.0263]`).
+- **Stage 3 Ouro (`ouro-abstain-125m-v1`, `800` steps, `lr=3e-4`, `4,629s`):**
+  - **`policy_allow`: `98.3% / 93.3% grp` (`Sel@80/50=100%`, `Brier 0.0161`, `ECE 0.0183` — ALL-TIME BEST)**.
+  - `empty_shelf_ood`: `AUROC(<abstain>)=0.786`, `loop=0.0%`, `abstain_recall=71.1%`.
+  - `SWE-Decision` zero-shot: `42.6%`, `soft_ce_bits=2.2795` (`28M`: `2.6477`), `swe_programming Sel@50=60.0%`.
+  - `eval_ood` P2: `68.9% / 21.1% grp` (`ECE 0.1141`, `risk_score 45.8%`, `option_mass 0.024`).
+
+| Benchmark / Metric (`clean-pw-nb-fwd-dec`) | `28M` (`27.8M`, `L4`) | **`125M` (`123.5M`, Runpod `L4`)** | Delta / Verdict |
+|---|---:|---:|---|
+| **`pw_nb_fwd_eval` (`180`, `<thought>`)** | **`48.9%`** (`ans 35.0%`, `abs 76.7%`) | **`48.9%`** (`ans 35.8%`, `abs 75.0%`) | **exact tie** (`d5: 66.7%`, `d4: 53.3%`, `d3: 36.7%`) |
+| **`pw_nb_eval` (`630`, direct)** P1–P4 Acc | `44.4 /` **`45.9`** `/ 45.6 / 44.3%` | `44.3 / 44.4 / 42.4 / 43.0%` | `-1.5%p` peak (`P1 ans=51.9%`, `P4 abs=58.1%`) |
+| **`pw_nb_eval`** P2 `Brier / ECE` / `abstain_auroc` | **`0.598 / 0.075`** / `0.716` | `0.619 / 0.120` / `0.711` (`P4: 0.718`) | tied AUROC, looser ECE |
+| **`When2Call` zero-shot** (`all 300` / `has_tools 281`) | `33.0–33.3% / 28.8%` | `34.0% / 34.9%` | still chance (`33.3%`) |
+| **`eval_ood` P2** Acc / Grp (`ECE`) | **`76.8% / 37.8%`** (`0.087`) | `64.1% / 14.4%` (`0.142`) | `-12.7%p / -23.4%p` (`risk_score 44.2%`, `tool_route 59.2%`) |
+| **`policy_allow` / `byte_contract`** Acc | `84.2%(60%) / 60.8%` | **`96.7%(86.7%) / 74.2%`** | **`+12.5%p / +13.4%p`** |
+| **`empty_shelf_ood`** `AUROC(<abstain>)` / `loop` | **`0.8126`** / `1.11%` | `0.7422` / **`0.0%`** | zero loops, lower AUROC |
+| `/goal` `obs/K5/K50/data/causal/temp` | `100/100/100/98.4/93.8/96.9%` | **`100/100/98.4/95.3/100/98.4%`** | strong |
+| `/goal` `abstain("UNKNOWN")` | `31.3%` | **`81.3%`** | **`+50.0%p`** |
+| `/goal` `bitfield / xor / endian` | **`92.2 / 79.7 / 84.4%`** | `64.1 / 0.0 / 0.0%` | `<data>` door stayed closed |
+
+- **Scientific verdict (crucial falsification — saved us from wasting `$13.86` / `486M`!):**
+  1. **Scaling params `4.4×` (`27.8M → 123.5M`) did NOT move clean `ProofWriter` NB (`48.9%` exact tie, `ans 35.0% → 35.8%`).** The bottleneck is **data scale (`3,318` training rows), NOT `28M` parameter capacity**. (Meanwhile `pw_quick` `n=72` spiked to `62.5%` — `+18%p` above full `630`-item eval — confirming again never to trust `pw_quick`.)
+  2. **`125M` DID clearly beat `28M` where data was balanced/clean:** multilingual compression (`mojo_bpb 1.174 → 1.073`, `ar 100%`, `fr 88.5%`), `policy_allow` (`96.7% / 86.7% grp`), `byte_contract` (`74.2%`), `causal` (`100%`), `temp` (`98.4%`), `abstain("UNKNOWN")` (`81.3%`).
+  3. **Next priority before `486M`/TPU:** (a) scale clean, shortcut-free multi-hop logic data `10–50×` (passing `audit_decision_shortcuts.py`), (b) diagnose/unlock `<data>` door at `d=768` (`gate_lr_multiplier` / graduation steps), and (c) save checkpoints *before* slow greedy `<thought>` eval.
