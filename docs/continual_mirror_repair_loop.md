@@ -117,15 +117,20 @@ Each episodic JSONL record carries explicit provenance so consolidation audits s
 
 Records with `verifier_source` outside allowed verified sources are rejected at consolidation time.
 
+## Parent-infant live loop (Mojo-first)
+
+HIRPA acts as the infant producing live sampled utterances (including raw babble). A temporary teacher model (`google/gemma-4-E2B-it`, Apache 2.0, served via `MAX 26.8` built-in `Gemma4ForConditionalGeneration`) supplies fluent Korean and English phrasing rather than trivia or heavy reasoning: it reads the utterance without flattering gibberish, returns a natural KO/EN recast, judges acceptance, and emits the next stimulus near the infant's Zone of Proximal Development (`30-70%` accept band). The teacher never ships at evaluation time (`host=0`).
+
+Core loop state, prompting, tag parsing, specificity and repetition guards, verified-only episodic buffering, sleep batch mixing, ZPD difficulty control, JSONL escaping, and canary promotion gates live in pure Mojo at [src/training/parent_infant.mojo](../src/training/parent_infant.mojo).
+
 ## Milestones
 
-- Phase 0 (local, `$0`): Implement the 5-class KO/EN two-turn simulator (`src/data/mirror_repair.mojo` or Python extension), deterministic byte verifier, unit tests, and run `audit_decision_shortcuts.py` plus manual sample inspection.
-- Phase 1 (pilot, `~$1-$2` on Runpod `L4`): Start from `eastriver/hirpa-125m-core@clean-pw-nb-xl-fwd-dec-125m-v1`. Run 3 wake/sleep cycles, measure Turn 1 `<abstain>` recall, specificity rate, `distinct-2`, Turn 2 repair accuracy, and frozen canary drift.
-- Phase 2 (brain integration): Port Layer 1 `HebbianPlasticity`, `NeuromodGate`, and `sleep_step` from Mojo into the GPU training core so surprise-gated fast weights `H` accumulate during wake turns and distill into slow weights `W` during sleep.
-- Phase 3 (KO/EN fluency): Add large clean conversational and narrative KO/EN byte corpora (plus optional `Qwen3.5-0.8B` phrasing variety generated once and discarded before eval).
+- Phase 0 (local, `$0`): Pure-Mojo parent-infant core (`src/training/parent_infant.mojo`) plus `TestSuite` (`tests/test_parent_infant.mojo`) verifying tag parsing, anti-sycophancy verdicts, specificity/repetition guards, verified-only buffer, `30/70` sleep counts, ZPD thermostat, and canary rollback.
+- Phase 1 (teacher hook): Connect `MAX 26.8` native `google/gemma-4-E2B-it` teacher serving and pick the sleep update backend (pure Mojo `HebbianPlasticity` + `NeuromodGate` + `sleep_step` versus a single thin `backward + AdamW` interop call).
+- Phase 2 (pilot): Run 3 wake/sleep cycles, measure acceptance progression, specificity rate, `distinct-2`, and frozen canary drift (`eval_ood`, `proofwriter_nb_eval`, `empty_shelf_ood`, `/goal`).
+- Phase 3 (KO/EN fluency): Add large clean conversational and narrative KO/EN byte corpora alongside the ongoing teacher recast stream.
 
-## Open decisions before coding Phase 0
+## Open decisions before Phase 1
 
-1. Simulator implementation: pure Mojo (`src/data/mirror_repair.mojo`, matching repository convention) versus Python-first inside `azr_loop.py`.
-2. Initial follow-up phrasing pool: hand-curated KO/EN variants (`10+` per class, zero host models) versus one-time phrasing generation with `Qwen3.5-0.8B` (Apache 2.0, discarded before evaluation).
-3. Sleep update scope in Phase 1: low-LR full-trunk update versus lightweight adapter (`LoRA`) frozen outside consolidation steps.
+1. Sleep update backend: pure Mojo Layer 1 plasticity (`HebbianPlasticity` + `NeuromodGate` + `sleep_step`, zero Python) versus a single thin `backward + AdamW` interop function so `eastriver/hirpa-125m-core` weights continue improving directly.
+2. Sleep update scope (if using `backward + AdamW`): low-LR full-trunk update versus lightweight adapter (`LoRA`).
