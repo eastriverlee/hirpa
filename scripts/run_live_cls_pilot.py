@@ -142,8 +142,11 @@ def parse_parent_response(raw_text: str, parent_name: str) -> ParentTurnOutput:
     status_match = re.search(r"<status>\s*(clear|unclear)\s*</status>", raw_text, re.IGNORECASE)
     parent_match = re.search(r"<parent>(.*?)</parent>", raw_text, re.DOTALL | re.IGNORECASE)
     if parent_match is None:
-        cleaned = raw_text.strip()
-        if not cleaned or "<parent>" in cleaned.lower():
+        stripped = re.sub(r"<status>.*?</status>", "", raw_text, flags=re.DOTALL | re.IGNORECASE)
+        stripped = re.sub(r"</?parent>", "", stripped, flags=re.IGNORECASE)
+        stripped = re.sub(r"<think>.*?</think>", "", stripped, flags=re.DOTALL | re.IGNORECASE)
+        cleaned = " ".join(stripped.strip().split())
+        if not cleaned:
             return ParentTurnOutput(False, "", parent_name, False)
         return ParentTurnOutput(False, cleaned[:240], parent_name, True)
     reply_text = " ".join(parent_match.group(1).strip().split())
@@ -879,19 +882,22 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         optimizer, _ = _build_optimizer(model, kind, args.learning_rate)
         model.train()
         sleep_losses: list[float] = []
+        grad_accum = max(1, args.grad_accum)
+        optimizer.zero_grad(set_to_none=True)
+        accum_count = 0
+        diverged = False
 
         for step in range(args.sleep_steps):
-            optimizer.zero_grad(set_to_none=True)
             roll = rng.random()
-            if selected_verified and roll < 0.30:
-                ep = selected_verified[step % len(selected_verified)]
-                tokens, weights = _encode_verified_episode(ep, tokenizer)
+            if roll < 0.30 and (selected_verified or passive_pairs):
+                if selected_verified and (not passive_pairs or rng.random() < 0.50):
+                    ep = selected_verified[step % len(selected_verified)]
+                    tokens, weights = _encode_verified_episode(ep, tokenizer)
+                else:
+                    scene, reply, _pname = passive_pairs[step % len(passive_pairs)]
+                    tokens, weights = _encode_passive_parent_listening(scene, reply, tokenizer)
                 loss = _compute_weighted_sleep_loss(model, ref_model, tokens, weights, args.kl_beta, device)
-            elif passive_pairs and roll < 0.70:
-                scene, reply, _pname = passive_pairs[step % len(passive_pairs)]
-                tokens, weights = _encode_passive_parent_listening(scene, reply, tokenizer)
-                loss = _compute_weighted_sleep_loss(model, ref_model, tokens, weights, args.kl_beta, device)
-            elif decision_train_items:
+            elif decision_train_items and roll < 0.80:
                 item = rng.choice(decision_train_items)
                 example = _decision_item_to_example(item, tokenizer, use_thought=False)
                 tokens = list(example.prompt_ids) + list(example.target_ids)
@@ -904,21 +910,27 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                 loss = _compute_weighted_sleep_loss(model, ref_model, tokens, weights, args.kl_beta, device)
 
             if not torch.isfinite(loss):
+                diverged = True
                 with torch.no_grad():
                     for param in model.parameters():
                         param.fill_(float("nan"))
                 break
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-            optimizer.step()
+            (loss / float(grad_accum)).backward()
             sleep_losses.append(float(loss.item()))
+            accum_count += 1
+            if accum_count == grad_accum or step == args.sleep_steps - 1:
+                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+                optimizer.step()
+                optimizer.zero_grad(set_to_none=True)
+                accum_count = 0
 
+        candidate_bpb = evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device)
         candidate_canary = evaluate_frozen_canaries(
             model, exit_gate, tokenizer, decision_ood_items, empty_ood_items, pw_eval_items,
             args.max_passes, args.rc_eval_count, device, args.tiny_smoke,
         )
         promoted, failed_metric = evaluate_canary_promotion(baseline_canary, candidate_canary, args.max_drop)
-        if promoted:
+        if promoted and not diverged:
             buffer.rotate_after_sleep()
             with torch.no_grad():
                 for ref_param, param in zip(ref_model.parameters(), model.parameters()):
@@ -927,9 +939,10 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             save_cognitive_checkpoint(model, cycle_ckpt, metadata={"cycle": cycle, "pilot": "live_two_parent_cls"})
             save_file({"weight": exit_gate.weight.detach().cpu(), "bias": exit_gate.bias.detach().cpu()}, str(cycle_ckpt / "exit_gate.safetensors"))
         else:
+            promoted = False
             _restore_state(model, exit_gate, model_snap, gate_snap, device)
 
-        cycle_bpb = evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device)
+        cycle_bpb = candidate_bpb if promoted else evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device)
         cycle_samples = _collect_host0_samples(
             model,
             exit_gate,
@@ -943,18 +956,26 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         parent_counts = {
             p.name: sum(1 for _s, _r, pn in passive_pairs if pn == p.name) for p in parents
         }
+        sample_parent_replies: list[dict[str, str]] = []
+        for p in parents:
+            for scene, reply, pn in passive_pairs:
+                if pn == p.name:
+                    sample_parent_replies.append({"parent": pn, "reply": reply})
+                    break
         record = {
             "cycle": cycle,
             "elapsed_sec": round(time.time() - start_time, 1),
             "cycle_sec": round(time.time() - cycle_start, 1),
             "promoted": promoted,
             "failed_metric": failed_metric,
+            "candidate_ambient_bpb": round(candidate_bpb, 4) if math.isfinite(candidate_bpb) else "nan",
             "ambient_heldout_bpb": round(cycle_bpb, 4) if math.isfinite(cycle_bpb) else "nan",
             "baseline_bpb": round(baseline_bpb, 4) if math.isfinite(baseline_bpb) else "nan",
             "cycle_verified": cycle_verified,
             "cycle_understood": cycle_understood,
             "cycle_abstain_correct": cycle_abstain_correct,
             "passive_parent_replies": parent_counts,
+            "sample_parent_replies": sample_parent_replies,
             "buffer_size_after": len(buffer.records),
             "mean_sleep_loss": round(sum(sleep_losses) / max(1, len(sleep_losses)), 4),
             "canary": candidate_canary,
@@ -966,8 +987,8 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         )
         print(
             f"[cycle {cycle}/{args.cycles}] promoted={promoted} ({failed_metric or 'ok'}) "
-            f"ambient_bpb={record['ambient_heldout_bpb']} verified={cycle_verified} "
-            f"understood={cycle_understood} parents={parent_counts} canary={candidate_canary}",
+            f"cand_bpb={record['candidate_ambient_bpb']} active_bpb={record['ambient_heldout_bpb']} "
+            f"verified={cycle_verified} understood={cycle_understood} parents={parent_counts} canary={candidate_canary}",
             flush=True,
         )
 
@@ -1007,9 +1028,10 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--rollouts-k", type=int, default=4)
     parser.add_argument("--host0-samples", type=int, default=10)
     parser.add_argument("--max-followup-bytes", type=int, default=48)
-    parser.add_argument("--sleep-steps", type=int, default=160)
-    parser.add_argument("--learning-rate", type=float, default=5e-5)
-    parser.add_argument("--kl-beta", type=float, default=0.1)
+    parser.add_argument("--sleep-steps", type=int, default=320)
+    parser.add_argument("--grad-accum", type=int, default=8)
+    parser.add_argument("--learning-rate", type=float, default=2e-5)
+    parser.add_argument("--kl-beta", type=float, default=0.25)
     parser.add_argument("--ema-tau", type=float, default=0.2)
     parser.add_argument("--max-drop", type=float, default=0.025)
     parser.add_argument("--seed", type=int, default=42)

@@ -93,6 +93,7 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
         host0_samples=2,
         max_followup_bytes=4,
         sleep_steps=2,
+        grad_accum=2,
         learning_rate=1e-4,
         kl_beta=0.1,
         ema_tau=0.2,

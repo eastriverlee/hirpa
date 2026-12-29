@@ -62,11 +62,12 @@ python3 scripts/run_live_cls_pilot.py \
     --parent2-model "Qwen/Qwen3.5-0.8B" \
     --embedder-model "google/embeddinggemma-2" \
     --cycles 4 \
-    --episodes-per-cycle 64 \
-    --rollouts-k 4 \
-    --sleep-steps 160 \
-    --learning-rate 5e-5 \
-    --kl-beta 0.1 \
+    --episodes-per-cycle 48 \
+    --rollouts-k 3 \
+    --sleep-steps 320 \
+    --grad-accum 8 \
+    --learning-rate 2e-5 \
+    --kl-beta 0.25 \
     --ema-tau 0.2 \
     --max-drop 0.025 \
     --device cuda \
