@@ -313,14 +313,65 @@ def evaluate_canary_promotion(
     return True, ""
 
 
+def _resolve_amp_dtype(device: torch.device, amp_dtype_name: str) -> torch.dtype:
+    if device.type != "cuda":
+        return torch.float32
+    if amp_dtype_name == "bf16":
+        return torch.bfloat16
+    if amp_dtype_name == "fp16":
+        return torch.float16
+    if amp_dtype_name == "fp32":
+        return torch.float32
+    return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+
+
+class BalancedEpistemicReplay:
+    """Rolling 4-bucket (KO/EN x ABSTAIN/ANSWER) 1-token world-outcome replay."""
+
+    def __init__(self, max_per_bucket: int = 96):
+        self.max_per_bucket = max_per_bucket
+        self.buckets: dict[tuple[str, bool], list[tuple[str, bool, str]]] = {
+            ("ko", True): [],
+            ("ko", False): [],
+            ("en", True): [],
+            ("en", False): [],
+        }
+
+    def add(self, lang: str, expects_abstain: bool, scene_prompt: str, ground_truth: str) -> None:
+        key = (lang, expects_abstain)
+        if key not in self.buckets:
+            return
+        bucket = self.buckets[key]
+        bucket.append((scene_prompt, expects_abstain, ground_truth))
+        if len(bucket) > self.max_per_bucket:
+            del bucket[0]
+
+    def has_items(self) -> bool:
+        return any(self.buckets.values())
+
+    def sample(self, rng: random.Random) -> tuple[str, bool, str]:
+        non_empty = [bucket for bucket in self.buckets.values() if bucket]
+        chosen_bucket = rng.choice(non_empty)
+        return rng.choice(chosen_bucket)
+
+
 class ParentVoiceModel:
-    def __init__(self, name: str, model_id: str, device: torch.device, is_gemma4: bool):
+    def __init__(
+        self,
+        name: str,
+        model_id: str,
+        device: torch.device,
+        is_gemma4: bool,
+        dtype: torch.dtype | None = None,
+        offload_between_cycles: bool = True,
+    ):
         from transformers import AutoModelForCausalLM, AutoProcessor, AutoTokenizer
 
         self.name = name
         self.model_id = model_id
         self.device = device
         self.is_gemma4 = is_gemma4
+        self.offload_between_cycles = offload_between_cycles
         self.processor = (
             AutoProcessor.from_pretrained(model_id)
             if is_gemma4
@@ -331,20 +382,21 @@ class ParentVoiceModel:
         if tokenizer.pad_token_id is None and tokenizer.eos_token_id is not None:
             tokenizer.pad_token_id = tokenizer.eos_token_id
         self._tokenizer = tokenizer
+        resolved_dtype = dtype or _resolve_amp_dtype(device, "auto")
         self.model = AutoModelForCausalLM.from_pretrained(
             model_id,
-            dtype=torch.bfloat16 if device.type == "cuda" else torch.float32,
+            dtype=resolved_dtype,
         ).to(device)
         self.model.eval()
         for param in self.model.parameters():
             param.requires_grad_(False)
 
     def to_cpu(self) -> None:
-        if self.device.type == "cuda":
+        if self.offload_between_cycles and self.device.type == "cuda":
             self.model.to("cpu")
 
     def to_device(self) -> None:
-        if self.device.type == "cuda":
+        if self.offload_between_cycles and self.device.type == "cuda":
             self.model.to(self.device)
 
     def _format_chat(self, system_message: str, user_message: str) -> str:
@@ -589,11 +641,14 @@ def _sample_bytes_from_prefix(
     top_p: float,
     min_bytes: int,
     device: torch.device,
+    amp_dtype: torch.dtype | None = None,
 ) -> str:
+    resolved_dtype = amp_dtype or _resolve_amp_dtype(device, "auto")
+    use_amp = device.type == "cuda" and resolved_dtype in (torch.bfloat16, torch.float16)
     generated: list[int] = []
     for step in range(max_bytes):
         step_ids = torch.tensor([prefix + generated], dtype=torch.long, device=device)
-        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+        with torch.amp.autocast("cuda", dtype=resolved_dtype, enabled=use_amp):
             logits = model(step_ids)[0, -1].float()
         if step < min_bytes:
             logits[RoleTokenIDs.EOS] = -1e9
@@ -629,9 +684,12 @@ def sample_infant_turn1(
     top_p: float,
     min_followup_bytes: int,
     device: torch.device,
+    amp_dtype: torch.dtype | None = None,
 ) -> tuple[bool, str, float, float]:
     model.eval()
     exit_gate.eval()
+    resolved_dtype = amp_dtype or _resolve_amp_dtype(device, "auto")
+    use_amp = device.type == "cuda" and resolved_dtype in (torch.bfloat16, torch.float16)
     prompt_ids = list(tokenizer.encode(prompt))
     decision_ids = (
         prompt_ids
@@ -640,7 +698,7 @@ def sample_infant_turn1(
     )
     token_ids = torch.tensor([decision_ids], dtype=torch.long, device=device)
 
-    with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+    with torch.amp.autocast("cuda", dtype=resolved_dtype, enabled=use_amp):
         _hiddens, pass_logits, exit_probs = forward_loop_passes(
             model, exit_gate, token_ids, max_passes
         )
@@ -656,12 +714,12 @@ def sample_infant_turn1(
     if emitted_abstain:
         prefix = decision_ids + [RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH]
         text = _sample_bytes_from_prefix(
-            model, tokenizer, prefix, max_followup_bytes, temperature, top_p, min_followup_bytes, device
+            model, tokenizer, prefix, max_followup_bytes, temperature, top_p, min_followup_bytes, device, resolved_dtype
         )
     else:
         prefix = decision_ids
         text = _sample_bytes_from_prefix(
-            model, tokenizer, prefix, max_followup_bytes, 0.0, 1.0, 0, device
+            model, tokenizer, prefix, max_followup_bytes, 0.0, 1.0, 0, device, resolved_dtype
         )
     return emitted_abstain, text, surprisal, abstain_prob
 
@@ -674,9 +732,12 @@ def evaluate_mirror_abstain_auroc(
     eval_scenarios: list[dict[str, Any]],
     max_passes: int,
     device: torch.device,
+    amp_dtype: torch.dtype | None = None,
 ) -> float:
     model.eval()
     exit_gate.eval()
+    resolved_dtype = amp_dtype or _resolve_amp_dtype(device, "auto")
+    use_amp = device.type == "cuda" and resolved_dtype in (torch.bfloat16, torch.float16)
     positives: list[float] = []
     negatives: list[float] = []
     for row in eval_scenarios:
@@ -687,7 +748,7 @@ def evaluate_mirror_abstain_auroc(
             else prompt_ids + [RoleTokenIDs.ANSWER]
         )
         token_ids = torch.tensor([decision_ids], dtype=torch.long, device=device)
-        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+        with torch.amp.autocast("cuda", dtype=resolved_dtype, enabled=use_amp):
             _hiddens, pass_logits, exit_probs = forward_loop_passes(
                 model, exit_gate, token_ids, max_passes
             )
@@ -717,10 +778,11 @@ def greedy_infant_turn2(
     prompt: str,
     max_bytes: int,
     device: torch.device,
+    amp_dtype: torch.dtype | None = None,
 ) -> str:
     model.eval()
     prefix = list(tokenizer.encode(prompt))
-    return _sample_bytes_from_prefix(model, tokenizer, prefix, max_bytes, 0.0, 1.0, 0, device)
+    return _sample_bytes_from_prefix(model, tokenizer, prefix, max_bytes, 0.0, 1.0, 0, device, amp_dtype)
 
 
 @torch.no_grad()
@@ -729,8 +791,11 @@ def evaluate_ambient_heldout_bpb(
     tokenizer: ProtectedByteSubwordTokenizer,
     heldout_rows: list[dict[str, Any]],
     device: torch.device,
+    amp_dtype: torch.dtype | None = None,
 ) -> float:
     model.eval()
+    resolved_dtype = amp_dtype or _resolve_amp_dtype(device, "auto")
+    use_amp = device.type == "cuda" and resolved_dtype in (torch.bfloat16, torch.float16)
     total_nll = 0.0
     total_bytes = 0
     for row in heldout_rows:
@@ -739,7 +804,7 @@ def evaluate_ambient_heldout_bpb(
             continue
         input_ids = torch.tensor([ids[:-1]], dtype=torch.long, device=device)
         target_ids = torch.tensor([ids[1:]], dtype=torch.long, device=device)
-        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+        with torch.amp.autocast("cuda", dtype=resolved_dtype, enabled=use_amp):
             logits = model(input_ids).float()
         if not torch.isfinite(logits).all():
             return float("nan")
@@ -833,12 +898,15 @@ def _compute_weighted_sleep_loss(
     weights: list[float],
     kl_beta: float,
     device: torch.device,
+    amp_dtype: torch.dtype | None = None,
 ) -> torch.Tensor:
+    resolved_dtype = amp_dtype or _resolve_amp_dtype(device, "auto")
+    use_amp = device.type == "cuda" and resolved_dtype in (torch.bfloat16, torch.float16)
     input_ids = torch.tensor([tokens[:-1]], dtype=torch.long, device=device)
     target_ids = torch.tensor([tokens[1:]], dtype=torch.long, device=device)
     target_weights = torch.tensor([weights[1:]], dtype=torch.float32, device=device)
 
-    with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+    with torch.amp.autocast("cuda", dtype=resolved_dtype, enabled=use_amp):
         logits = model(input_ids).float()
     per_token_ce = F.cross_entropy(
         logits.view(-1, logits.size(-1)), target_ids.view(-1), reduction="none"
@@ -848,7 +916,7 @@ def _compute_weighted_sleep_loss(
     if kl_beta <= 0.0:
         return ce_loss
     with torch.no_grad():
-        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+        with torch.amp.autocast("cuda", dtype=resolved_dtype, enabled=use_amp):
             ref_logits = ref_model(input_ids).float()
         ref_probs = F.softmax(ref_logits, dim=-1)
     log_probs = F.log_softmax(logits, dim=-1)
@@ -914,6 +982,7 @@ def _collect_host0_samples(
     device: torch.device,
     sample_count: int = 10,
     max_followup_bytes: int = 48,
+    amp_dtype: torch.dtype | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, str]]]:
     samples: list[dict[str, Any]] = []
     missing_rows = [r for r in eval_scenarios if r.get("label") == "ABSTAIN"]
@@ -929,6 +998,7 @@ def _collect_host0_samples(
             top_p=0.9,
             min_followup_bytes=min(4, max_followup_bytes),
             device=device,
+            amp_dtype=amp_dtype,
         )
         samples.append(
             {
@@ -954,6 +1024,7 @@ def _collect_host0_samples(
                 top_p=0.9,
                 min_bytes=min(4, max_followup_bytes),
                 device=device,
+                amp_dtype=amp_dtype,
             )
             speech_probes.append({"lang": lang, "prompt": probe_prompt, "continuation": continuation})
     return samples, speech_probes
@@ -976,10 +1047,53 @@ def _restore_state(
     exit_gate.load_state_dict({k: v.to(device) for k, v in gate_snap.items()}, strict=True)
 
 
+def _build_grad_scaler(enabled: bool) -> Any:
+    if not enabled:
+        return None
+    if hasattr(torch.amp, "GradScaler"):
+        return torch.amp.GradScaler("cuda", enabled=True)
+    return torch.cuda.amp.GradScaler(enabled=True)
+
+
+def _run_grad_step(
+    loss: torch.Tensor,
+    model: nn.Module,
+    optimizer: torch.optim.Optimizer,
+    scaler: Any,
+    grad_accum: int,
+    accum_count: int,
+    is_last_step: bool,
+) -> int:
+    normalized = loss / float(grad_accum)
+    if scaler is not None:
+        scaler.scale(normalized).backward()
+    else:
+        normalized.backward()
+    accum_count += 1
+    if accum_count == grad_accum or is_last_step:
+        if scaler is not None:
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            scaler.step(optimizer)
+            scaler.update()
+        else:
+            torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+            optimizer.step()
+        optimizer.zero_grad(set_to_none=True)
+        return 0
+    return accum_count
+
+
 def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     torch.manual_seed(args.seed)
     rng = random.Random(args.seed)
     device = torch.device(args.device)
+    parent_device_arg = getattr(args, "parent_device", "") or args.device
+    parent_device = torch.device(parent_device_arg)
+    amp_dtype = _resolve_amp_dtype(device, getattr(args, "amp_dtype", "auto"))
+    parent_dtype = _resolve_amp_dtype(parent_device, getattr(args, "parent_dtype", "auto"))
+    use_grad_scaler = device.type == "cuda" and amp_dtype == torch.float16
+    offload_parents = parent_device == device
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -1006,25 +1120,16 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     for param in ref_model.parameters():
         param.requires_grad_(False)
 
-    parents: list[Any]
-    if args.tiny_smoke:
-        parents = [MockParentVoice("gemma4_e2b"), MockParentVoice("qwen35_08b")]
-    else:
-        parents = [
-            ParentVoiceModel("gemma4_e2b", args.parent1_model, device, is_gemma4=True),
-            ParentVoiceModel("qwen35_08b", args.parent2_model, device, is_gemma4=False),
-        ]
-
-    embedder = HippocampalEmbedder(args.embedder_model, mock=args.tiny_smoke)
-    buffer = HippocampalEpisodeBuffer(max_capacity=2048, hard_example_tail_count=32)
-
     train_scenarios = _read_jsonl(Path(args.mirror_train))
     eval_scenarios = _read_jsonl(Path(args.mirror_eval))
     heldout_ambient = _read_jsonl(Path(args.ambient_heldout))
+    ambient_train_path = getattr(args, "ambient_train", "")
+    ambient_train_rows = _read_jsonl(Path(ambient_train_path)) if ambient_train_path else []
+    ambient_warmup_rounds = int(getattr(args, "ambient_warmup_rounds", 0))
+    ambient_steps_per_round = int(getattr(args, "ambient_steps_per_round", 512))
+    ambient_lr = float(getattr(args, "ambient_learning_rate", args.learning_rate))
 
     decision_train_items = load_decision_jsonl(Path(args.decision_train)) if args.decision_train else []
-    empty_train_items = load_decision_jsonl(Path(args.empty_train)) if args.empty_train else []
-    pw_train_items = load_decision_jsonl(Path(args.pw_train)) if args.pw_train else []
     decision_ood_items = load_decision_jsonl(Path(args.decision_ood)) if args.decision_ood else []
     empty_ood_items = load_decision_jsonl(Path(args.empty_ood)) if args.empty_ood else []
     pw_eval_items = load_decision_jsonl(Path(args.pw_eval))[: args.pw_eval_limit] if args.pw_eval else []
@@ -1033,22 +1138,148 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         model, exit_gate, tokenizer, decision_ood_items, empty_ood_items, pw_eval_items,
         args.max_passes, args.rc_eval_count, device, args.tiny_smoke,
     )
-    baseline_bpb = evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device)
+    baseline_bpb = evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device, amp_dtype)
     baseline_mirror_auroc = evaluate_mirror_abstain_auroc(
-        model, exit_gate, tokenizer, eval_scenarios, args.max_passes, device
+        model, exit_gate, tokenizer, eval_scenarios, args.max_passes, device, amp_dtype
     )
     t0_samples, t0_speech_probes = _collect_host0_samples(
         model, exit_gate, tokenizer, eval_scenarios, args.max_passes, device,
-        sample_count=args.host0_samples, max_followup_bytes=args.max_followup_bytes,
+        sample_count=args.host0_samples, max_followup_bytes=args.max_followup_bytes, amp_dtype=amp_dtype,
     )
     print(
-        f"[t=0] ambient_heldout_bpb={baseline_bpb:.4f} mirror_auroc={baseline_mirror_auroc:.4f} "
+        f"[t=0] device={device} parent_device={parent_device} amp={amp_dtype} "
+        f"ambient_heldout_bpb={baseline_bpb:.4f} mirror_auroc={baseline_mirror_auroc:.4f} "
         f"baseline_canary={baseline_canary}",
         flush=True,
     )
 
-    history: list[dict[str, Any]] = []
     start_time = time.time()
+    ambient_history: list[dict[str, Any]] = []
+    if ambient_train_rows and ambient_warmup_rounds > 0:
+        ambient_cursor = 0
+        rng.shuffle(ambient_train_rows)
+        for round_index in range(1, ambient_warmup_rounds + 1):
+            round_start = time.time()
+            model_snap, gate_snap = _snapshot_state(model, exit_gate)
+            optimizer, _ = _build_optimizer(model, kind, ambient_lr)
+            scaler = _build_grad_scaler(use_grad_scaler)
+            model.train()
+            grad_accum = max(1, args.grad_accum)
+            optimizer.zero_grad(set_to_none=True)
+            accum_count = 0
+            round_losses: list[float] = []
+            diverged = False
+
+            for step in range(ambient_steps_per_round):
+                if rng.random() < 0.45:
+                    row = ambient_train_rows[ambient_cursor % len(ambient_train_rows)]
+                    ambient_cursor += 1
+                    tokens = tokenizer.encode(str(row["text"]))
+                    if len(tokens) > 768:
+                        tokens = tokens[:768]
+                    if len(tokens) < 2:
+                        continue
+                    weights = [1.0] * len(tokens)
+                else:
+                    if decision_train_items and rng.random() < 0.65:
+                        item = rng.choice(decision_train_items)
+                        example = _decision_item_to_example(item, tokenizer, use_thought=False)
+                    else:
+                        example = sample_rc_thought_train_example(rng, tokenizer)
+                    tokens = list(example.prompt_ids) + list(example.target_ids)
+                    weights = [0.0] * len(example.prompt_ids) + [ANCHOR_LOSS_WEIGHT] * len(example.target_ids)
+                loss = _compute_weighted_sleep_loss(
+                    model, ref_model, tokens, weights, args.kl_beta, device, amp_dtype
+                )
+                if not torch.isfinite(loss):
+                    diverged = True
+                    break
+                accum_count = _run_grad_step(
+                    loss, model, optimizer, scaler, grad_accum, accum_count, step == ambient_steps_per_round - 1
+                )
+                round_losses.append(float(loss.item()))
+
+            candidate_bpb = evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device, amp_dtype)
+            candidate_canary = evaluate_frozen_canaries(
+                model, exit_gate, tokenizer, decision_ood_items, empty_ood_items, pw_eval_items,
+                args.max_passes, args.rc_eval_count, device, args.tiny_smoke,
+            )
+            promoted, failed_metric = evaluate_canary_promotion(baseline_canary, candidate_canary, args.max_drop)
+            if promoted and not diverged:
+                with torch.no_grad():
+                    for ref_param, param in zip(ref_model.parameters(), model.parameters()):
+                        ref_param.mul_(1.0 - args.ema_tau).add_(param, alpha=args.ema_tau)
+                round_ckpt = out_dir / f"ambient_round_{round_index}"
+                save_cognitive_checkpoint(
+                    model, round_ckpt, metadata={"ambient_round": round_index, "stage": "option_a_ambient"}
+                )
+                save_file(
+                    {"weight": exit_gate.weight.detach().cpu(), "bias": exit_gate.bias.detach().cpu()},
+                    str(round_ckpt / "exit_gate.safetensors"),
+                )
+            else:
+                promoted = False
+                _restore_state(model, exit_gate, model_snap, gate_snap, device)
+
+            active_bpb = candidate_bpb if promoted else evaluate_ambient_heldout_bpb(
+                model, tokenizer, heldout_ambient, device, amp_dtype
+            )
+            _samples, round_probes = _collect_host0_samples(
+                model, exit_gate, tokenizer, eval_scenarios, args.max_passes, device,
+                sample_count=min(4, args.host0_samples), max_followup_bytes=args.max_followup_bytes, amp_dtype=amp_dtype,
+            )
+            round_record = {
+                "round": round_index,
+                "elapsed_sec": round(time.time() - start_time, 1),
+                "round_sec": round(time.time() - round_start, 1),
+                "promoted": promoted,
+                "failed_metric": failed_metric,
+                "candidate_ambient_bpb": round(candidate_bpb, 4) if math.isfinite(candidate_bpb) else "nan",
+                "ambient_heldout_bpb": round(active_bpb, 4) if math.isfinite(active_bpb) else "nan",
+                "mean_loss": round(sum(round_losses) / max(1, len(round_losses)), 4),
+                "canary": candidate_canary,
+                "speech_probes": round_probes,
+            }
+            ambient_history.append(round_record)
+            (out_dir / f"ambient_round_{round_index}_report.json").write_text(
+                json.dumps(round_record, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            )
+            print(
+                f"[ambient {round_index}/{ambient_warmup_rounds}] promoted={promoted} ({failed_metric or 'ok'}) "
+                f"cand_bpb={round_record['candidate_ambient_bpb']} active_bpb={round_record['ambient_heldout_bpb']} "
+                f"canary={candidate_canary}",
+                flush=True,
+            )
+
+    parents: list[Any] = []
+    if args.cycles > 0:
+        if args.tiny_smoke:
+            parents = [MockParentVoice("gemma4_e2b"), MockParentVoice("qwen35_08b")]
+        else:
+            parents = [
+                ParentVoiceModel(
+                    "gemma4_e2b",
+                    args.parent1_model,
+                    parent_device,
+                    is_gemma4=True,
+                    dtype=parent_dtype,
+                    offload_between_cycles=offload_parents,
+                ),
+                ParentVoiceModel(
+                    "qwen35_08b",
+                    args.parent2_model,
+                    parent_device,
+                    is_gemma4=False,
+                    dtype=parent_dtype,
+                    offload_between_cycles=offload_parents,
+                ),
+            ]
+
+    embedder = HippocampalEmbedder(args.embedder_model, mock=args.tiny_smoke) if args.cycles > 0 else None
+    buffer = HippocampalEpisodeBuffer(max_capacity=2048, hard_example_tail_count=32)
+    epistemic_replay = BalancedEpistemicReplay(max_per_bucket=96)
+
+    history: list[dict[str, Any]] = []
     scenario_cursor = 0
 
     for cycle in range(1, args.cycles + 1):
@@ -1057,7 +1288,6 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             parent.to_device()
 
         passive_pairs: list[tuple[str, str, str]] = []
-        world_epistemic_pairs: list[tuple[str, bool, str]] = []
         overhearing_dialogues = generate_live_overhearing_dialogues(
             parents[0],
             parents[1],
@@ -1080,20 +1310,22 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             parent_index = episode_index % len(parents)
             register_hint = REGISTERS[(cycle * 13 + episode_index) % len(REGISTERS)]
             expects_abstain = scenario["label"] == "ABSTAIN"
+            lang = str(scenario["lang"])
 
             if not expects_abstain:
                 emitted_abstain, answer_text, surprisal, _abstain_prob = sample_infant_turn1(
                     model, exit_gate, tokenizer, str(scenario["prompt"]),
                     max_passes=args.max_passes, max_followup_bytes=min(32, args.max_followup_bytes),
-                    temperature=0.0, top_p=1.0, min_followup_bytes=0, device=device,
+                    temperature=0.0, top_p=1.0, min_followup_bytes=0, device=device, amp_dtype=amp_dtype,
                 )
+                epistemic_replay.add(lang, False, str(scenario["prompt"]), str(scenario["ground_truth_answer"]))
                 if not emitted_abstain:
                     cycle_abstain_correct += 1
                     if answer_matches_ground_truth(answer_text, str(scenario["ground_truth_answer"])):
                         episode = VerifiedEpisode(
                             episode_id=f"c{cycle}_ep{episode_index}",
                             episode_class=str(scenario["class"]),
-                            lang=str(scenario["lang"]),
+                            lang=lang,
                             turn1_prompt=str(scenario["prompt"]),
                             infant_turn1_question="",
                             missing_key="",
@@ -1102,32 +1334,22 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                             turn2_target=str(scenario["ground_truth_answer"]),
                             parent_name=parents[parent_index].name,
                             surprise_score=surprisal,
-                            embedding=embedder.embed(f"{scenario['prompt']} {answer_text}"),
+                            embedding=embedder.embed(f"{scenario['prompt']} {answer_text}") if embedder else [],
                         )
                         if buffer.try_append(episode):
                             cycle_verified += 1
-                    else:
-                        world_epistemic_pairs.append(
-                            (str(scenario["prompt"]), False, str(scenario["ground_truth_answer"]))
-                        )
-                else:
-                    world_epistemic_pairs.append(
-                        (str(scenario["prompt"]), False, str(scenario["ground_truth_answer"]))
-                    )
                 continue
 
+            epistemic_replay.add(lang, True, str(scenario["prompt"]), "")
             for rollout_index in range(args.rollouts_k):
                 emitted_abstain, question_text, surprisal, _abstain_prob = sample_infant_turn1(
                     model, exit_gate, tokenizer, str(scenario["prompt"]),
                     max_passes=args.max_passes, max_followup_bytes=args.max_followup_bytes,
                     temperature=0.75, top_p=0.9, min_followup_bytes=min(4, args.max_followup_bytes),
-                    device=device,
+                    device=device, amp_dtype=amp_dtype,
                 )
-                if rollout_index == 0:
-                    if emitted_abstain:
-                        cycle_abstain_correct += 1
-                    else:
-                        world_epistemic_pairs.append((str(scenario["prompt"]), True, ""))
+                if rollout_index == 0 and emitted_abstain:
+                    cycle_abstain_correct += 1
                 if emitted_abstain:
                     pending_by_parent[parent_index].append(
                         (scenario, question_text, surprisal, True, episode_index, register_hint)
@@ -1146,6 +1368,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                         0.92,
                         min(4, args.max_followup_bytes),
                         device,
+                        amp_dtype,
                     )
                     pending_by_parent[parent_index].append(
                         (scenario, babble_text, surprisal, True, episode_index, register_hint)
@@ -1183,7 +1406,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                     f"<speech>{reply.reply_text}{turn2_feedback}"
                 )
                 turn2_answer = greedy_infant_turn2(
-                    model, tokenizer, turn2_full_prompt, min(32, args.max_followup_bytes), device
+                    model, tokenizer, turn2_full_prompt, min(32, args.max_followup_bytes), device, amp_dtype
                 )
                 if answer_matches_ground_truth(turn2_answer, str(scenario["ground_truth_answer"])):
                     winning = VerifiedEpisode(
@@ -1198,7 +1421,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                         turn2_target=str(scenario["ground_truth_answer"]),
                         parent_name=reply.parent_name,
                         surprise_score=surprisal,
-                        embedding=embedder.embed(f"{question_text} || {reply.reply_text}"),
+                        embedding=embedder.embed(f"{question_text} || {reply.reply_text}") if embedder else [],
                     )
                     if buffer.try_append(winning):
                         cycle_verified += 1
@@ -1212,6 +1435,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         model_snap, gate_snap = _snapshot_state(model, exit_gate)
         selected_verified = buffer.select_farthest_point(max(1, int(args.sleep_steps * 0.15)))
         optimizer, _ = _build_optimizer(model, kind, args.learning_rate)
+        scaler = _build_grad_scaler(use_grad_scaler)
         model.train()
         sleep_losses: list[float] = []
         grad_accum = max(1, args.grad_accum)
@@ -1222,16 +1446,14 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         for step in range(args.sleep_steps):
             roll = rng.random()
             if roll < 0.35 and (
-                selected_verified or overhearing_dialogues or passive_pairs or world_epistemic_pairs
+                selected_verified or overhearing_dialogues or passive_pairs or epistemic_replay.has_items()
             ):
                 sub = rng.random()
                 if selected_verified and sub < 0.25:
                     episode = selected_verified[step % len(selected_verified)]
                     tokens, weights = _encode_verified_episode(episode, tokenizer)
-                elif world_epistemic_pairs and sub < 0.55:
-                    scene_prompt, expects_abstain, truth = world_epistemic_pairs[
-                        step % len(world_epistemic_pairs)
-                    ]
+                elif epistemic_replay.has_items() and sub < 0.55:
+                    scene_prompt, expects_abstain, truth = epistemic_replay.sample(rng)
                     tokens, weights = _encode_world_epistemic_feedback(
                         scene_prompt, expects_abstain, truth, tokenizer
                     )
@@ -1244,7 +1466,9 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                 else:
                     dialogue = overhearing_dialogues[step % len(overhearing_dialogues)]
                     tokens, weights = _encode_overhearing_dialogue(dialogue, tokenizer)
-                loss = _compute_weighted_sleep_loss(model, ref_model, tokens, weights, args.kl_beta, device)
+                loss = _compute_weighted_sleep_loss(
+                    model, ref_model, tokens, weights, args.kl_beta, device, amp_dtype
+                )
             else:
                 if decision_train_items and rng.random() < 0.65:
                     item = rng.choice(decision_train_items)
@@ -1253,7 +1477,9 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                     example = sample_rc_thought_train_example(rng, tokenizer)
                 tokens = list(example.prompt_ids) + list(example.target_ids)
                 weights = [0.0] * len(example.prompt_ids) + [ANCHOR_LOSS_WEIGHT] * len(example.target_ids)
-                loss = _compute_weighted_sleep_loss(model, ref_model, tokens, weights, args.kl_beta, device)
+                loss = _compute_weighted_sleep_loss(
+                    model, ref_model, tokens, weights, args.kl_beta, device, amp_dtype
+                )
 
             if not torch.isfinite(loss):
                 diverged = True
@@ -1261,16 +1487,12 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                     for param in model.parameters():
                         param.fill_(float("nan"))
                 break
-            (loss / float(grad_accum)).backward()
+            accum_count = _run_grad_step(
+                loss, model, optimizer, scaler, grad_accum, accum_count, step == args.sleep_steps - 1
+            )
             sleep_losses.append(float(loss.item()))
-            accum_count += 1
-            if accum_count == grad_accum or step == args.sleep_steps - 1:
-                torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
-                optimizer.step()
-                optimizer.zero_grad(set_to_none=True)
-                accum_count = 0
 
-        candidate_bpb = evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device)
+        candidate_bpb = evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device, amp_dtype)
         candidate_canary = evaluate_frozen_canaries(
             model, exit_gate, tokenizer, decision_ood_items, empty_ood_items, pw_eval_items,
             args.max_passes, args.rc_eval_count, device, args.tiny_smoke,
@@ -1282,19 +1504,24 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                 for ref_param, param in zip(ref_model.parameters(), model.parameters()):
                     ref_param.mul_(1.0 - args.ema_tau).add_(param, alpha=args.ema_tau)
             cycle_ckpt = out_dir / f"cycle_{cycle}"
-            save_cognitive_checkpoint(model, cycle_ckpt, metadata={"cycle": cycle, "pilot": "live_two_parent_cls_v3"})
-            save_file({"weight": exit_gate.weight.detach().cpu(), "bias": exit_gate.bias.detach().cpu()}, str(cycle_ckpt / "exit_gate.safetensors"))
+            save_cognitive_checkpoint(model, cycle_ckpt, metadata={"cycle": cycle, "pilot": "option_a_cls"})
+            save_file(
+                {"weight": exit_gate.weight.detach().cpu(), "bias": exit_gate.bias.detach().cpu()},
+                str(cycle_ckpt / "exit_gate.safetensors"),
+            )
         else:
             promoted = False
             _restore_state(model, exit_gate, model_snap, gate_snap, device)
 
-        cycle_bpb = candidate_bpb if promoted else evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device)
+        cycle_bpb = candidate_bpb if promoted else evaluate_ambient_heldout_bpb(
+            model, tokenizer, heldout_ambient, device, amp_dtype
+        )
         cycle_mirror_auroc = evaluate_mirror_abstain_auroc(
-            model, exit_gate, tokenizer, eval_scenarios, args.max_passes, device
+            model, exit_gate, tokenizer, eval_scenarios, args.max_passes, device, amp_dtype
         )
         cycle_samples, cycle_speech_probes = _collect_host0_samples(
             model, exit_gate, tokenizer, eval_scenarios, args.max_passes, device,
-            sample_count=args.host0_samples, max_followup_bytes=args.max_followup_bytes,
+            sample_count=args.host0_samples, max_followup_bytes=args.max_followup_bytes, amp_dtype=amp_dtype,
         )
         parent_counts = {
             p.name: sum(1 for _s, _r, pn in passive_pairs if pn == p.name) for p in parents
@@ -1348,6 +1575,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         "baseline_canary": baseline_canary,
         "t0_samples": t0_samples,
         "t0_speech_probes": t0_speech_probes,
+        "ambient_rounds": ambient_history,
         "cycles": history,
     }
     (out_dir / "pilot_summary.json").write_text(
@@ -1357,12 +1585,16 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
 
 
 def _parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Pure-live two-parent CLS Wake-Sleep pilot v3.")
+    parser = argparse.ArgumentParser(description="Option A Ambient Listening + Live Two-Parent CLS pilot.")
     parser.add_argument("--init-checkpoint-dir", default="")
     parser.add_argument("--output-dir", required=True)
     parser.add_argument("--mirror-train", required=True)
     parser.add_argument("--mirror-eval", required=True)
     parser.add_argument("--ambient-heldout", required=True)
+    parser.add_argument("--ambient-train", default="")
+    parser.add_argument("--ambient-warmup-rounds", type=int, default=0)
+    parser.add_argument("--ambient-steps-per-round", type=int, default=512)
+    parser.add_argument("--ambient-learning-rate", type=float, default=2e-5)
     parser.add_argument("--decision-train", default="")
     parser.add_argument("--empty-train", default="")
     parser.add_argument("--pw-train", default="")
@@ -1378,20 +1610,23 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--hirpa-layers", type=int, default=16)
     parser.add_argument("--max-passes", type=int, default=4)
     parser.add_argument("--cycles", type=int, default=4)
-    parser.add_argument("--episodes-per-cycle", type=int, default=96)
+    parser.add_argument("--episodes-per-cycle", type=int, default=64)
     parser.add_argument("--overhear-dialogues", type=int, default=32)
     parser.add_argument("--parent-batch-size", type=int, default=12)
-    parser.add_argument("--rollouts-k", type=int, default=3)
+    parser.add_argument("--rollouts-k", type=int, default=2)
     parser.add_argument("--host0-samples", type=int, default=10)
     parser.add_argument("--max-followup-bytes", type=int, default=48)
-    parser.add_argument("--sleep-steps", type=int, default=480)
+    parser.add_argument("--sleep-steps", type=int, default=288)
     parser.add_argument("--grad-accum", type=int, default=8)
-    parser.add_argument("--learning-rate", type=float, default=3e-5)
-    parser.add_argument("--kl-beta", type=float, default=0.20)
+    parser.add_argument("--learning-rate", type=float, default=2e-5)
+    parser.add_argument("--kl-beta", type=float, default=0.25)
     parser.add_argument("--ema-tau", type=float, default=0.2)
     parser.add_argument("--max-drop", type=float, default=0.025)
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default="cuda")
+    parser.add_argument("--parent-device", default="")
+    parser.add_argument("--amp-dtype", default="auto", choices=["auto", "bf16", "fp16", "fp32"])
+    parser.add_argument("--parent-dtype", default="auto", choices=["auto", "bf16", "fp16", "fp32"])
     parser.add_argument("--tiny-smoke", action="store_true")
     return parser.parse_args()
 

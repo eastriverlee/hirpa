@@ -8,6 +8,7 @@ from argparse import Namespace
 from pathlib import Path
 
 from scripts.run_live_cls_pilot import (
+    BalancedEpistemicReplay,
     HippocampalEpisodeBuffer,
     VerifiedEpisode,
     _encode_verified_episode,
@@ -105,6 +106,19 @@ def test_verified_episode_role_grammar() -> None:
     assert len(answer_tokens) == len(answer_weights)
 
 
+def test_balanced_epistemic_replay_keeps_both_languages() -> None:
+    import random
+
+    replay = BalancedEpistemicReplay(max_per_bucket=2)
+    replay.add("ko", True, "ko_abs_1", "")
+    replay.add("ko", False, "ko_ans_1", "파란색")
+    replay.add("en", True, "en_abs_1", "")
+    replay.add("en", False, "en_ans_1", "blue")
+    rng = random.Random(7)
+    seen = {replay.sample(rng)[0] for _ in range(60)}
+    assert seen == {"ko_abs_1", "ko_ans_1", "en_abs_1", "en_ans_1"}
+
+
 def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
     mini_heldout = tmp_path / "mini_heldout.jsonl"
     mini_heldout.write_text(
@@ -120,6 +134,10 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
         mirror_train="data/ambient/mirror_world_train.jsonl",
         mirror_eval="data/ambient/mirror_world_eval.jsonl",
         ambient_heldout=str(mini_heldout),
+        ambient_train=str(mini_heldout),
+        ambient_warmup_rounds=1,
+        ambient_steps_per_round=4,
+        ambient_learning_rate=1e-4,
         decision_train="",
         empty_train="",
         pw_train="",
@@ -149,10 +167,14 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
         max_drop=0.05,
         seed=42,
         device="cpu",
+        parent_device="cpu",
+        amp_dtype="auto",
+        parent_dtype="auto",
         tiny_smoke=True,
     )
     summary = run_pilot(args)
     assert math.isfinite(float(summary["baseline_bpb"]))
+    assert len(summary["ambient_rounds"]) == 1
     assert len(summary["cycles"]) == 1
     cycle1 = summary["cycles"][0]
     assert len(cycle1["host0_samples"]) == 2
