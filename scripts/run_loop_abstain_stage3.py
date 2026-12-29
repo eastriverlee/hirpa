@@ -495,6 +495,11 @@ def evaluate_loop_suite(
     auroc_hidden_delta: list[float] = []
     group_correct_pass2: dict[str, list[int]] = defaultdict(list)
 
+    amp_dtype = (
+        torch.bfloat16
+        if (device.type == "cuda" and torch.cuda.is_bf16_supported())
+        else torch.float16
+    )
     with torch.no_grad():
         for item in items:
             options = [str(opt) for opt in list(item["options"])]
@@ -505,7 +510,7 @@ def evaluate_loop_suite(
             prompt_ids = list(tokenizer.encode(str(item["prompt"])))
             token_ids = torch.tensor([prompt_ids], dtype=torch.long, device=device)
 
-            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+            with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=device.type == "cuda"):
                 pass_hiddens, pass_logits, exit_probs = forward_loop_passes(
                     model, exit_gate, token_ids, max_passes
                 )

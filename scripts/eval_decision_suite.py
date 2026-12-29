@@ -191,8 +191,13 @@ def _score_prompt_options(
     if device.type == "cuda":
         torch.cuda.synchronize()
     start = time.perf_counter()
+    amp_dtype = (
+        torch.bfloat16
+        if (device.type == "cuda" and torch.cuda.is_bf16_supported())
+        else torch.float16
+    )
     with torch.no_grad():
-        with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+        with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=device.type == "cuda"):
             logits = model(tensor)[0, -1].float()
     if device.type == "cuda":
         torch.cuda.synchronize()
@@ -213,9 +218,14 @@ def _greedy_thought_prefix(
         return list(prompt_ids)
     sequence = list(prompt_ids[:-1]) + [RoleTokenIDs.THOUGHT]
     tensor = torch.tensor([sequence], dtype=torch.long, device=device)
+    amp_dtype = (
+        torch.bfloat16
+        if (device.type == "cuda" and torch.cuda.is_bf16_supported())
+        else torch.float16
+    )
     with torch.no_grad():
         for _ in range(max_thought_tokens):
-            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+            with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=device.type == "cuda"):
                 next_token = int(model(tensor)[0, -1].argmax(dim=-1).item())
             sequence.append(next_token)
             if next_token in (RoleTokenIDs.ANSWER, RoleTokenIDs.EOS):

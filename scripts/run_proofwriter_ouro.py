@@ -82,6 +82,11 @@ def evaluate_proofwriter_by_depth(
     abstain_neg_probs: list[list[float]] = [[] for _ in range(max_passes)]
 
     with torch.no_grad():
+        amp_dtype = (
+            torch.bfloat16
+            if (device.type == "cuda" and torch.cuda.is_bf16_supported())
+            else torch.float16
+        )
         for item in items:
             depth = int(item["depth"])
             options = [str(opt) for opt in list(item["options"])]
@@ -92,7 +97,7 @@ def evaluate_proofwriter_by_depth(
             prompt_ids = list(tokenizer.encode(str(item["prompt"])))
             token_ids = torch.tensor([prompt_ids], dtype=torch.long, device=device)
 
-            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=device.type == "cuda"):
+            with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=device.type == "cuda"):
                 _hiddens, pass_logits, exit_probs = forward_loop_passes(
                     model, exit_gate, token_ids, max_passes
                 )
