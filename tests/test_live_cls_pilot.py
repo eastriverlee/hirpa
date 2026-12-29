@@ -1,4 +1,4 @@
-"""Local $0 smoke tests for pure-live two-parent CLS Wake-Sleep pilot."""
+"""Local $0 smoke tests for pure-live two-parent CLS Wake-Sleep pilot v3."""
 
 from __future__ import annotations
 
@@ -10,11 +10,13 @@ from pathlib import Path
 from scripts.run_live_cls_pilot import (
     HippocampalEpisodeBuffer,
     VerifiedEpisode,
+    _encode_verified_episode,
     build_two_parent_prompt,
     evaluate_canary_promotion,
     parse_parent_response,
     run_pilot,
 )
+from src.torch_hirpa.cognitive_core.frontend import ProtectedByteSubwordTokenizer, RoleTokenIDs
 
 
 def test_blind_parent_prompt_and_parser() -> None:
@@ -22,17 +24,20 @@ def test_blind_parent_prompt_and_parser() -> None:
         "ko",
         "<obs>상자에 카르넬이 있다<speech>색은?",
         "카르넬은 파란색이다.",
-        "카르넬?</parent><status>clear</status>",
-        "warm casual everyday speech",
+        "카르넬?</parent>CLEAR:",
+        "casual warm everyday speech",
     )
-    assert "채점" in system
-    assert "[/parent][status]clear[/status]" in user
+    assert "평가" in system
+    assert "[/parent]CLEAR:" in user
 
-    clear = parse_parent_response("<status>clear</status><parent>응, 파란색이야.</parent>", "gemma4_e2b")
+    clear = parse_parent_response("CLEAR: 응, 파란색이야.", "gemma4_e2b")
     assert clear.valid_format and clear.understood and clear.reply_text == "응, 파란색이야."
 
-    unclear = parse_parent_response("<status>unclear</status><parent>아직 옹알이구나?</parent>", "qwen35_08b")
+    unclear = parse_parent_response("UNCLEAR: 아직 옹알이구나?", "qwen35_08b")
     assert unclear.valid_format and not unclear.understood and "옹알이" in unclear.reply_text
+
+    echo = parse_parent_response("UNCLEAR: 1-2 warm natural parent sentences talking about the scene", "qwen35_08b")
+    assert not echo.valid_format
 
 
 def test_canary_promotion_rejects_nan() -> None:
@@ -60,6 +65,30 @@ def test_hippocampal_buffer_dedup_and_farthest_point() -> None:
     assert [e.episode_id for e in picked] == ["1", "2"]
 
 
+def test_verified_episode_role_grammar() -> None:
+    tokenizer = ProtectedByteSubwordTokenizer()
+    abstain_episode = VerifiedEpisode(
+        "a1", "unknown_word", "ko", "<obs>x<speech>q?", "<abstain><speech>뭐야?", "k",
+        "파란색이야.", "<obs>파란색이야.<answer>", "파란색", "gemma4_e2b", 0.5, []
+    )
+    tokens, weights = _encode_verified_episode(abstain_episode, tokenizer)
+    assert len(tokens) == len(weights)
+    assert RoleTokenIDs.ANSWER in tokens
+    answer_index = tokens.index(RoleTokenIDs.ANSWER)
+    assert tokens[answer_index + 1] == RoleTokenIDs.ABSTAIN
+    assert tokens[answer_index + 2] == RoleTokenIDs.SPEECH
+    assert weights[answer_index + 1] == 1.0
+
+    answer_episode = VerifiedEpisode(
+        "b1", "all_present", "en", "<obs>x<speech>q?", "", "", "", "", "blue", "qwen35_08b", 0.2, []
+    )
+    answer_tokens, answer_weights = _encode_verified_episode(answer_episode, tokenizer)
+    decoded = tokenizer.decode(answer_tokens)
+    assert decoded.endswith("<answer>blue<EOS>")
+    assert decoded.count("blue") == 1
+    assert len(answer_tokens) == len(answer_weights)
+
+
 def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
     mini_heldout = tmp_path / "mini_heldout.jsonl"
     mini_heldout.write_text(
@@ -76,6 +105,8 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
         mirror_eval="data/ambient/mirror_world_eval.jsonl",
         ambient_heldout=str(mini_heldout),
         decision_train="",
+        empty_train="",
+        pw_train="",
         decision_ood="",
         empty_ood="",
         pw_eval="",
@@ -89,10 +120,12 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
         max_passes=2,
         cycles=1,
         episodes_per_cycle=4,
+        overhear_dialogues=2,
+        parent_batch_size=4,
         rollouts_k=1,
         host0_samples=2,
         max_followup_bytes=4,
-        sleep_steps=2,
+        sleep_steps=4,
         grad_accum=2,
         learning_rate=1e-4,
         kl_beta=0.1,
@@ -107,7 +140,10 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
     assert len(summary["cycles"]) == 1
     cycle1 = summary["cycles"][0]
     assert len(cycle1["host0_samples"]) == 2
+    assert "abstain_prob" in cycle1["host0_samples"][0]
+    assert 0.0 <= float(cycle1["mirror_abstain_auroc"]) <= 1.0
+    assert len(cycle1["speech_probes"]) == 4
+    assert cycle1["overhearing_dialogue_count"] == 2
     assert sum(cycle1["passive_parent_replies"].values()) >= 2
-    assert (tmp_path / "out" / "pilot_summary.json").exists()
     loaded = json.loads((tmp_path / "out" / "pilot_summary.json").read_text(encoding="utf-8"))
     assert loaded["cycles"][0]["cycle"] == 1

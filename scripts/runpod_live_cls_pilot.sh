@@ -8,7 +8,7 @@ WORK_ROOT="${WORK_ROOT:-/workspace}"
 REPO_DIR="$WORK_ROOT/hirpa"
 BUNDLE_DIR="$WORK_ROOT/bundle"
 INIT_DIR="$WORK_ROOT/init_125m_xl"
-OUT_DIR="$WORK_ROOT/live_cls_pilot"
+OUT_DIR="$WORK_ROOT/live_cls_v3"
 HF_MODEL_REPO="${HF_MODEL_REPO:-eastriver/hirpa-125m-core}"
 HF_INIT_TAG="${HF_INIT_TAG:-clean-pw-nb-xl-fwd-dec-125m-v1}"
 HF_BUNDLE_REPO="${HF_BUNDLE_REPO:-eastriver/hirpa-train-bundle-v1}"
@@ -45,7 +45,7 @@ print('DOWNLOADS_READY')
 export PYTHONPATH="$REPO_DIR"
 cd "$REPO_DIR"
 
-echo "=== [3/4] Run 1-Hour Pure-Live Two-Parent CLS Pilot ==="
+echo "=== [3/4] Run 1-Hour Pure-Live Two-Parent CLS Pilot v3 ==="
 python3 scripts/run_live_cls_pilot.py \
     --init-checkpoint-dir "$INIT_DIR" \
     --output-dir "$OUT_DIR" \
@@ -53,6 +53,8 @@ python3 scripts/run_live_cls_pilot.py \
     --mirror-eval "$BUNDLE_DIR/data/ambient/mirror_world_eval.jsonl" \
     --ambient-heldout "$BUNDLE_DIR/data/ambient/helium_heldout.jsonl" \
     --decision-train "$BUNDLE_DIR/data/decision/train.jsonl" \
+    --empty-train "$BUNDLE_DIR/data/decision/empty_shelf_train.jsonl" \
+    --pw-train "$BUNDLE_DIR/data/decision/proofwriter_nb_xl_fwd_train.jsonl" \
     --decision-ood "$BUNDLE_DIR/data/decision/eval_ood.jsonl" \
     --empty-ood "$BUNDLE_DIR/data/decision/empty_shelf_eval_ood.jsonl" \
     --pw-eval "$BUNDLE_DIR/data/decision/proofwriter_nb_fwd_eval.jsonl" \
@@ -62,12 +64,14 @@ python3 scripts/run_live_cls_pilot.py \
     --parent2-model "Qwen/Qwen3.5-0.8B" \
     --embedder-model "google/embeddinggemma-2" \
     --cycles 4 \
-    --episodes-per-cycle 48 \
+    --episodes-per-cycle 96 \
+    --overhear-dialogues 32 \
+    --parent-batch-size 12 \
     --rollouts-k 3 \
-    --sleep-steps 320 \
+    --sleep-steps 480 \
     --grad-accum 8 \
-    --learning-rate 2e-5 \
-    --kl-beta 0.25 \
+    --learning-rate 3e-5 \
+    --kl-beta 0.20 \
     --ema-tau 0.2 \
     --max-drop 0.025 \
     --device cuda \
@@ -83,12 +87,12 @@ for path in sorted(out_dir.glob('*.json')) + [out_dir / 'pilot.log']:
     if path.exists():
         api.upload_file(
             path_or_fileobj=str(path),
-            path_in_repo=f'pilot_runs/two_parent_v1/{path.name}',
+            path_in_repo=f'pilot_runs/two_parent_v3/{path.name}',
             repo_id='${HF_BUNDLE_REPO}',
             repo_type='dataset',
-            commit_message=f'Upload live CLS pilot artifact {path.name}',
+            commit_message=f'Upload live CLS pilot v3 artifact {path.name}',
         )
         print('UPLOADED:', path.name)
 "
 
-echo "PILOT_DONE" | tee "$WORK_ROOT/PILOT_DONE"
+echo "PILOT_V3_DONE" | tee "$WORK_ROOT/PILOT_V3_DONE"
