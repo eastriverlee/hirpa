@@ -72,4 +72,22 @@ python3 scripts/run_live_cls_pilot.py \
     --device cuda \
     | tee "$OUT_DIR/pilot.log"
 
+echo "=== [4/4] Upload Pilot Summary & Logs to Private HF Bundle ==="
+python3 -c "
+from huggingface_hub import HfApi
+from pathlib import Path
+api = HfApi()
+out_dir = Path('${OUT_DIR}')
+for path in sorted(out_dir.glob('*.json')) + [out_dir / 'pilot.log']:
+    if path.exists():
+        api.upload_file(
+            path_or_fileobj=str(path),
+            path_in_repo=f'pilot_runs/two_parent_v1/{path.name}',
+            repo_id='${HF_BUNDLE_REPO}',
+            repo_type='dataset',
+            commit_message=f'Upload live CLS pilot artifact {path.name}',
+        )
+        print('UPLOADED:', path.name)
+"
+
 echo "PILOT_DONE" | tee "$WORK_ROOT/PILOT_DONE"
