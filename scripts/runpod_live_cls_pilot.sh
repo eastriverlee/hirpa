@@ -45,7 +45,7 @@ print('DOWNLOADS_READY')
 export PYTHONPATH="$REPO_DIR"
 cd "$REPO_DIR"
 
-echo "=== [3/4] Run 1-Hour Pure-Live Two-Parent CLS Pilot v3 ==="
+echo "=== [3/4] Run 1-Hour Pure-Live Two-Parent CLS Pilot v3.1 ==="
 python3 scripts/run_live_cls_pilot.py \
     --init-checkpoint-dir "$INIT_DIR" \
     --output-dir "$OUT_DIR" \
@@ -53,8 +53,6 @@ python3 scripts/run_live_cls_pilot.py \
     --mirror-eval "$BUNDLE_DIR/data/ambient/mirror_world_eval.jsonl" \
     --ambient-heldout "$BUNDLE_DIR/data/ambient/helium_heldout.jsonl" \
     --decision-train "$BUNDLE_DIR/data/decision/train.jsonl" \
-    --empty-train "$BUNDLE_DIR/data/decision/empty_shelf_train.jsonl" \
-    --pw-train "$BUNDLE_DIR/data/decision/proofwriter_nb_xl_fwd_train.jsonl" \
     --decision-ood "$BUNDLE_DIR/data/decision/eval_ood.jsonl" \
     --empty-ood "$BUNDLE_DIR/data/decision/empty_shelf_eval_ood.jsonl" \
     --pw-eval "$BUNDLE_DIR/data/decision/proofwriter_nb_fwd_eval.jsonl" \
@@ -64,14 +62,14 @@ python3 scripts/run_live_cls_pilot.py \
     --parent2-model "Qwen/Qwen3.5-0.8B" \
     --embedder-model "google/embeddinggemma-2" \
     --cycles 4 \
-    --episodes-per-cycle 96 \
+    --episodes-per-cycle 64 \
     --overhear-dialogues 32 \
     --parent-batch-size 12 \
-    --rollouts-k 3 \
-    --sleep-steps 480 \
+    --rollouts-k 2 \
+    --sleep-steps 288 \
     --grad-accum 8 \
-    --learning-rate 3e-5 \
-    --kl-beta 0.20 \
+    --learning-rate 2e-5 \
+    --kl-beta 0.25 \
     --ema-tau 0.2 \
     --max-drop 0.025 \
     --device cuda \

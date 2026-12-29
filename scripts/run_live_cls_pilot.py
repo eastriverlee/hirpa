@@ -68,6 +68,9 @@ ECHO_BANNED_SUBSTRINGS: tuple[str, ...] = (
     "natural sentences in parent voice",
     "부모 목소리로 자연스럽게",
     "옹알이를 따뜻하게 받아치며",
+    "thinking process",
+    "analyze the request",
+    "<|channel>",
 )
 
 
@@ -109,12 +112,28 @@ def _neutralize_angle_brackets(text: str) -> str:
 
 
 def _clean_generated_speech(raw_text: str) -> str:
-    cleaned = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE)
+    cleaned = re.sub(
+        r"<\|channel>thought.*?<channel\|>",
+        "",
+        raw_text,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    cleaned = re.sub(r"<think>.*?</think>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    if "<|channel>thought" in cleaned.lower() or "<think>" in cleaned.lower():
+        return ""
+    cleaned = re.sub(
+        r"<\|?(?:turn|im_end|im_start|endoftext|eos|bos|pad)\|?>",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    )
     cleaned = re.sub(r"<status>.*?</status>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
     cleaned = re.sub(r"</?parent>", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"^(CLEAR|UNCLEAR)\s*:\s*", "", cleaned.strip(), flags=re.IGNORECASE)
     cleaned = " ".join(cleaned.strip().split())
     lowered = cleaned.lower()
+    if lowered.startswith("thought ") or lowered == "thought":
+        return ""
     for banned in ECHO_BANNED_SUBSTRINGS:
         if banned in lowered:
             return ""
@@ -159,7 +178,13 @@ def build_two_parent_prompt(
 
 
 def parse_parent_response(raw_text: str, parent_name: str) -> ParentTurnOutput:
-    stripped = re.sub(r"<think>.*?</think>", "", raw_text, flags=re.DOTALL | re.IGNORECASE).strip()
+    stripped = re.sub(
+        r"<\|channel>thought.*?<channel\|>",
+        "",
+        raw_text,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    stripped = re.sub(r"<think>.*?</think>", "", stripped, flags=re.DOTALL | re.IGNORECASE).strip()
     upper = stripped.upper()
     understood = upper.startswith("CLEAR:") or bool(
         re.search(r"<status>\s*clear\s*</status>", stripped, re.IGNORECASE)
@@ -384,7 +409,7 @@ class ParentVoiceModel:
             )
             for row_index in range(output_ids.shape[0]):
                 decoded = self._tokenizer.decode(
-                    output_ids[row_index][prompt_length:], skip_special_tokens=True
+                    output_ids[row_index][prompt_length:], skip_special_tokens=False
                 )
                 results.append(decoded)
         return results
@@ -783,6 +808,24 @@ def _encode_overhearing_dialogue(
     return tokens, weights
 
 
+def _encode_world_epistemic_feedback(
+    scene_prompt: str,
+    expects_abstain: bool,
+    ground_truth_answer: str,
+    tokenizer: ProtectedByteSubwordTokenizer,
+) -> tuple[list[int], list[float]]:
+    base_prompt = scene_prompt if scene_prompt.endswith("<answer>") else f"{scene_prompt}<answer>"
+    prompt_ids = tokenizer.encode(base_prompt)
+    if expects_abstain:
+        tokens = list(prompt_ids) + [RoleTokenIDs.ABSTAIN]
+        weights = [0.0] * len(prompt_ids) + [DECISION_WEIGHT]
+        return tokens, weights
+    answer_ids = tokenizer.encode(ground_truth_answer) + [RoleTokenIDs.EOS]
+    tokens = list(prompt_ids) + answer_ids
+    weights = [0.0] * len(prompt_ids) + [DECISION_WEIGHT] * len(answer_ids)
+    return tokens, weights
+
+
 def _compute_weighted_sleep_loss(
     model: nn.Module,
     ref_model: nn.Module,
@@ -1014,6 +1057,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             parent.to_device()
 
         passive_pairs: list[tuple[str, str, str]] = []
+        world_epistemic_pairs: list[tuple[str, bool, str]] = []
         overhearing_dialogues = generate_live_overhearing_dialogues(
             parents[0],
             parents[1],
@@ -1062,6 +1106,14 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                         )
                         if buffer.try_append(episode):
                             cycle_verified += 1
+                    else:
+                        world_epistemic_pairs.append(
+                            (str(scenario["prompt"]), False, str(scenario["ground_truth_answer"]))
+                        )
+                else:
+                    world_epistemic_pairs.append(
+                        (str(scenario["prompt"]), False, str(scenario["ground_truth_answer"]))
+                    )
                 continue
 
             for rollout_index in range(args.rollouts_k):
@@ -1071,13 +1123,33 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                     temperature=0.75, top_p=0.9, min_followup_bytes=min(4, args.max_followup_bytes),
                     device=device,
                 )
-                if rollout_index == 0 and emitted_abstain:
-                    cycle_abstain_correct += 1
-                if emitted_abstain or rollout_index == 0:
+                if rollout_index == 0:
+                    if emitted_abstain:
+                        cycle_abstain_correct += 1
+                    else:
+                        world_epistemic_pairs.append((str(scenario["prompt"]), True, ""))
+                if emitted_abstain:
                     pending_by_parent[parent_index].append(
-                        (scenario, question_text, surprisal, emitted_abstain, episode_index, register_hint)
+                        (scenario, question_text, surprisal, True, episode_index, register_hint)
                     )
-                if not emitted_abstain:
+                elif rollout_index == 0:
+                    babble_prefix = (
+                        list(tokenizer.encode(str(scenario["prompt"])))
+                        + [RoleTokenIDs.ANSWER, RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH]
+                    )
+                    babble_text = _sample_bytes_from_prefix(
+                        model,
+                        tokenizer,
+                        babble_prefix,
+                        args.max_followup_bytes,
+                        0.85,
+                        0.92,
+                        min(4, args.max_followup_bytes),
+                        device,
+                    )
+                    pending_by_parent[parent_index].append(
+                        (scenario, babble_text, surprisal, True, episode_index, register_hint)
+                    )
                     break
 
         won_episode_ids: set[int] = set()
@@ -1149,12 +1221,21 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
 
         for step in range(args.sleep_steps):
             roll = rng.random()
-            if roll < 0.30 and (selected_verified or overhearing_dialogues or passive_pairs):
+            if roll < 0.35 and (
+                selected_verified or overhearing_dialogues or passive_pairs or world_epistemic_pairs
+            ):
                 sub = rng.random()
-                if selected_verified and sub < 0.35:
-                    ep = selected_verified[step % len(selected_verified)]
-                    tokens, weights = _encode_verified_episode(ep, tokenizer)
-                elif overhearing_dialogues and sub < 0.75:
+                if selected_verified and sub < 0.25:
+                    episode = selected_verified[step % len(selected_verified)]
+                    tokens, weights = _encode_verified_episode(episode, tokenizer)
+                elif world_epistemic_pairs and sub < 0.55:
+                    scene_prompt, expects_abstain, truth = world_epistemic_pairs[
+                        step % len(world_epistemic_pairs)
+                    ]
+                    tokens, weights = _encode_world_epistemic_feedback(
+                        scene_prompt, expects_abstain, truth, tokenizer
+                    )
+                elif overhearing_dialogues and sub < 0.85:
                     dialogue = overhearing_dialogues[step % len(overhearing_dialogues)]
                     tokens, weights = _encode_overhearing_dialogue(dialogue, tokenizer)
                 elif passive_pairs:
@@ -1165,15 +1246,8 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                     tokens, weights = _encode_overhearing_dialogue(dialogue, tokenizer)
                 loss = _compute_weighted_sleep_loss(model, ref_model, tokens, weights, args.kl_beta, device)
             else:
-                anchor_roll = rng.random()
-                if decision_train_items and anchor_roll < 0.36:
+                if decision_train_items and rng.random() < 0.65:
                     item = rng.choice(decision_train_items)
-                    example = _decision_item_to_example(item, tokenizer, use_thought=False)
-                elif empty_train_items and anchor_roll < 0.65:
-                    item = rng.choice(empty_train_items)
-                    example = _decision_item_to_example(item, tokenizer, use_thought=False)
-                elif pw_train_items and anchor_roll < 0.86:
-                    item = rng.choice(pw_train_items)
                     example = _decision_item_to_example(item, tokenizer, use_thought=False)
                 else:
                     example = sample_rc_thought_train_example(rng, tokenizer)

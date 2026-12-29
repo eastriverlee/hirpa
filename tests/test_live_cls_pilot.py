@@ -39,6 +39,22 @@ def test_blind_parent_prompt_and_parser() -> None:
     echo = parse_parent_response("UNCLEAR: 1-2 warm natural parent sentences talking about the scene", "qwen35_08b")
     assert not echo.valid_format
 
+    gemma_thought_closed = parse_parent_response(
+        "<|channel>thought\nThinking Process: 1. Analyze\n<channel|>CLEAR: 응, 초록색이야.<turn|>",
+        "gemma4_e2b",
+    )
+    assert (
+        gemma_thought_closed.valid_format
+        and gemma_thought_closed.understood
+        and gemma_thought_closed.reply_text == "응, 초록색이야."
+    )
+
+    gemma_thought_unclosed = parse_parent_response(
+        "<|channel>thought\nThinking Process: 1. Analyze the Request",
+        "gemma4_e2b",
+    )
+    assert not gemma_thought_unclosed.valid_format
+
 
 def test_canary_promotion_rejects_nan() -> None:
     baseline = {
