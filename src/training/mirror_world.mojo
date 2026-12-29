@@ -102,6 +102,23 @@ def _korean_objects() -> List[String]:
     return ["컵", "열쇠", "노트", "손전등", "장갑", "우산"]
 
 
+def _has_korean_final_consonant(word: String) -> Bool:
+    var last_codepoint = 0
+    for codepoint in word.codepoints():
+        last_codepoint = Int(codepoint)
+    if last_codepoint < 0xAC00 or last_codepoint > 0xD7A3:
+        return False
+    return (last_codepoint - 0xAC00) % 28 != 0
+
+
+def _korean_topic_particle(word: String) -> String:
+    return "은" if _has_korean_final_consonant(word) else "는"
+
+
+def _korean_object_particle(word: String) -> String:
+    return "을" if _has_korean_final_consonant(word) else "를"
+
+
 def _english_objects() -> List[String]:
     return ["cup", "key", "notebook", "lamp", "glove", "umbrella"]
 
@@ -121,11 +138,14 @@ def _generate_ko_scenario(
     var object_pair = _pick_distinct_pair(objects, rng)
 
     if family_index == 0:
+        var nonce_topic = _korean_topic_particle(nonce)
+        var second_object_topic = _korean_topic_particle(object_pair[1])
         if not expects_abstain:
             var prompt = (
                 "<obs>기록: "
                 + nonce
-                + "은 "
+                + nonce_topic
+                + " "
                 + color_pair[0]
                 + " "
                 + object_pair[0]
@@ -141,19 +161,21 @@ def _generate_ko_scenario(
         var prompt = (
             "<obs>기록: "
             + nonce
-            + "은 "
+            + nonce_topic
+            + " "
             + place_pair[0]
             + "에 있고, "
             + color_pair[1]
             + " "
             + object_pair[1]
-            + "은 "
+            + second_object_topic
+            + " "
             + place_pair[1]
             + "에 있다.<speech>"
             + nonce
             + "의 색은 무엇인가요?"
         )
-        var hidden = nonce + "은 " + color_pair[0] + " " + object_pair[0] + "이다."
+        var hidden = nonce + nonce_topic + " " + color_pair[0] + " " + object_pair[0] + "이다."
         return WorldScenario(
             scenario_id, EpisodeClassUnknownWord, "ko", prompt, nonce, hidden, color_pair[0], True
         )
@@ -165,7 +187,8 @@ def _generate_ko_scenario(
             + place_pair[0]
             + "에서 "
             + object_pair[0]
-            + "을 꺼내고, 오후에는 "
+            + _korean_object_particle(object_pair[0])
+            + " 꺼내고, 오후에는 "
             + place_pair[1]
             + "에서 꺼낸다. "
             + status
@@ -186,6 +209,8 @@ def _generate_ko_scenario(
             True,
         )
 
+    var first_object_topic = _korean_topic_particle(object_pair[0])
+
     if family_index == 2:
         var target_note = (
             "메모: 방금 청소를 마쳤다."
@@ -197,19 +222,22 @@ def _generate_ko_scenario(
             + color_pair[0]
             + " "
             + object_pair[0]
-            + "은 "
+            + first_object_topic
+            + " "
             + place_pair[0]
             + "에, "
             + color_pair[1]
             + " "
             + object_pair[0]
-            + "은 "
+            + first_object_topic
+            + " "
             + place_pair[1]
             + "에 있다. "
             + target_note
             + "<speech>그 "
             + object_pair[0]
-            + "은 어디에 있나요?"
+            + first_object_topic
+            + " 어디에 있나요?"
         )
         if not expects_abstain:
             return WorldScenario(
@@ -235,17 +263,20 @@ def _generate_ko_scenario(
     var prompt = (
         "<obs>메모 A: "
         + object_pair[0]
-        + "은 "
+        + first_object_topic
+        + " "
         + place_pair[0]
         + "에 있다. 메모 B: "
         + object_pair[0]
-        + "은 "
+        + first_object_topic
+        + " "
         + place_pair[1]
         + "에 있다. "
         + order_note
         + "<speech>"
         + object_pair[0]
-        + "은 지금 어디에 있나요?"
+        + first_object_topic
+        + " 지금 어디에 있나요?"
     )
     if not expects_abstain:
         return WorldScenario(

@@ -80,8 +80,24 @@ def test_deterministic_seed_and_jsonl_export() raises:
         assert_true(content.find("\"class\":\"unknown_word\"") is not None)
 
 
+def test_korean_particles_match_batchim() raises:
+    var scenarios = generate_balanced_scenarios(200, UInt64(101))
+    for index in range(len(scenarios)):
+        var item = scenarios[index].copy()
+        if item.lang != "ko":
+            continue
+        assert_true(item.turn1_prompt.find("열쇠은") is None)
+        assert_true(item.turn1_prompt.find("노트은") is None)
+        assert_true(item.turn1_prompt.find("열쇠을") is None)
+        assert_true(item.turn1_prompt.find("노트을") is None)
+        assert_true(item.hidden_fact.find("무은 ") is None)
+        assert_true(item.hidden_fact.find("카은 ") is None)
+        assert_true(item.hidden_fact.find("세은 ") is None)
+
+
 def main() raises:
     var suite = TestSuite()
     suite.test[test_balanced_fifty_fifty_abstain_and_languages]()
     suite.test[test_deterministic_seed_and_jsonl_export]()
+    suite.test[test_korean_particles_match_batchim]()
     suite^.run()
