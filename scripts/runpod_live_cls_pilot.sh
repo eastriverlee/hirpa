@@ -27,7 +27,7 @@ else
     git -C "$REPO_DIR" reset --hard origin/main
 fi
 
-pip install --quiet --no-cache-dir --upgrade \
+pip install --break-system-packages --quiet --no-cache-dir --upgrade \
     "transformers>=5.2.0" "accelerate" "sentence-transformers" \
     "safetensors" "numpy" "einops" "packaging" "ninja" \
     "huggingface_hub" "flash-linear-attention"
