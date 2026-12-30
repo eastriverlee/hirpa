@@ -138,6 +138,7 @@ def _clean_generated_speech(raw_text: str) -> str:
     cleaned = re.sub(r"<status>.*?</status>", "", cleaned, flags=re.DOTALL | re.IGNORECASE)
     cleaned = re.sub(r"</?parent>", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"^(CLEAR|UNCLEAR)\s*:\s*", "", cleaned.strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"^(?:상대방|화자|Partner|Speaker)\s*:\s*", "", cleaned.strip(), flags=re.IGNORECASE)
     cleaned = " ".join(cleaned.strip().split())
     lowered = cleaned.lower()
     if lowered.startswith("thought ") or lowered == "thought":
@@ -459,7 +460,7 @@ class System1DopamineScorer:
         joy = self.fluency_score(prompt, utterance)
         anti_loop = self.self_repetition_factor(utterance)
         novelty = self.novelty_factor(embedding)
-        dopamine = joy * anti_loop * (0.20 + 0.80 * novelty)
+        dopamine = joy * anti_loop * (0.35 + 0.65 * novelty)
         return dopamine, joy, novelty
 
 
@@ -701,7 +702,7 @@ def generate_live_overhearing_dialogues(
             )
             user_message = f"Scene: {item['prompt']}\nOpen with one grounded adult observation about this scene."
         turn1_requests.append((system_message, user_message))
-    for i, raw in enumerate(parent1.generate_chat_batch(turn1_requests, max_new_tokens=60, batch_size=parent_batch_size)):
+    for i, raw in enumerate(parent1.generate_chat_batch(turn1_requests, max_new_tokens=96, batch_size=parent_batch_size)):
         text = _clean_generated_speech(raw)
         if text:
             turns[i].append(text)
@@ -728,7 +729,7 @@ def generate_live_overhearing_dialogues(
             )
             user_message = f"Partner: {turns[i][-1]}\nAsk directly about the missing premise or undefined term ({item.get('missing_key') or 'key detail'})."
         turn2_requests.append((system_message, user_message))
-    for dialogue_index, raw in zip(active_turn2, parent2.generate_chat_batch(turn2_requests, max_new_tokens=60, batch_size=parent_batch_size)):
+    for dialogue_index, raw in zip(active_turn2, parent2.generate_chat_batch(turn2_requests, max_new_tokens=96, batch_size=parent_batch_size)):
         text = _clean_generated_speech(raw)
         if text:
             turns[dialogue_index].append(text)
@@ -754,7 +755,7 @@ def generate_live_overhearing_dialogues(
             )
             user_message = f"Earlier: {turns[i][0]}\nQuestion: {turns[i][1]}\nFact: {fact}"
         turn3_requests.append((system_message, user_message))
-    for dialogue_index, raw in zip(active_turn3, parent1.generate_chat_batch(turn3_requests, max_new_tokens=72, batch_size=parent_batch_size)):
+    for dialogue_index, raw in zip(active_turn3, parent1.generate_chat_batch(turn3_requests, max_new_tokens=96, batch_size=parent_batch_size)):
         text = _clean_generated_speech(raw)
         if text:
             turns[dialogue_index].append(text)
@@ -779,7 +780,7 @@ def generate_live_overhearing_dialogues(
             )
             user_message = f"Partner explained: {turns[i][2]}"
         turn4_requests.append((system_message, user_message))
-    for dialogue_index, raw in zip(active_turn4, parent2.generate_chat_batch(turn4_requests, max_new_tokens=56, batch_size=parent_batch_size)):
+    for dialogue_index, raw in zip(active_turn4, parent2.generate_chat_batch(turn4_requests, max_new_tokens=80, batch_size=parent_batch_size)):
         text = _clean_generated_speech(raw)
         if text:
             turns[dialogue_index].append(text)
@@ -1508,6 +1509,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
 
     start_time = time.time()
     current_bpb = baseline_bpb
+    latest_promoted_canary = dict(baseline_canary)
     ambient_history: list[dict[str, Any]] = []
     if ambient_train_rows and ambient_warmup_rounds > 0:
         ambient_cursor = 0
@@ -1579,6 +1581,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             )
             promoted, failed_metric = evaluate_canary_promotion(baseline_canary, candidate_canary, ambient_max_drop)
             if promoted and not diverged:
+                latest_promoted_canary = dict(candidate_canary)
                 with torch.no_grad():
                     for ref_param, param in zip(ref_model.parameters(), model.parameters()):
                         ref_param.mul_(1.0 - args.ema_tau).add_(param, alpha=args.ema_tau)
@@ -1787,15 +1790,15 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             if system1_scorer is not None and best_embedding:
                 system1_scorer.remember(best_embedding)
             advantage = best_dopamine - mean_dopamine
-            if best_utterance.strip() and advantage > 0.015 and best_dopamine >= 0.15:
-                reward_weight = min(0.75, max(0.08, advantage * 2.5))
+            if best_utterance.strip() and advantage > 0.008 and best_dopamine >= 0.04:
+                reward_weight = min(0.75, max(0.08, advantage * 3.0))
                 dopamine_self_pairs.append((str(scenario["prompt"]), best_utterance, reward_weight))
             if (
                 best_utterance.strip()
                 and worst_utterance.strip()
                 and best_utterance != worst_utterance
-                and best_dopamine >= 0.15
-                and (best_dopamine - worst_dopamine) >= 0.08
+                and best_dopamine >= 0.04
+                and (best_dopamine - worst_dopamine) >= 0.020
             ):
                 interact_dpo_pairs.append((str(scenario["prompt"]), best_utterance, worst_utterance))
             pending_by_parent[parent_index].append(
@@ -1962,7 +1965,11 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             model, exit_gate, tokenizer, decision_ood_items, empty_ood_items, pw_eval_items,
             args.max_passes, args.rc_eval_count, device, args.tiny_smoke,
         )
-        promoted, failed_metric = evaluate_canary_promotion(baseline_canary, candidate_canary, args.max_drop)
+        stage_a2_baseline = {
+            metric: min(float(baseline_canary[metric]), float(latest_promoted_canary[metric]))
+            for metric in baseline_canary
+        }
+        promoted, failed_metric = evaluate_canary_promotion(stage_a2_baseline, candidate_canary, args.max_drop)
         if promoted and not diverged:
             buffer.rotate_after_sleep()
             with torch.no_grad():

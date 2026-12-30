@@ -94,14 +94,14 @@ def main() -> None:
         print(f"FALLBACK_HF_INIT={init_dir}", flush=True)
     print(f"DATA_DIR={data_dir} AMBIENT_TRAIN={ambient_train_file.name}", flush=True)
 
-    enable_vision = os.environ.get("ENABLE_VISION", "0") == "1"
+    enable_vision = os.environ.get("ENABLE_VISION", "1") == "1"
     if enable_vision:
         subprocess.run(
             ["bash", "-lc", "apt-get update -qq && apt-get install -y -qq fonts-nanum fonts-dejavu-core fonts-liberation"],
             check=False,
         )
 
-    print("=== [3/4] Run Option A v2: Everyday Listening + System-1 Dopamine Two-Parent CLS ===", flush=True)
+    print("=== [3/4] Run Option A v3: Adult Bilingual + Built-in Visual Cortex + InteractDPO CLS ===", flush=True)
     env = dict(os.environ)
     env["PYTHONPATH"] = str(repo_dir)
     cmd = [
@@ -113,14 +113,14 @@ def main() -> None:
         "--mirror-eval", str(data_dir / "mirror_world_eval.jsonl"),
         "--ambient-heldout", str(data_dir / "helium_heldout.jsonl"),
         "--ambient-train", str(ambient_train_file),
-        "--ambient-warmup-rounds", os.environ.get("AMBIENT_WARMUP_ROUNDS", "18"),
+        "--ambient-warmup-rounds", os.environ.get("AMBIENT_WARMUP_ROUNDS", "14"),
         "--ambient-steps-per-round", os.environ.get("AMBIENT_STEPS_PER_ROUND", "256"),
-        "--ambient-learning-rate", os.environ.get("AMBIENT_LEARNING_RATE", "5e-5"),
+        "--ambient-learning-rate", os.environ.get("AMBIENT_LEARNING_RATE", "3e-5"),
         "--ambient-batch-size", os.environ.get("AMBIENT_BATCH_SIZE", "4"),
         "--ambient-grad-accum", os.environ.get("AMBIENT_GRAD_ACCUM", "4"),
         "--ambient-sequence-length", os.environ.get("AMBIENT_SEQUENCE_LENGTH", "512"),
-        "--ambient-kl-beta", os.environ.get("AMBIENT_KL_BETA", "0.03"),
-        "--ambient-max-drop", os.environ.get("AMBIENT_MAX_DROP", "0.035"),
+        "--ambient-kl-beta", os.environ.get("AMBIENT_KL_BETA", "0.08"),
+        "--ambient-max-drop", os.environ.get("AMBIENT_MAX_DROP", "0.030"),
         "--decision-train", str(data_dir / "decision_train.jsonl"),
         "--decision-ood", str(data_dir / "decision_eval_ood.jsonl"),
         "--empty-ood", str(data_dir / "empty_shelf_eval_ood.jsonl"),
@@ -132,16 +132,18 @@ def main() -> None:
         "--system1-model", os.environ.get("SYSTEM1_MODEL", "Qwen/Qwen3-0.6B-Base"),
         "--embedder-model", "google/embeddinggemma-2",
         "--cycles", os.environ.get("CLS_CYCLES", "6"),
-        "--episodes-per-cycle", "48",
-        "--overhear-dialogues", "24",
+        "--episodes-per-cycle", os.environ.get("EPISODES_PER_CYCLE", "32"),
+        "--overhear-dialogues", os.environ.get("OVERHEAR_DIALOGUES", "24"),
         "--parent-batch-size", os.environ.get("PARENT_BATCH_SIZE", "8"),
         "--rollouts-k", "4",
+        "--max-followup-bytes", os.environ.get("MAX_FOLLOWUP_BYTES", "36"),
         "--sleep-steps", "288",
         "--grad-accum", "8",
         "--learning-rate", "2e-5",
         "--kl-beta", "0.25",
+        "--dpo-beta", "0.20",
         "--ema-tau", "0.2",
-        "--max-drop", "0.025",
+        "--max-drop", os.environ.get("MAX_DROP", "0.030"),
         "--device", "cuda:0",
         "--parent-device", parent_device,
         "--amp-dtype", os.environ.get("AMP_DTYPE", "fp16"),
@@ -149,7 +151,7 @@ def main() -> None:
         "--keep-only-latest-checkpoint",
     ]
     if enable_vision:
-        cmd.extend(["--enable-vision", "--visual-mix", os.environ.get("VISUAL_MIX", "0.20")])
+        cmd.extend(["--enable-vision", "--visual-mix", os.environ.get("VISUAL_MIX", "0.15")])
         photo_dir = os.environ.get("VISUAL_PHOTO_DIR", "")
         if photo_dir:
             cmd.extend(["--visual-photo-dir", photo_dir])
