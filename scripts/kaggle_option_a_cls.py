@@ -25,7 +25,7 @@ def main() -> None:
     os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 
     work_root = Path("/kaggle/working")
-    repo_dir = work_root / "hirpa"
+    repo_dir = Path("/tmp/hirpa")
     out_dir = work_root / "option_a_v2_out"
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -106,23 +106,27 @@ def main() -> None:
         "--mirror-eval", str(data_dir / "mirror_world_eval.jsonl"),
         "--ambient-heldout", str(data_dir / "helium_heldout.jsonl"),
         "--ambient-train", str(ambient_train_file),
-        "--ambient-warmup-rounds", os.environ.get("AMBIENT_WARMUP_ROUNDS", "12"),
+        "--ambient-warmup-rounds", os.environ.get("AMBIENT_WARMUP_ROUNDS", "14"),
         "--ambient-steps-per-round", os.environ.get("AMBIENT_STEPS_PER_ROUND", "512"),
-        "--ambient-learning-rate", os.environ.get("AMBIENT_LEARNING_RATE", "2e-5"),
+        "--ambient-learning-rate", os.environ.get("AMBIENT_LEARNING_RATE", "5e-5"),
+        "--ambient-batch-size", os.environ.get("AMBIENT_BATCH_SIZE", "4"),
+        "--ambient-sequence-length", os.environ.get("AMBIENT_SEQUENCE_LENGTH", "512"),
+        "--ambient-kl-beta", os.environ.get("AMBIENT_KL_BETA", "0.03"),
+        "--ambient-max-drop", os.environ.get("AMBIENT_MAX_DROP", "0.035"),
         "--decision-train", str(data_dir / "decision_train.jsonl"),
         "--decision-ood", str(data_dir / "decision_eval_ood.jsonl"),
         "--empty-ood", str(data_dir / "empty_shelf_eval_ood.jsonl"),
         "--pw-eval", str(data_dir / "proofwriter_nb_fwd_eval.jsonl"),
         "--pw-eval-limit", "180",
         "--rc-eval-count", "32",
-        "--parent1-model", "google/gemma-4-E2B-it",
-        "--parent2-model", "Qwen/Qwen3-0.6B",
-        "--system1-model", "Qwen/Qwen3-0.6B-Base",
+        "--parent1-model", os.environ.get("PARENT1_MODEL", "google/gemma-4-E2B-it"),
+        "--parent2-model", os.environ.get("PARENT2_MODEL", "Qwen/Qwen3-0.6B"),
+        "--system1-model", os.environ.get("SYSTEM1_MODEL", "Qwen/Qwen3-0.6B-Base"),
         "--embedder-model", "google/embeddinggemma-2",
         "--cycles", os.environ.get("CLS_CYCLES", "6"),
         "--episodes-per-cycle", "48",
         "--overhear-dialogues", "24",
-        "--parent-batch-size", "8",
+        "--parent-batch-size", os.environ.get("PARENT_BATCH_SIZE", "8"),
         "--rollouts-k", "4",
         "--sleep-steps", "288",
         "--grad-accum", "8",

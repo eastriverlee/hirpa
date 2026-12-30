@@ -360,7 +360,9 @@ def _resolve_amp_dtype(device: torch.device, amp_dtype_name: str) -> torch.dtype
         return torch.float16
     if amp_dtype_name == "fp32":
         return torch.float32
-    return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    if torch.cuda.get_device_capability(device)[0] >= 8 and torch.cuda.is_bf16_supported():
+        return torch.bfloat16
+    return torch.float16
 
 
 class System1DopamineScorer:
@@ -511,6 +513,9 @@ class ParentVoiceModel:
             tokenizer.pad_token_id = tokenizer.eos_token_id
         self._tokenizer = tokenizer
         resolved_dtype = dtype or _resolve_amp_dtype(device, "auto")
+        # Gemma 4 logits overflow float16 during batched sampling and trigger CUDA multinomial asserts.
+        if is_gemma4 and device.type == "cuda" and resolved_dtype == torch.float16:
+            resolved_dtype = torch.bfloat16
         self.model = AutoModelForCausalLM.from_pretrained(
             model_id,
             dtype=resolved_dtype,
@@ -585,6 +590,7 @@ class ParentVoiceModel:
                 do_sample=True,
                 temperature=0.85,
                 top_p=0.92,
+                renormalize_logits=True,
                 pad_token_id=self._tokenizer.pad_token_id,
             )
             for row_index in range(output_ids.shape[0]):
@@ -781,9 +787,13 @@ class HippocampalEmbedder:
             from sentence_transformers import SentenceTransformer
 
             try:
-                self.model = SentenceTransformer(model_id, device="cpu")
+                self.model = SentenceTransformer(
+                    model_id, device="cpu", model_kwargs={"dtype": torch.float32}
+                )
             except Exception:
-                self.model = SentenceTransformer("google/embeddinggemma-300m", device="cpu")
+                self.model = SentenceTransformer(
+                    "google/embeddinggemma-300m", device="cpu", model_kwargs={"dtype": torch.float32}
+                )
 
     def embed(self, text: str) -> list[float]:
         if self.mock or self.model is None:
@@ -1071,20 +1081,62 @@ def _encode_dopamine_self_speech(
     return tokens, weights
 
 
-def _compute_weighted_sleep_loss(
+def _pack_ambient_batch(
+    rows: list[dict[str, Any]],
+    cursor: int,
+    batch_size: int,
+    sequence_length: int,
+    tokenizer: ProtectedByteSubwordTokenizer,
+) -> tuple[list[list[int]], list[list[float]], int]:
+    target_length = max(2, sequence_length + 1)
+    token_batch: list[list[int]] = []
+    weight_batch: list[list[float]] = []
+    row_count = len(rows)
+    for _ in range(max(1, batch_size)):
+        packed: list[int] = []
+        while len(packed) < target_length:
+            row = rows[cursor % row_count]
+            cursor += 1
+            encoded = tokenizer.encode(str(row["text"]))
+            if not encoded:
+                continue
+            packed.extend(encoded)
+            if encoded[-1] != RoleTokenIDs.EOS:
+                packed.append(RoleTokenIDs.EOS)
+        sliced = packed[:target_length]
+        token_batch.append(sliced)
+        weight_batch.append([1.0] * len(sliced))
+    return token_batch, weight_batch, cursor
+
+
+def _pad_weighted_batch(
+    sequences: list[list[int]],
+    weights: list[list[float]],
+) -> tuple[list[list[int]], list[list[float]]]:
+    max_length = max(len(sequence) for sequence in sequences)
+    padded_tokens: list[list[int]] = []
+    padded_weights: list[list[float]] = []
+    for sequence, weight_row in zip(sequences, weights):
+        pad_count = max_length - len(sequence)
+        padded_tokens.append(list(sequence) + [RoleTokenIDs.PAD] * pad_count)
+        padded_weights.append(list(weight_row) + [0.0] * pad_count)
+    return padded_tokens, padded_weights
+
+
+def _compute_batched_sleep_loss(
     model: nn.Module,
     ref_model: nn.Module,
-    tokens: list[int],
-    weights: list[float],
+    token_batch: list[list[int]],
+    weight_batch: list[list[float]],
     kl_beta: float,
     device: torch.device,
     amp_dtype: torch.dtype | None = None,
 ) -> torch.Tensor:
     resolved_dtype = amp_dtype or _resolve_amp_dtype(device, "auto")
     use_amp = device.type == "cuda" and resolved_dtype in (torch.bfloat16, torch.float16)
-    input_ids = torch.tensor([tokens[:-1]], dtype=torch.long, device=device)
-    target_ids = torch.tensor([tokens[1:]], dtype=torch.long, device=device)
-    target_weights = torch.tensor([weights[1:]], dtype=torch.float32, device=device)
+    input_ids = torch.tensor([row[:-1] for row in token_batch], dtype=torch.long, device=device)
+    target_ids = torch.tensor([row[1:] for row in token_batch], dtype=torch.long, device=device)
+    target_weights = torch.tensor([row[1:] for row in weight_batch], dtype=torch.float32, device=device)
 
     with torch.amp.autocast("cuda", dtype=resolved_dtype, enabled=use_amp):
         logits = model(input_ids).float()
@@ -1100,9 +1152,24 @@ def _compute_weighted_sleep_loss(
             ref_logits = ref_model(input_ids).float()
         ref_probs = F.softmax(ref_logits, dim=-1)
     log_probs = F.log_softmax(logits, dim=-1)
-    token_count = max(1, logits.size(0) * logits.size(1))
-    kl_loss = F.kl_div(log_probs, ref_probs, reduction="sum") / token_count
+    valid_mask = (target_ids != RoleTokenIDs.PAD).float()
+    per_token_kl = F.kl_div(log_probs, ref_probs, reduction="none").sum(dim=-1)
+    kl_loss = (per_token_kl * valid_mask).sum() / valid_mask.sum().clamp_min(1.0)
     return ce_loss + kl_beta * kl_loss
+
+
+def _compute_weighted_sleep_loss(
+    model: nn.Module,
+    ref_model: nn.Module,
+    tokens: list[int],
+    weights: list[float],
+    kl_beta: float,
+    device: torch.device,
+    amp_dtype: torch.dtype | None = None,
+) -> torch.Tensor:
+    return _compute_batched_sleep_loss(
+        model, ref_model, [tokens], [weights], kl_beta, device, amp_dtype
+    )
 
 
 def evaluate_frozen_canaries(
@@ -1308,6 +1375,10 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     ambient_warmup_rounds = int(getattr(args, "ambient_warmup_rounds", 0))
     ambient_steps_per_round = int(getattr(args, "ambient_steps_per_round", 512))
     ambient_lr = float(getattr(args, "ambient_learning_rate", args.learning_rate))
+    ambient_batch_size = max(1, int(getattr(args, "ambient_batch_size", 4)))
+    ambient_sequence_length = max(32, int(getattr(args, "ambient_sequence_length", 512)))
+    ambient_kl_beta = float(getattr(args, "ambient_kl_beta", 0.03))
+    ambient_max_drop = float(getattr(args, "ambient_max_drop", max(args.max_drop, 0.035)))
 
     decision_train_items = load_decision_jsonl(Path(args.decision_train)) if args.decision_train else []
     decision_ood_items = load_decision_jsonl(Path(args.decision_ood)) if args.decision_ood else []
@@ -1352,26 +1423,35 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             diverged = False
 
             for step in range(ambient_steps_per_round):
-                if rng.random() < 0.45:
-                    row = ambient_train_rows[ambient_cursor % len(ambient_train_rows)]
-                    ambient_cursor += 1
-                    tokens = tokenizer.encode(str(row["text"]))
-                    if len(tokens) > 768:
-                        tokens = tokens[:768]
-                    if len(tokens) < 2:
-                        continue
-                    weights = [1.0] * len(tokens)
+                if rng.random() < 0.50:
+                    token_batch, weight_batch, ambient_cursor = _pack_ambient_batch(
+                        ambient_train_rows,
+                        ambient_cursor,
+                        ambient_batch_size,
+                        ambient_sequence_length,
+                        tokenizer,
+                    )
+                    loss = _compute_batched_sleep_loss(
+                        model, ref_model, token_batch, weight_batch, ambient_kl_beta, device, amp_dtype
+                    )
                 else:
-                    if decision_train_items and rng.random() < 0.65:
-                        item = rng.choice(decision_train_items)
-                        example = _decision_item_to_example(item, tokenizer, use_thought=False)
-                    else:
-                        example = sample_rc_thought_train_example(rng, tokenizer)
-                    tokens = list(example.prompt_ids) + list(example.target_ids)
-                    weights = [0.0] * len(example.prompt_ids) + [ANCHOR_LOSS_WEIGHT] * len(example.target_ids)
-                loss = _compute_weighted_sleep_loss(
-                    model, ref_model, tokens, weights, args.kl_beta, device, amp_dtype
-                )
+                    anchor_sequences: list[list[int]] = []
+                    anchor_weights: list[list[float]] = []
+                    for _ in range(ambient_batch_size):
+                        if decision_train_items and rng.random() < 0.65:
+                            item = rng.choice(decision_train_items)
+                            example = _decision_item_to_example(item, tokenizer, use_thought=False)
+                        else:
+                            example = sample_rc_thought_train_example(rng, tokenizer)
+                        anchor_sequences.append(list(example.prompt_ids) + list(example.target_ids))
+                        anchor_weights.append(
+                            [0.0] * len(example.prompt_ids)
+                            + [ANCHOR_LOSS_WEIGHT] * len(example.target_ids)
+                        )
+                    token_batch, weight_batch = _pad_weighted_batch(anchor_sequences, anchor_weights)
+                    loss = _compute_batched_sleep_loss(
+                        model, ref_model, token_batch, weight_batch, args.kl_beta, device, amp_dtype
+                    )
                 if not torch.isfinite(loss):
                     diverged = True
                     break
@@ -1385,7 +1465,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                 model, exit_gate, tokenizer, decision_ood_items, empty_ood_items, pw_eval_items,
                 args.max_passes, args.rc_eval_count, device, args.tiny_smoke,
             )
-            promoted, failed_metric = evaluate_canary_promotion(baseline_canary, candidate_canary, args.max_drop)
+            promoted, failed_metric = evaluate_canary_promotion(baseline_canary, candidate_canary, ambient_max_drop)
             if promoted and not diverged:
                 with torch.no_grad():
                     for ref_param, param in zip(ref_model.parameters(), model.parameters()):
@@ -1440,22 +1520,26 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     parents: list[Any] = []
     if args.cycles > 0:
         if args.tiny_smoke:
-            parents = [MockParentVoice("gemma4_e2b"), MockParentVoice("qwen3_06b")]
+            parents = [MockParentVoice("parent1_mock"), MockParentVoice("parent2_mock")]
         else:
+            parent1_is_gemma4 = "gemma-4" in args.parent1_model.lower()
+            parent2_is_gemma4 = "gemma-4" in args.parent2_model.lower()
+            parent1_name = "gemma4_e2b" if parent1_is_gemma4 else Path(args.parent1_model).name.lower().replace("-", "_")
+            parent2_name = "qwen3_06b" if "qwen3-0.6b" in args.parent2_model.lower() else Path(args.parent2_model).name.lower().replace("-", "_")
             parents = [
                 ParentVoiceModel(
-                    "gemma4_e2b",
+                    parent1_name,
                     args.parent1_model,
                     parent_device,
-                    is_gemma4=True,
+                    is_gemma4=parent1_is_gemma4,
                     dtype=parent_dtype,
                     offload_between_cycles=offload_parents,
                 ),
                 ParentVoiceModel(
-                    "qwen3_06b",
+                    parent2_name,
                     args.parent2_model,
                     parent_device,
-                    is_gemma4=False,
+                    is_gemma4=parent2_is_gemma4,
                     dtype=parent_dtype,
                     offload_between_cycles=offload_parents,
                 ),
@@ -1836,6 +1920,10 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--ambient-warmup-rounds", type=int, default=0)
     parser.add_argument("--ambient-steps-per-round", type=int, default=512)
     parser.add_argument("--ambient-learning-rate", type=float, default=2e-5)
+    parser.add_argument("--ambient-batch-size", type=int, default=4)
+    parser.add_argument("--ambient-sequence-length", type=int, default=512)
+    parser.add_argument("--ambient-kl-beta", type=float, default=0.03)
+    parser.add_argument("--ambient-max-drop", type=float, default=0.035)
     parser.add_argument("--decision-train", default="")
     parser.add_argument("--empty-train", default="")
     parser.add_argument("--pw-train", default="")

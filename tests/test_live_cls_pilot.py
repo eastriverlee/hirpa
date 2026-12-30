@@ -14,6 +14,8 @@ from scripts.run_live_cls_pilot import (
     VerifiedEpisode,
     _encode_verified_episode,
     _encode_world_epistemic_feedback,
+    _pack_ambient_batch,
+    _pad_weighted_batch,
     build_two_parent_prompt,
     evaluate_canary_promotion,
     parse_parent_response,
@@ -155,6 +157,23 @@ def test_system1_dopamine_multiplicative_diversity_and_antiloop() -> None:
     assert first_nonzero[0] == 1.0 and first_nonzero[1] == 0.15
 
 
+def test_packed_ambient_and_padded_anchor_batches() -> None:
+    tokenizer = ProtectedByteSubwordTokenizer()
+    rows = [
+        {"text": "<speech>안녕하세요.<speech>반갑습니다."},
+        {"text": "<speech>Hello there.<speech>Nice to meet you.<EOS>"},
+    ]
+    token_batch, weight_batch, next_cursor = _pack_ambient_batch(rows, 0, 2, 64, tokenizer)
+    assert len(token_batch) == 2 and len(weight_batch) == 2
+    assert len(token_batch[0]) == 65 and len(token_batch[1]) == 65
+    assert all(weight == 1.0 for row in weight_batch for weight in row)
+    assert next_cursor > 0
+
+    padded_tokens, padded_weights = _pad_weighted_batch([[1, 2, 3], [4, 5]], [[0.0, 1.0, 1.0], [0.0, 1.0]])
+    assert padded_tokens == [[1, 2, 3], [4, 5, RoleTokenIDs.PAD]]
+    assert padded_weights == [[0.0, 1.0, 1.0], [0.0, 1.0, 0.0]]
+
+
 def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
     mini_heldout = tmp_path / "mini_heldout.jsonl"
     mini_heldout.write_text(
@@ -177,6 +196,10 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
         ambient_warmup_rounds=1,
         ambient_steps_per_round=4,
         ambient_learning_rate=1e-4,
+        ambient_batch_size=2,
+        ambient_sequence_length=32,
+        ambient_kl_beta=0.03,
+        ambient_max_drop=0.05,
         decision_train="",
         empty_train="",
         pw_train="",
