@@ -1,10 +1,9 @@
-"""Kaggle GPU T4 x2 runner for Option A (Ambient Listening + Live Two-Parent CLS).
+"""Kaggle GPU T4 x2 runner for Option A v2 (Everyday Ambient Listening + System-1 Dopamine CLS).
 
-Auto-detects the mounted `hirpa-option-a-data` dataset under `/kaggle/input`,
-installs `transformers>=5.2.0` + `flash-linear-attention`, downloads public
-`eastriver/hirpa-125m-core@clean-pw-nb-xl-fwd-dec-125m-v1`, and runs Stage A1
-(canary-gated everyday KO/EN listening) followed by Stage A2 (zero-ghostwriting
-live two-parent CLS with balanced KO/EN epistemic replay) across `cuda:0` and `cuda:1`.
+Mounts `hirpa-option-a-data` (`everyday_bilingual_train.jsonl`, 27.6 MB balanced KO/EN)
+and `hirpa-ambient-r6-ckpt` (`bpb=3.0304, empty_shelf=0.7977`) directly from `/kaggle/input`
+with zero secrets, splits `hirpa-125m-core` on `cuda:0` (`fp16`) and
+`Gemma 4 E2B-it` + `Qwen/Qwen3-0.6B` + `Qwen/Qwen3-0.6B-Base` (System-1 Dopamine) on `cuda:1` (`fp16`).
 """
 
 from __future__ import annotations
@@ -15,10 +14,10 @@ import sys
 from pathlib import Path
 
 
-def _find_dataset_dir() -> Path:
-    for candidate in Path("/kaggle/input").rglob("helium_train.jsonl"):
-        return candidate.parent
-    raise FileNotFoundError("Could not find helium_train.jsonl under /kaggle/input")
+def _find_input_file(filename: str) -> Path | None:
+    for candidate in Path("/kaggle/input").rglob(filename):
+        return candidate
+    return None
 
 
 def main() -> None:
@@ -27,8 +26,7 @@ def main() -> None:
 
     work_root = Path("/kaggle/working")
     repo_dir = work_root / "hirpa"
-    init_dir = work_root / "init_125m_xl"
-    out_dir = work_root / "option_a_out"
+    out_dir = work_root / "option_a_v2_out"
     out_dir.mkdir(parents=True, exist_ok=True)
 
     print("=== [0/4] Hardware Check ===", flush=True)
@@ -76,17 +74,27 @@ def main() -> None:
     parent_device = "cuda:1" if gpu_count >= 2 else "cuda:0"
     print(f"torch={torch.__version__} gpu_count={gpu_count} parent_device={parent_device}", flush=True)
 
-    print("=== [2/4] Download Public hirpa-125m-core XL Base ===", flush=True)
-    snapshot_download(
-        repo_id="eastriver/hirpa-125m-core",
-        repo_type="model",
-        revision="clean-pw-nb-xl-fwd-dec-125m-v1",
-        local_dir=str(init_dir),
-    )
-    data_dir = _find_dataset_dir()
-    print(f"DATA_DIR={data_dir}", flush=True)
+    print("=== [2/4] Locate Mounted Datasets & Resume Checkpoint ===", flush=True)
+    ambient_train_file = _find_input_file("everyday_bilingual_train.jsonl") or _find_input_file("helium_train.jsonl")
+    assert ambient_train_file is not None, "Missing ambient train jsonl under /kaggle/input"
+    data_dir = ambient_train_file.parent
 
-    print("=== [3/4] Run Option A: Stage A1 Ambient Listening + Stage A2 Live Two-Parent CLS ===", flush=True)
+    mounted_ckpt = _find_input_file("model.safetensors")
+    if mounted_ckpt is not None:
+        init_dir = mounted_ckpt.parent
+        print(f"RESUMING_FROM_MOUNTED_CKPT={init_dir}", flush=True)
+    else:
+        init_dir = work_root / "init_125m_xl"
+        snapshot_download(
+            repo_id="eastriver/hirpa-125m-core",
+            repo_type="model",
+            revision="clean-pw-nb-xl-fwd-dec-125m-v1",
+            local_dir=str(init_dir),
+        )
+        print(f"FALLBACK_HF_INIT={init_dir}", flush=True)
+    print(f"DATA_DIR={data_dir} AMBIENT_TRAIN={ambient_train_file.name}", flush=True)
+
+    print("=== [3/4] Run Option A v2: Everyday Listening + System-1 Dopamine Two-Parent CLS ===", flush=True)
     env = dict(os.environ)
     env["PYTHONPATH"] = str(repo_dir)
     cmd = [
@@ -97,8 +105,8 @@ def main() -> None:
         "--mirror-train", str(data_dir / "mirror_world_train.jsonl"),
         "--mirror-eval", str(data_dir / "mirror_world_eval.jsonl"),
         "--ambient-heldout", str(data_dir / "helium_heldout.jsonl"),
-        "--ambient-train", str(data_dir / "helium_train.jsonl"),
-        "--ambient-warmup-rounds", os.environ.get("AMBIENT_WARMUP_ROUNDS", "6"),
+        "--ambient-train", str(ambient_train_file),
+        "--ambient-warmup-rounds", os.environ.get("AMBIENT_WARMUP_ROUNDS", "12"),
         "--ambient-steps-per-round", os.environ.get("AMBIENT_STEPS_PER_ROUND", "512"),
         "--ambient-learning-rate", os.environ.get("AMBIENT_LEARNING_RATE", "2e-5"),
         "--decision-train", str(data_dir / "decision_train.jsonl"),
@@ -108,13 +116,14 @@ def main() -> None:
         "--pw-eval-limit", "180",
         "--rc-eval-count", "32",
         "--parent1-model", "google/gemma-4-E2B-it",
-        "--parent2-model", "Qwen/Qwen3.5-0.8B",
+        "--parent2-model", "Qwen/Qwen3-0.6B",
+        "--system1-model", "Qwen/Qwen3-0.6B-Base",
         "--embedder-model", "google/embeddinggemma-2",
         "--cycles", os.environ.get("CLS_CYCLES", "6"),
-        "--episodes-per-cycle", "64",
-        "--overhear-dialogues", "32",
+        "--episodes-per-cycle", "48",
+        "--overhear-dialogues", "24",
         "--parent-batch-size", "8",
-        "--rollouts-k", "2",
+        "--rollouts-k", "4",
         "--sleep-steps", "288",
         "--grad-accum", "8",
         "--learning-rate", "2e-5",
@@ -123,11 +132,12 @@ def main() -> None:
         "--max-drop", "0.025",
         "--device", "cuda:0",
         "--parent-device", parent_device,
-        "--amp-dtype", os.environ.get("AMP_DTYPE", "auto"),
-        "--parent-dtype", os.environ.get("PARENT_DTYPE", "auto"),
+        "--amp-dtype", os.environ.get("AMP_DTYPE", "fp16"),
+        "--parent-dtype", os.environ.get("PARENT_DTYPE", "fp16"),
+        "--keep-only-latest-checkpoint",
     ]
     subprocess.run(cmd, cwd=str(repo_dir), env=env, check=True)
-    print("=== [4/4] KAGGLE_OPTION_A_DONE ===", flush=True)
+    print("=== [4/4] KAGGLE_OPTION_A_V2_DONE ===", flush=True)
 
 
 if __name__ == "__main__":

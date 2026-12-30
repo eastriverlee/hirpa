@@ -10,8 +10,10 @@ from pathlib import Path
 from scripts.run_live_cls_pilot import (
     BalancedEpistemicReplay,
     HippocampalEpisodeBuffer,
+    System1DopamineScorer,
     VerifiedEpisode,
     _encode_verified_episode,
+    _encode_world_epistemic_feedback,
     build_two_parent_prompt,
     evaluate_canary_promotion,
     parse_parent_response,
@@ -26,10 +28,23 @@ def test_blind_parent_prompt_and_parser() -> None:
         "<obs>상자에 카르넬이 있다<speech>색은?",
         "카르넬은 파란색이다.",
         "카르넬?</parent>CLEAR:",
-        "casual warm everyday speech",
+        "calm clear adult conversation",
+        current_bpb=3.2,
     )
     assert "평가" in system
+    assert "성인" in system
     assert "[/parent]CLEAR:" in user
+
+    mature_system, _mature_user = build_two_parent_prompt(
+        "en",
+        "<obs>Record: a brerb sits on the shelf.<speech>What color is the brerb?",
+        "A brerb is a blue umbrella.",
+        "Wait, what does brerb mean?",
+        "curious Socratic dialogue",
+        current_bpb=1.6,
+    )
+    assert "philosophical" in mature_system.lower()
+    assert "baby talk" not in mature_system.lower() or "never use baby talk" in mature_system.lower()
 
     clear = parse_parent_response("CLEAR: 응, 파란색이야.", "gemma4_e2b")
     assert clear.valid_format and clear.understood and clear.reply_text == "응, 파란색이야."
@@ -119,6 +134,27 @@ def test_balanced_epistemic_replay_keeps_both_languages() -> None:
     assert seen == {"ko_abs_1", "ko_ans_1", "en_abs_1", "en_ans_1"}
 
 
+def test_system1_dopamine_multiplicative_diversity_and_antiloop() -> None:
+    import torch
+
+    scorer = System1DopamineScorer("", torch.device("cpu"), mock=True)
+    good_fresh, _joy, novelty_fresh = scorer.score("scene", "잠깐, 카르넬이 무슨 뜻이야?", [1.0, 0.0, 0.0])
+    loop_hack, _joy2, _novelty2 = scorer.score("scene", "네. 네. 네. 네. 네.", [0.0, 1.0, 0.0])
+    assert novelty_fresh == 1.0
+    assert good_fresh > loop_hack * 1.5
+
+    scorer.remember([1.0, 0.0, 0.0])
+    repeated, _joy3, novelty_repeat = scorer.score("scene", "잠깐, 카르넬이 무슨 뜻이야?", [0.99, 0.05, 0.0])
+    novel_new, _joy4, novelty_new = scorer.score("scene", "카르넬은 어떤 물건인가요?", [0.0, 0.0, 1.0])
+    assert novelty_repeat < 0.2 and novelty_new == 1.0
+    assert novel_new > repeated * 2.0
+
+    tokenizer = ProtectedByteSubwordTokenizer()
+    _answer_tokens, answer_weights = _encode_world_epistemic_feedback("<obs>x<speech>q?", False, "초록색", tokenizer)
+    first_nonzero = [weight for weight in answer_weights if weight > 0.0]
+    assert first_nonzero[0] == 1.0 and first_nonzero[1] == 0.15
+
+
 def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
     mini_heldout = tmp_path / "mini_heldout.jsonl"
     mini_heldout.write_text(
@@ -128,11 +164,14 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
         + "\n",
         encoding="utf-8",
     )
+    mini_mirror_eval = tmp_path / "mini_mirror_eval.jsonl"
+    eval_lines = Path("data/ambient/mirror_world_eval.jsonl").read_text(encoding="utf-8").splitlines()[:8]
+    mini_mirror_eval.write_text("\n".join(eval_lines) + "\n", encoding="utf-8")
     args = Namespace(
         init_checkpoint_dir="",
         output_dir=str(tmp_path / "out"),
         mirror_train="data/ambient/mirror_world_train.jsonl",
-        mirror_eval="data/ambient/mirror_world_eval.jsonl",
+        mirror_eval=str(mini_mirror_eval),
         ambient_heldout=str(mini_heldout),
         ambient_train=str(mini_heldout),
         ambient_warmup_rounds=1,
@@ -148,6 +187,7 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
         rc_eval_count=4,
         parent1_model="mock",
         parent2_model="mock",
+        system1_model="",
         embedder_model="mock",
         dimension=128,
         hirpa_layers=4,
@@ -170,6 +210,7 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
         parent_device="cpu",
         amp_dtype="auto",
         parent_dtype="auto",
+        keep_only_latest_checkpoint=True,
         tiny_smoke=True,
     )
     summary = run_pilot(args)
@@ -177,6 +218,7 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
     assert len(summary["ambient_rounds"]) == 1
     assert len(summary["cycles"]) == 1
     cycle1 = summary["cycles"][0]
+    assert "mean_dopamine" in cycle1 and "mean_novelty" in cycle1
     assert len(cycle1["host0_samples"]) == 2
     assert "abstain_prob" in cycle1["host0_samples"][0]
     assert 0.0 <= float(cycle1["mirror_abstain_auroc"]) <= 1.0

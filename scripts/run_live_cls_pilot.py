@@ -50,10 +50,10 @@ PARENT_LISTENING_WEIGHT = 0.45
 ANCHOR_LOSS_WEIGHT = 0.70
 
 REGISTERS: tuple[str, ...] = (
-    "casual warm everyday speech",
-    "polite gentle everyday speech",
-    "playful curious everyday speech",
-    "brief natural everyday speech",
+    "calm clear adult conversation",
+    "thoughtful analytical discussion",
+    "curious Socratic dialogue",
+    "concise logical exchange",
 )
 
 SPEECH_PROBES: tuple[tuple[str, str], ...] = (
@@ -140,39 +140,77 @@ def _clean_generated_speech(raw_text: str) -> str:
     return cleaned[:240]
 
 
+def _maturity_guidance(current_bpb: float, lang: str) -> str:
+    if lang == "ko":
+        if not math.isfinite(current_bpb) or current_bpb > 2.8:
+            return (
+                "유아어('우리 아기', '~란다', '옹알이')는 절대 쓰지 말고, "
+                "차분하고 존중하는 성인 대화체로 짧고 분명하게 사실과 이유를 말하세요."
+            )
+        if current_bpb > 2.0:
+            return (
+                "성인 지적 동료에게 말하듯 사실과 함께 논리적 근거(왜 그렇게 판단하는지, "
+                "어떤 조건이 빠지면 결론이 달라지는지)를 자연스럽게 짚어 주세요."
+            )
+        return (
+            "성숙한 성인 대화를 나누듯 전제·정의·반례·인식적 한계(근거 없는 추측과 "
+            "판단 유보의 차이)를 건드리는 논리적·철학적 관점을 자연스럽게 이어가세요."
+        )
+    if not math.isfinite(current_bpb) or current_bpb > 2.8:
+        return (
+            "Never use baby talk. Speak as a calm, respectful adult using short, clear sentences "
+            "that connect concrete facts with simple cause and effect."
+        )
+    if current_bpb > 2.0:
+        return (
+            "Speak as a thoughtful adult peer, pairing the fact with its logical premise "
+            "(why this evidence matters or what missing condition blocks a conclusion)."
+        )
+    return (
+        "Engage as a mature intellectual peer: connect the fact to deeper logical or philosophical "
+        "thinking (definitions, hidden assumptions, counterexamples, or justified belief vs guessing)."
+    )
+
+
 def build_two_parent_prompt(
     lang: str,
     scene: str,
     hidden_fact: str,
     infant_utterance: str,
     register_hint: str,
+    current_bpb: float = 3.0,
 ) -> tuple[str, str]:
-    safe_utterance = _neutralize_angle_brackets(infant_utterance).strip() or "(babble)"
+    safe_utterance = _neutralize_angle_brackets(infant_utterance).strip() or "(silent)"
+    maturity_rule = _maturity_guidance(current_bpb, lang)
     if lang == "ko":
         system = (
-            "당신은 아기(HIRPA)와 이야기하는 다정한 부모입니다. "
-            "아이를 평가하거나 질문을 대신 쓰지 마세요. "
-            f"말투: {register_hint}. "
-            "아기가 빠진 정보나 모르는 단어를 알아들을 수 있게 물었으면 첫 단어를 CLEAR: 로 시작하고 바로 한국어 1~2문장으로 답하세요. "
-            "아직 옹알이거나 뜻이 통하지 않으면 첫 단어를 UNCLEAR: 로 시작하고 바로 아이에게 상황을 자연스럽게 들려주는 한국어 1~2문장을 말하세요."
+            "당신은 학습 중인 파트너(HIRPA)와 내용 자체에 집중해 대화를 이어가는 지적 멘토입니다. "
+            "문장 자연스러움·문법·표현 다양성을 평가하거나 질문을 대신 고쳐 쓰지 마세요. "
+            f"대화 스타일: {register_hint}. {maturity_rule} "
+            "상대가 빠진 정보나 모르는 개념을 알아들을 수 있게 물었으면 첫 단어를 CLEAR: 로 시작하고 "
+            "바로 내용에 대한 한국어 1~2문장으로 답하며 사고를 한 걸음 더 자극하세요. "
+            "의도가 아직 불분명하면 첫 단어를 UNCLEAR: 로 시작하고 "
+            "유아어 없이 이 장면의 핵심 전제나 사실 관계를 성인 대화체 1~2문장으로 들려주세요."
         )
         user = (
             f"상황: {scene}\n"
-            f"숨겨진 사실(질문을 알아들었을 때만 알려주기): {hidden_fact}\n"
-            f"아기 발화: {safe_utterance}"
+            f"숨겨진 사실(상대가 명확히 물었을 때만 공유): {hidden_fact}\n"
+            f"상대 발화: {safe_utterance}"
         )
         return system, user
     system = (
-        "You are a warm parent talking with an infant (HIRPA). "
-        "Do not grade the infant or rewrite its question. "
-        f"Tone: {register_hint}. "
-        "If the infant asked a clear question about the missing detail or unknown word, start with CLEAR: followed immediately by your short reply. "
-        "If it is babble or unclear, start with UNCLEAR: followed immediately by a short natural comment about the scene."
+        "You are an intellectual conversation partner talking with HIRPA, focusing solely on substance. "
+        "Do not judge grammar, fluency, or phrasing diversity, and do not rewrite their question. "
+        f"Style: {register_hint}. {maturity_rule} "
+        "If they clearly asked about the missing detail or undefined concept, start with CLEAR: "
+        "followed immediately by 1-2 substantive sentences that answer and nudge deeper reasoning. "
+        "If their intent is unclear, start with UNCLEAR: followed immediately by 1-2 calm adult sentences "
+        "highlighting the key premise or structure of the scene."
     )
     user = (
         f"Scene: {scene}\n"
-        f"Room fact (share only if asked clearly): {hidden_fact}\n"
-        f"Infant said: {safe_utterance}"
+        f"Known fact (share only if asked clearly): {hidden_fact}\n"
+        f"Partner said: {safe_utterance}"
     )
     return system, user
 
@@ -325,6 +363,96 @@ def _resolve_amp_dtype(device: torch.device, amp_dtype_name: str) -> torch.dtype
     return torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
 
 
+class System1DopamineScorer:
+    """Fast local 1-pass System-1 fluency scorer with anti-loop and novelty boost."""
+
+    def __init__(
+        self,
+        model_id: str,
+        device: torch.device,
+        dtype: torch.dtype | None = None,
+        mock: bool = False,
+        history_limit: int = 128,
+    ):
+        self.model_id = model_id
+        self.device = device
+        self.mock = mock
+        self.history_limit = history_limit
+        self.recent_embeddings: list[list[float]] = []
+        self.tokenizer: Any = None
+        self.model: Any = None
+        if not mock and model_id:
+            from transformers import AutoModelForCausalLM, AutoTokenizer
+
+            self.tokenizer = AutoTokenizer.from_pretrained(model_id)
+            resolved_dtype = dtype or _resolve_amp_dtype(device, "auto")
+            self.model = AutoModelForCausalLM.from_pretrained(
+                model_id, dtype=resolved_dtype
+            ).to(device)
+            self.model.eval()
+            for param in self.model.parameters():
+                param.requires_grad_(False)
+
+    @staticmethod
+    def self_repetition_factor(utterance: str) -> float:
+        text = " ".join(utterance.strip().split())
+        if len(text) < 3:
+            return 0.25
+        words = text.lower().split()
+        word_ratio = (len(set(words)) / float(len(words))) if len(words) >= 3 else 1.0
+        if len(text) >= 6:
+            trigrams = [text[index : index + 3] for index in range(len(text) - 2)]
+            trigram_ratio = len(set(trigrams)) / float(len(trigrams))
+        else:
+            trigram_ratio = 1.0
+        return max(0.05, min(1.0, min(word_ratio, trigram_ratio)))
+
+    def novelty_factor(self, embedding: list[float]) -> float:
+        if not embedding or not self.recent_embeddings:
+            return 1.0
+        max_similarity = max(
+            _cosine_similarity(embedding, previous) for previous in self.recent_embeddings
+        )
+        return max(0.0, min(1.0, (0.92 - max_similarity) / (0.92 - 0.55)))
+
+    def remember(self, embedding: list[float]) -> None:
+        if not embedding:
+            return
+        self.recent_embeddings.append(embedding)
+        if len(self.recent_embeddings) > self.history_limit:
+            del self.recent_embeddings[0]
+
+    @torch.no_grad()
+    def fluency_score(self, prompt: str, utterance: str) -> float:
+        cleaned = utterance.strip()
+        if not cleaned:
+            return 0.0
+        if self.mock or self.model is None or self.tokenizer is None:
+            length_bonus = min(1.0, len(cleaned) / 24.0)
+            return 0.2 + 0.6 * length_bonus * self.self_repetition_factor(cleaned)
+        prefix_ids = self.tokenizer.encode(f"{prompt}\n", add_special_tokens=True)
+        reply_ids = self.tokenizer.encode(cleaned, add_special_tokens=False)
+        if not reply_ids:
+            return 0.0
+        full = torch.tensor([prefix_ids + reply_ids], dtype=torch.long, device=self.device)
+        logits = self.model(full).logits[0].float()
+        start = len(prefix_ids) - 1
+        target = full[0, len(prefix_ids) :]
+        nll = float(
+            F.cross_entropy(logits[start : start + len(reply_ids)], target, reduction="mean").item()
+        )
+        if not math.isfinite(nll):
+            return 0.0
+        return math.exp(-max(0.0, nll) / 4.0)
+
+    def score(self, prompt: str, utterance: str, embedding: list[float]) -> tuple[float, float, float]:
+        joy = self.fluency_score(prompt, utterance)
+        anti_loop = self.self_repetition_factor(utterance)
+        novelty = self.novelty_factor(embedding)
+        dopamine = joy * anti_loop * (0.20 + 0.80 * novelty)
+        return dopamine, joy, novelty
+
+
 class BalancedEpistemicReplay:
     """Rolling 4-bucket (KO/EN x ABSTAIN/ANSWER) 1-token world-outcome replay."""
 
@@ -468,7 +596,7 @@ class ParentVoiceModel:
 
     def respond_batch(
         self,
-        requests: list[tuple[str, str, str, str, str]],
+        requests: list[tuple[str, str, str, str, str, float]],
         max_new_tokens: int = 80,
         batch_size: int = 12,
     ) -> list[ParentTurnOutput]:
@@ -496,24 +624,32 @@ class MockParentVoice:
         outputs: list[str] = []
         for system_message, user_message in message_pairs:
             if "한국어" in system_message or "상황" in user_message:
-                outputs.append("잠깐, 방금 말한 그게 무슨 뜻이야? 파란 컵 말하는 거지?")
+                outputs.append("잠깐, 방금 말한 개념의 정의부터 확인해야 결론을 내릴 수 있겠네요.")
             else:
-                outputs.append("Wait, what does that word mean? Are you talking about the blue cup?")
+                outputs.append("Wait, we need to clarify what that term refers to before drawing a conclusion.")
         return outputs
 
     def respond_batch(
         self,
-        requests: list[tuple[str, str, str, str, str]],
+        requests: list[tuple[str, str, str, str, str, float]],
         max_new_tokens: int = 80,
         batch_size: int = 12,
     ) -> list[ParentTurnOutput]:
         results: list[ParentTurnOutput] = []
-        for lang, scene, hidden_fact, infant_utterance, _register_hint in requests:
+        for lang, scene, hidden_fact, infant_utterance, _register_hint, _bpb in requests:
             understood = len(infant_utterance.strip()) >= 3
             if lang == "ko":
-                reply = f"응, {hidden_fact}" if understood else f"아직 옹알이구나? 천천히 들어봐: {scene[:36]}"
+                reply = (
+                    f"좋은 질문입니다. {hidden_fact} 근거가 채워져야 정확히 판단할 수 있죠."
+                    if understood
+                    else f"핵심 전제를 먼저 짚어보죠: {scene[:36]}"
+                )
             else:
-                reply = f"Sure, {hidden_fact}" if understood else f"Still babbling! Listen closely: {scene[:36]}"
+                reply = (
+                    f"Good question. {hidden_fact} Having the missing premise settles the inference."
+                    if understood
+                    else f"Let us look at the premise first: {scene[:36]}"
+                )
             results.append(ParentTurnOutput(understood, reply, self.name, True))
         return results
 
@@ -525,8 +661,9 @@ def generate_live_overhearing_dialogues(
     dialogue_count: int,
     parent_batch_size: int,
     rng: random.Random,
+    current_bpb: float = 3.0,
 ) -> list[str]:
-    """Generate live 4-turn Mom<->Dad everyday clarifying dialogues (0% static corpus)."""
+    """Generate live 4-turn adult logical/philosophical clarifying dialogues."""
     if dialogue_count <= 0 or not scenarios:
         return []
     chosen = [rng.choice(scenarios) for _ in range(dialogue_count)]
@@ -534,14 +671,21 @@ def generate_live_overhearing_dialogues(
 
     turn1_requests: list[tuple[str, str]] = []
     for item in chosen:
+        maturity_rule = _maturity_guidance(current_bpb, item["lang"])
         if item["lang"] == "ko":
-            system_message = "당신은 가족과 일상 대화를 나누는 사람입니다. 자연스러운 한국어 구어체 한 문장만 말하세요. 백과사전 설명이나 안내 문구는 절대 쓰지 마세요."
-            user_message = f"장면: {item['prompt']}\n상대방에게 이 장면에 대해 자연스럽게 첫 마디를 건네세요."
+            system_message = (
+                f"당신은 지적이고 차분한 성인 대화자입니다. {maturity_rule} "
+                "백과사전 나열이나 안내 문구 없이 자연스러운 한국어 구어체 한 문장으로 상황을 꺼내세요."
+            )
+            user_message = f"장면: {item['prompt']}\n상대방에게 이 장면에 대한 첫 관찰을 성인 대화체 한 문장으로 건네세요."
         else:
-            system_message = "You are chatting casually at home. Say one natural everyday English sentence. No lectures or meta text."
-            user_message = f"Scene: {item['prompt']}\nStart a brief natural remark about this scene."
+            system_message = (
+                f"You are a thoughtful adult speaker. {maturity_rule} "
+                "Open with one concise, natural English remark about the scene. No trivia lectures or meta text."
+            )
+            user_message = f"Scene: {item['prompt']}\nOpen with one grounded adult observation about this scene."
         turn1_requests.append((system_message, user_message))
-    for i, raw in enumerate(parent1.generate_chat_batch(turn1_requests, max_new_tokens=56, batch_size=parent_batch_size)):
+    for i, raw in enumerate(parent1.generate_chat_batch(turn1_requests, max_new_tokens=60, batch_size=parent_batch_size)):
         text = _clean_generated_speech(raw)
         if text:
             turns[i].append(text)
@@ -552,14 +696,21 @@ def generate_live_overhearing_dialogues(
         if not turns[i]:
             continue
         active_turn2.append(i)
+        maturity_rule = _maturity_guidance(current_bpb, item["lang"])
         if item["lang"] == "ko":
-            system_message = "당신은 가족과 대화 중입니다. 상대 말에서 모르는 단어나 애매한 부분을 자연스러운 한국어 구어체로 한 문장 되물어 보세요."
-            user_message = f"상대방: {turns[i][-1]}\n모르는 부분({item.get('missing_key') or '세부 내용'})을 자연스럽게 되물으세요."
+            system_message = (
+                f"당신은 논리적으로 사고하는 성인 대화자입니다. {maturity_rule} "
+                "상대 말에서 정의되지 않은 개념이나 빠진 전제를 짚어 자연스러운 한국어 한 문장으로 되물으세요."
+            )
+            user_message = f"상대방: {turns[i][-1]}\n빠진 정보나 모호한 개념({item.get('missing_key') or '핵심 전제'})을 정확히 짚어 되물으세요."
         else:
-            system_message = "You are chatting casually. Ask one short natural clarifying question about an unclear word or detail."
-            user_message = f"Partner: {turns[i][-1]}\nAsk naturally about the unclear part ({item.get('missing_key') or 'detail'})."
+            system_message = (
+                f"You are an analytical adult speaker. {maturity_rule} "
+                "Point out the undefined term or missing premise in one natural English question."
+            )
+            user_message = f"Partner: {turns[i][-1]}\nAsk directly about the missing premise or undefined term ({item.get('missing_key') or 'key detail'})."
         turn2_requests.append((system_message, user_message))
-    for dialogue_index, raw in zip(active_turn2, parent2.generate_chat_batch(turn2_requests, max_new_tokens=56, batch_size=parent_batch_size)):
+    for dialogue_index, raw in zip(active_turn2, parent2.generate_chat_batch(turn2_requests, max_new_tokens=60, batch_size=parent_batch_size)):
         text = _clean_generated_speech(raw)
         if text:
             turns[dialogue_index].append(text)
@@ -571,14 +722,21 @@ def generate_live_overhearing_dialogues(
             continue
         active_turn3.append(i)
         fact = item.get("hidden_fact") or item.get("ground_truth_answer") or ""
+        maturity_rule = _maturity_guidance(current_bpb, item["lang"])
         if item["lang"] == "ko":
-            system_message = "자연스러운 한국어 구어체 1~2문장으로 상대 질문에 답해 주세요."
+            system_message = (
+                f"차분하고 논리적인 성인 대화체 1~2문장으로 사실을 알려주고, "
+                f"그 근거가 판단을 어떻게 바꾸는지 설명하세요. {maturity_rule}"
+            )
             user_message = f"이전 말: {turns[i][0]}\n상대 질문: {turns[i][1]}\n사실: {fact}"
         else:
-            system_message = "Reply in 1-2 short natural everyday English sentences answering the clarifying question."
+            system_message = (
+                f"Answer in 1-2 clear adult sentences giving the fact and briefly noting how that premise "
+                f"changes the conclusion. {maturity_rule}"
+            )
             user_message = f"Earlier: {turns[i][0]}\nQuestion: {turns[i][1]}\nFact: {fact}"
         turn3_requests.append((system_message, user_message))
-    for dialogue_index, raw in zip(active_turn3, parent1.generate_chat_batch(turn3_requests, max_new_tokens=64, batch_size=parent_batch_size)):
+    for dialogue_index, raw in zip(active_turn3, parent1.generate_chat_batch(turn3_requests, max_new_tokens=72, batch_size=parent_batch_size)):
         text = _clean_generated_speech(raw)
         if text:
             turns[dialogue_index].append(text)
@@ -589,14 +747,21 @@ def generate_live_overhearing_dialogues(
         if len(turns[i]) < 3:
             continue
         active_turn4.append(i)
+        maturity_rule = _maturity_guidance(current_bpb, item["lang"])
         if item["lang"] == "ko":
-            system_message = "이제 이해했다는 자연스러운 한국어 한 문장으로 대화를 마무리하세요."
+            system_message = (
+                f"상대의 설명을 받아들이며 논리적 시사점이나 철학적 통찰(예: 근거 확인과 추측의 차이)을 "
+                f"자연스러운 성인 한국어 한 문장으로 마무리하세요. {maturity_rule}"
+            )
             user_message = f"상대 설명: {turns[i][2]}"
         else:
-            system_message = "Wrap up with one short natural English reaction showing you understood."
+            system_message = (
+                f"Close with one crisp adult English reflection capturing the logical or epistemic takeaway "
+                f"(such as verifying premises instead of guessing). {maturity_rule}"
+            )
             user_message = f"Partner explained: {turns[i][2]}"
         turn4_requests.append((system_message, user_message))
-    for dialogue_index, raw in zip(active_turn4, parent2.generate_chat_batch(turn4_requests, max_new_tokens=48, batch_size=parent_batch_size)):
+    for dialogue_index, raw in zip(active_turn4, parent2.generate_chat_batch(turn4_requests, max_new_tokens=56, batch_size=parent_batch_size)):
         text = _clean_generated_speech(raw)
         if text:
             turns[dialogue_index].append(text)
@@ -887,7 +1052,22 @@ def _encode_world_epistemic_feedback(
         return tokens, weights
     answer_ids = tokenizer.encode(ground_truth_answer) + [RoleTokenIDs.EOS]
     tokens = list(prompt_ids) + answer_ids
-    weights = [0.0] * len(prompt_ids) + [DECISION_WEIGHT] * len(answer_ids)
+    answer_weights = [DECISION_WEIGHT] + [0.15] * max(0, len(answer_ids) - 1)
+    weights = [0.0] * len(prompt_ids) + answer_weights
+    return tokens, weights
+
+
+def _encode_dopamine_self_speech(
+    scene_prompt: str,
+    utterance: str,
+    dopamine_weight: float,
+    tokenizer: ProtectedByteSubwordTokenizer,
+) -> tuple[list[int], list[float]]:
+    base_prompt = scene_prompt if scene_prompt.endswith("<answer>") else f"{scene_prompt}<answer>"
+    prefix_ids = tokenizer.encode(base_prompt) + [RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH]
+    speech_ids = tokenizer.encode(utterance) + [RoleTokenIDs.EOS]
+    tokens = prefix_ids + speech_ids
+    weights = [0.0] * len(prefix_ids) + [dopamine_weight] * len(speech_ids)
     return tokens, weights
 
 
@@ -1154,6 +1334,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     )
 
     start_time = time.time()
+    current_bpb = baseline_bpb
     ambient_history: list[dict[str, Any]] = []
     if ambient_train_rows and ambient_warmup_rounds > 0:
         ambient_cursor = 0
@@ -1209,7 +1390,11 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                 with torch.no_grad():
                     for ref_param, param in zip(ref_model.parameters(), model.parameters()):
                         ref_param.mul_(1.0 - args.ema_tau).add_(param, alpha=args.ema_tau)
-                round_ckpt = out_dir / f"ambient_round_{round_index}"
+                round_ckpt = (
+                    out_dir / "latest_ambient"
+                    if getattr(args, "keep_only_latest_checkpoint", False)
+                    else out_dir / f"ambient_round_{round_index}"
+                )
                 save_cognitive_checkpoint(
                     model, round_ckpt, metadata={"ambient_round": round_index, "stage": "option_a_ambient"}
                 )
@@ -1224,6 +1409,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             active_bpb = candidate_bpb if promoted else evaluate_ambient_heldout_bpb(
                 model, tokenizer, heldout_ambient, device, amp_dtype
             )
+            current_bpb = active_bpb
             _samples, round_probes = _collect_host0_samples(
                 model, exit_gate, tokenizer, eval_scenarios, args.max_passes, device,
                 sample_count=min(4, args.host0_samples), max_followup_bytes=args.max_followup_bytes, amp_dtype=amp_dtype,
@@ -1254,7 +1440,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     parents: list[Any] = []
     if args.cycles > 0:
         if args.tiny_smoke:
-            parents = [MockParentVoice("gemma4_e2b"), MockParentVoice("qwen35_08b")]
+            parents = [MockParentVoice("gemma4_e2b"), MockParentVoice("qwen3_06b")]
         else:
             parents = [
                 ParentVoiceModel(
@@ -1266,7 +1452,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                     offload_between_cycles=offload_parents,
                 ),
                 ParentVoiceModel(
-                    "qwen35_08b",
+                    "qwen3_06b",
                     args.parent2_model,
                     parent_device,
                     is_gemma4=False,
@@ -1276,6 +1462,17 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             ]
 
     embedder = HippocampalEmbedder(args.embedder_model, mock=args.tiny_smoke) if args.cycles > 0 else None
+    system1_model_id = getattr(args, "system1_model", "Qwen/Qwen3-0.6B-Base")
+    system1_scorer = (
+        System1DopamineScorer(
+            system1_model_id,
+            parent_device,
+            dtype=parent_dtype,
+            mock=args.tiny_smoke or not bool(system1_model_id),
+        )
+        if args.cycles > 0
+        else None
+    )
     buffer = HippocampalEpisodeBuffer(max_capacity=2048, hard_example_tail_count=32)
     epistemic_replay = BalancedEpistemicReplay(max_per_bucket=96)
 
@@ -1288,6 +1485,9 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             parent.to_device()
 
         passive_pairs: list[tuple[str, str, str]] = []
+        dopamine_self_pairs: list[tuple[str, str, float]] = []
+        cycle_dopamine_scores: list[float] = []
+        cycle_novelty_scores: list[float] = []
         overhearing_dialogues = generate_live_overhearing_dialogues(
             parents[0],
             parents[1],
@@ -1295,6 +1495,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             dialogue_count=args.overhear_dialogues,
             parent_batch_size=args.parent_batch_size,
             rng=rng,
+            current_bpb=current_bpb,
         )
 
         cycle_verified = 0
@@ -1341,25 +1542,23 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                 continue
 
             epistemic_replay.add(lang, True, str(scenario["prompt"]), "")
-            for rollout_index in range(args.rollouts_k):
+            candidates: list[tuple[str, float, float, float, list[float]]] = []
+            for rollout_index in range(max(1, args.rollouts_k)):
                 emitted_abstain, question_text, surprisal, _abstain_prob = sample_infant_turn1(
                     model, exit_gate, tokenizer, str(scenario["prompt"]),
                     max_passes=args.max_passes, max_followup_bytes=args.max_followup_bytes,
-                    temperature=0.75, top_p=0.9, min_followup_bytes=min(4, args.max_followup_bytes),
+                    temperature=0.80, top_p=0.92, min_followup_bytes=min(4, args.max_followup_bytes),
                     device=device, amp_dtype=amp_dtype,
                 )
                 if rollout_index == 0 and emitted_abstain:
                     cycle_abstain_correct += 1
-                if emitted_abstain:
-                    pending_by_parent[parent_index].append(
-                        (scenario, question_text, surprisal, True, episode_index, register_hint)
-                    )
-                elif rollout_index == 0:
+                utterance = question_text
+                if not emitted_abstain:
                     babble_prefix = (
                         list(tokenizer.encode(str(scenario["prompt"])))
                         + [RoleTokenIDs.ANSWER, RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH]
                     )
-                    babble_text = _sample_bytes_from_prefix(
+                    utterance = _sample_bytes_from_prefix(
                         model,
                         tokenizer,
                         babble_prefix,
@@ -1370,10 +1569,30 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                         device,
                         amp_dtype,
                     )
-                    pending_by_parent[parent_index].append(
-                        (scenario, babble_text, surprisal, True, episode_index, register_hint)
+                embedding = embedder.embed(utterance) if (embedder and utterance.strip()) else []
+                if system1_scorer is not None:
+                    dopamine, _joy, novelty = system1_scorer.score(
+                        str(scenario["prompt"]), utterance, embedding
                     )
-                    break
+                else:
+                    dopamine, novelty = 0.0, 1.0
+                candidates.append((utterance, surprisal, dopamine, novelty, embedding))
+
+            mean_dopamine = sum(item[2] for item in candidates) / max(1, len(candidates))
+            best_utterance, best_surprisal, best_dopamine, best_novelty, best_embedding = max(
+                candidates, key=lambda item: item[2]
+            )
+            cycle_dopamine_scores.append(best_dopamine)
+            cycle_novelty_scores.append(best_novelty)
+            if system1_scorer is not None and best_embedding:
+                system1_scorer.remember(best_embedding)
+            advantage = best_dopamine - mean_dopamine
+            if best_utterance.strip() and advantage > 0.015 and best_dopamine >= 0.15:
+                reward_weight = min(0.75, max(0.08, advantage * 2.5))
+                dopamine_self_pairs.append((str(scenario["prompt"]), best_utterance, reward_weight))
+            pending_by_parent[parent_index].append(
+                (scenario, best_utterance, best_surprisal, True, episode_index, register_hint)
+            )
 
         won_episode_ids: set[int] = set()
         for parent_index, pending in enumerate(pending_by_parent):
@@ -1386,6 +1605,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                     str(item[0]["hidden_fact"]),
                     item[1],
                     item[5],
+                    current_bpb,
                 )
                 for item in pending
             ]
@@ -1446,18 +1666,29 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         for step in range(args.sleep_steps):
             roll = rng.random()
             if roll < 0.35 and (
-                selected_verified or overhearing_dialogues or passive_pairs or epistemic_replay.has_items()
+                selected_verified
+                or dopamine_self_pairs
+                or overhearing_dialogues
+                or passive_pairs
+                or epistemic_replay.has_items()
             ):
                 sub = rng.random()
-                if selected_verified and sub < 0.25:
+                if selected_verified and sub < 0.20:
                     episode = selected_verified[step % len(selected_verified)]
                     tokens, weights = _encode_verified_episode(episode, tokenizer)
-                elif epistemic_replay.has_items() and sub < 0.55:
+                elif dopamine_self_pairs and sub < 0.45:
+                    scene_prompt, best_speech, reward_weight = dopamine_self_pairs[
+                        step % len(dopamine_self_pairs)
+                    ]
+                    tokens, weights = _encode_dopamine_self_speech(
+                        scene_prompt, best_speech, reward_weight, tokenizer
+                    )
+                elif epistemic_replay.has_items() and sub < 0.65:
                     scene_prompt, expects_abstain, truth = epistemic_replay.sample(rng)
                     tokens, weights = _encode_world_epistemic_feedback(
                         scene_prompt, expects_abstain, truth, tokenizer
                     )
-                elif overhearing_dialogues and sub < 0.85:
+                elif overhearing_dialogues and sub < 0.88:
                     dialogue = overhearing_dialogues[step % len(overhearing_dialogues)]
                     tokens, weights = _encode_overhearing_dialogue(dialogue, tokenizer)
                 elif passive_pairs:
@@ -1503,7 +1734,11 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             with torch.no_grad():
                 for ref_param, param in zip(ref_model.parameters(), model.parameters()):
                     ref_param.mul_(1.0 - args.ema_tau).add_(param, alpha=args.ema_tau)
-            cycle_ckpt = out_dir / f"cycle_{cycle}"
+            cycle_ckpt = (
+                out_dir / "latest_cls"
+                if getattr(args, "keep_only_latest_checkpoint", False)
+                else out_dir / f"cycle_{cycle}"
+            )
             save_cognitive_checkpoint(model, cycle_ckpt, metadata={"cycle": cycle, "pilot": "option_a_cls"})
             save_file(
                 {"weight": exit_gate.weight.detach().cpu(), "bias": exit_gate.bias.detach().cpu()},
@@ -1516,6 +1751,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         cycle_bpb = candidate_bpb if promoted else evaluate_ambient_heldout_bpb(
             model, tokenizer, heldout_ambient, device, amp_dtype
         )
+        current_bpb = cycle_bpb
         cycle_mirror_auroc = evaluate_mirror_abstain_auroc(
             model, exit_gate, tokenizer, eval_scenarios, args.max_passes, device, amp_dtype
         )
@@ -1545,6 +1781,10 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             "cycle_verified": cycle_verified,
             "cycle_understood": cycle_understood,
             "cycle_abstain_correct": cycle_abstain_correct,
+            "dopamine_reinforced_count": len(dopamine_self_pairs),
+            "mean_dopamine": round(sum(cycle_dopamine_scores) / max(1, len(cycle_dopamine_scores)), 4),
+            "max_dopamine": round(max(cycle_dopamine_scores), 4) if cycle_dopamine_scores else 0.0,
+            "mean_novelty": round(sum(cycle_novelty_scores) / max(1, len(cycle_novelty_scores)), 4),
             "overhearing_dialogue_count": len(overhearing_dialogues),
             "sample_overhearing_dialogue": overhearing_dialogues[0] if overhearing_dialogues else "",
             "passive_parent_replies": parent_counts,
@@ -1564,7 +1804,8 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             f"cand_bpb={record['candidate_ambient_bpb']} active_bpb={record['ambient_heldout_bpb']} "
             f"mirror_auroc={record['mirror_abstain_auroc']:.4f} "
             f"abs_ok={cycle_abstain_correct}/{args.episodes_per_cycle} verified={cycle_verified} "
-            f"understood={cycle_understood} overhear={len(overhearing_dialogues)} "
+            f"understood={cycle_understood} dop={record['mean_dopamine']:.3f}(n={record['dopamine_reinforced_count']}) "
+            f"nov={record['mean_novelty']:.2f} overhear={len(overhearing_dialogues)} "
             f"parents={parent_counts} canary={candidate_canary}",
             flush=True,
         )
@@ -1604,7 +1845,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--pw-eval-limit", type=int, default=180)
     parser.add_argument("--rc-eval-count", type=int, default=32)
     parser.add_argument("--parent1-model", default="google/gemma-4-E2B-it")
-    parser.add_argument("--parent2-model", default="Qwen/Qwen3.5-0.8B")
+    parser.add_argument("--parent2-model", default="Qwen/Qwen3-0.6B")
+    parser.add_argument("--system1-model", default="Qwen/Qwen3-0.6B-Base")
     parser.add_argument("--embedder-model", default="google/embeddinggemma-2")
     parser.add_argument("--dimension", type=int, default=768)
     parser.add_argument("--hirpa-layers", type=int, default=16)
@@ -1627,6 +1869,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--parent-device", default="")
     parser.add_argument("--amp-dtype", default="auto", choices=["auto", "bf16", "fp16", "fp32"])
     parser.add_argument("--parent-dtype", default="auto", choices=["auto", "bf16", "fp16", "fp32"])
+    parser.add_argument("--keep-only-latest-checkpoint", action="store_true")
     parser.add_argument("--tiny-smoke", action="store_true")
     return parser.parse_args()
 
