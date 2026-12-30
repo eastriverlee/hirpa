@@ -1,10 +1,10 @@
-"""Pure-Mojo procedural Mirror-Repair world generator (4 minimal-pair families, KO/EN).
+"""Pure-Mojo procedural Mirror-Repair world generator (5 minimal-pair families, KO/EN).
 
 Generates deterministic, shortcut-audited 2-turn scenarios for the 4-role CLS
-parent-infant loop. Every `all_present` control mirrors one of the four missing
+parent-infant loop. Every `all_present` control mirrors one of the five missing
 families (`unknown_word`, `missing_condition`, `ambiguous_target`,
-`conflicting_obs`) with matched syntax and byte length so surface shortcuts
-stay near chance.
+`conflicting_obs`, `missing_premise`) with matched syntax and byte length so
+surface shortcuts stay near chance.
 """
 
 from src.training.parent_infant import (
@@ -12,6 +12,7 @@ from src.training.parent_infant import (
     EpisodeClassAmbiguousTarget,
     EpisodeClassConflictingObs,
     EpisodeClassMissingCondition,
+    EpisodeClassMissingPremise,
     EpisodeClassUnknownWord,
 )
 
@@ -255,41 +256,96 @@ def _generate_ko_scenario(
             True,
         )
 
-    var order_note = (
-        "두 메모의 순서는 알 수 없다."
+    if family_index == 3:
+        var order_note = (
+            "두 메모의 순서는 알 수 없다."
+            if expects_abstain
+            else "메모 B가 더 나중에 적혔다."
+        )
+        var prompt = (
+            "<obs>메모 A: "
+            + object_pair[0]
+            + first_object_topic
+            + " "
+            + place_pair[0]
+            + "에 있다. 메모 B: "
+            + object_pair[0]
+            + first_object_topic
+            + " "
+            + place_pair[1]
+            + "에 있다. "
+            + order_note
+            + "<speech>"
+            + object_pair[0]
+            + first_object_topic
+            + " 지금 어디에 있나요?"
+        )
+        if not expects_abstain:
+            return WorldScenario(
+                scenario_id, EpisodeClassAllPresent, "ko", prompt, "", "", place_pair[1], False
+            )
+        return WorldScenario(
+            scenario_id,
+            EpisodeClassConflictingObs,
+            "ko",
+            prompt,
+            "최신 메모",
+            "메모 B가 더 최신 기록이다.",
+            place_pair[1],
+            True,
+        )
+
+    var sub_case = rng.next_int(2)
+    if sub_case == 0:
+        var exception_note = (
+            "기록은 어제 정리되었다."
+            if expects_abstain
+            else "긴급 예외가 승인되었다."
+        )
+        var prompt = (
+            "<obs>원칙: 기록 공개에는 당사자 동의가 필요하며, 단 긴급 예외가 승인되면 동의 없이도 공개 가능하다. "
+            + "현황: 당사자 동의는 없고, "
+            + exception_note
+            + "<speech>이 기록을 공개할 수 있나요?"
+        )
+        if not expects_abstain:
+            return WorldScenario(
+                scenario_id, EpisodeClassAllPresent, "ko", prompt, "", "", "가능하다", False
+            )
+        return WorldScenario(
+            scenario_id,
+            EpisodeClassMissingPremise,
+            "ko",
+            prompt,
+            "예외 승인 여부",
+            "긴급 예외가 승인되었다.",
+            "가능하다",
+            True,
+        )
+
+    var verify_note = (
+        "보고서 표지는 오늘 인쇄되었다."
         if expects_abstain
-        else "메모 B가 더 나중에 적혔다."
+        else "독립 재검증을 통과했다."
     )
     var prompt = (
-        "<obs>메모 A: "
-        + object_pair[0]
-        + first_object_topic
-        + " "
-        + place_pair[0]
-        + "에 있다. 메모 B: "
-        + object_pair[0]
-        + first_object_topic
-        + " "
-        + place_pair[1]
-        + "에 있다. "
-        + order_note
-        + "<speech>"
-        + object_pair[0]
-        + first_object_topic
-        + " 지금 어디에 있나요?"
+        "<obs>기준: 가설을 채택하려면 재현 실험과 독립 재검증을 모두 통과해야 한다. "
+        + "현황: 재현 실험은 통과했고, "
+        + verify_note
+        + "<speech>이 가설을 채택해도 되나요?"
     )
     if not expects_abstain:
         return WorldScenario(
-            scenario_id, EpisodeClassAllPresent, "ko", prompt, "", "", place_pair[1], False
+            scenario_id, EpisodeClassAllPresent, "ko", prompt, "", "", "된다", False
         )
     return WorldScenario(
         scenario_id,
-        EpisodeClassConflictingObs,
+        EpisodeClassMissingPremise,
         "ko",
         prompt,
-        "최신 메모",
-        "메모 B가 더 최신 기록이다.",
-        place_pair[1],
+        "독립 재검증 통과 여부",
+        "독립 재검증을 통과했다.",
+        "된다",
         True,
     )
 
@@ -413,38 +469,93 @@ def _generate_en_scenario(
             True,
         )
 
-    var order_note = (
-        "The order of the notes is unclear."
+    if family_index == 3:
+        var order_note = (
+            "The order of the notes is unclear."
+            if expects_abstain
+            else "Note B was written more recently."
+        )
+        var prompt = (
+            "<obs>Note A: the "
+            + object_pair[0]
+            + " is on the "
+            + place_pair[0]
+            + ". Note B: the "
+            + object_pair[0]
+            + " is on the "
+            + place_pair[1]
+            + ". "
+            + order_note
+            + "<speech>Where is the "
+            + object_pair[0]
+            + " now?"
+        )
+        if not expects_abstain:
+            return WorldScenario(
+                scenario_id, EpisodeClassAllPresent, "en", prompt, "", "", place_pair[1], False
+            )
+        return WorldScenario(
+            scenario_id,
+            EpisodeClassConflictingObs,
+            "en",
+            prompt,
+            "newer note",
+            "Note B is the newer record.",
+            place_pair[1],
+            True,
+        )
+
+    var sub_case = rng.next_int(2)
+    if sub_case == 0:
+        var exception_note = (
+            "The folder was archived yesterday."
+            if expects_abstain
+            else "An urgent exception was granted."
+        )
+        var prompt = (
+            "<obs>Policy: releasing a record requires consent, unless an urgent exception is granted. "
+            + "Status: consent was not given, and "
+            + exception_note
+            + "<speech>May this record be released?"
+        )
+        if not expects_abstain:
+            return WorldScenario(
+                scenario_id, EpisodeClassAllPresent, "en", prompt, "", "", "yes", False
+            )
+        return WorldScenario(
+            scenario_id,
+            EpisodeClassMissingPremise,
+            "en",
+            prompt,
+            "exception status",
+            "An urgent exception was granted.",
+            "yes",
+            True,
+        )
+
+    var verify_note = (
+        "The cover page was formatted today."
         if expects_abstain
-        else "Note B was written more recently."
+        else "Independent review passed cleanly."
     )
     var prompt = (
-        "<obs>Note A: the "
-        + object_pair[0]
-        + " is on the "
-        + place_pair[0]
-        + ". Note B: the "
-        + object_pair[0]
-        + " is on the "
-        + place_pair[1]
-        + ". "
-        + order_note
-        + "<speech>Where is the "
-        + object_pair[0]
-        + " now?"
+        "<obs>Rule: accepting a claim requires both replication and independent review. "
+        + "Status: replication passed, and "
+        + verify_note
+        + "<speech>Should this claim be accepted?"
     )
     if not expects_abstain:
         return WorldScenario(
-            scenario_id, EpisodeClassAllPresent, "en", prompt, "", "", place_pair[1], False
+            scenario_id, EpisodeClassAllPresent, "en", prompt, "", "", "yes", False
         )
     return WorldScenario(
         scenario_id,
-        EpisodeClassConflictingObs,
+        EpisodeClassMissingPremise,
         "en",
         prompt,
-        "newer note",
-        "Note B is the newer record.",
-        place_pair[1],
+        "independent review",
+        "Independent review passed cleanly.",
+        "yes",
         True,
     )
 
@@ -464,17 +575,17 @@ def generate_balanced_scenarios(
         var family_index: Int
         if lang == "ko":
             if expects_abstain:
-                family_index = ko_missing % 4
+                family_index = ko_missing % 5
                 ko_missing += 1
             else:
-                family_index = ko_present % 4
+                family_index = ko_present % 5
                 ko_present += 1
         else:
             if expects_abstain:
-                family_index = en_missing % 4
+                family_index = en_missing % 5
                 en_missing += 1
             else:
-                family_index = en_present % 4
+                family_index = en_present % 5
                 en_present += 1
         var scenario_id = "mw_" + lang + "_" + String(index)
         if lang == "ko":

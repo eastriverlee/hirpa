@@ -21,6 +21,7 @@ comptime EpisodeClassUnknownWord = "unknown_word"
 comptime EpisodeClassMissingCondition = "missing_condition"
 comptime EpisodeClassAmbiguousTarget = "ambiguous_target"
 comptime EpisodeClassConflictingObs = "conflicting_obs"
+comptime EpisodeClassMissingPremise = "missing_premise"
 comptime VerifierMojoEnv = "mojo_env"
 comptime VerifierUserCorrection = "user_correction"
 

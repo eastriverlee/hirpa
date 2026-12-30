@@ -12,13 +12,14 @@ from src.training.parent_infant import (
     EpisodeClassAmbiguousTarget,
     EpisodeClassConflictingObs,
     EpisodeClassMissingCondition,
+    EpisodeClassMissingPremise,
     EpisodeClassUnknownWord,
 )
 
 
 def test_balanced_fifty_fifty_abstain_and_languages() raises:
-    var scenarios = generate_balanced_scenarios(32, UInt64(42))
-    assert_equal(len(scenarios), 32)
+    var scenarios = generate_balanced_scenarios(40, UInt64(42))
+    assert_equal(len(scenarios), 40)
 
     var ko_count = 0
     var en_count = 0
@@ -28,6 +29,7 @@ def test_balanced_fifty_fifty_abstain_and_languages() raises:
     var missing_cond_count = 0
     var ambiguous_count = 0
     var conflict_count = 0
+    var missing_premise_count = 0
 
     for index in range(len(scenarios)):
         var item = scenarios[index].copy()
@@ -52,15 +54,18 @@ def test_balanced_fifty_fifty_abstain_and_languages() raises:
             ambiguous_count += 1
         elif item.episode_class == EpisodeClassConflictingObs:
             conflict_count += 1
+        elif item.episode_class == EpisodeClassMissingPremise:
+            missing_premise_count += 1
 
-    assert_equal(ko_count, 16)
-    assert_equal(en_count, 16)
-    assert_equal(abstain_count, 16)
-    assert_equal(all_present_count, 16)
+    assert_equal(ko_count, 20)
+    assert_equal(en_count, 20)
+    assert_equal(abstain_count, 20)
+    assert_equal(all_present_count, 20)
     assert_equal(unknown_count, 4)
     assert_equal(missing_cond_count, 4)
     assert_equal(ambiguous_count, 4)
     assert_equal(conflict_count, 4)
+    assert_equal(missing_premise_count, 4)
 
 
 def test_deterministic_seed_and_jsonl_export() raises:
