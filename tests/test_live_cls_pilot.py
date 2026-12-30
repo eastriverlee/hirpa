@@ -197,6 +197,7 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
         ambient_steps_per_round=4,
         ambient_learning_rate=1e-4,
         ambient_batch_size=2,
+        ambient_grad_accum=2,
         ambient_sequence_length=32,
         ambient_kl_beta=0.03,
         ambient_max_drop=0.05,

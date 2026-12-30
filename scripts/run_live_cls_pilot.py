@@ -1376,6 +1376,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     ambient_steps_per_round = int(getattr(args, "ambient_steps_per_round", 512))
     ambient_lr = float(getattr(args, "ambient_learning_rate", args.learning_rate))
     ambient_batch_size = max(1, int(getattr(args, "ambient_batch_size", 4)))
+    ambient_grad_accum = max(1, int(getattr(args, "ambient_grad_accum", 4)))
     ambient_sequence_length = max(32, int(getattr(args, "ambient_sequence_length", 512)))
     ambient_kl_beta = float(getattr(args, "ambient_kl_beta", 0.03))
     ambient_max_drop = float(getattr(args, "ambient_max_drop", max(args.max_drop, 0.035)))
@@ -1416,7 +1417,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             optimizer, _ = _build_optimizer(model, kind, ambient_lr)
             scaler = _build_grad_scaler(use_grad_scaler)
             model.train()
-            grad_accum = max(1, args.grad_accum)
+            grad_accum = ambient_grad_accum
             optimizer.zero_grad(set_to_none=True)
             accum_count = 0
             round_losses: list[float] = []
@@ -1459,6 +1460,10 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                     loss, model, optimizer, scaler, grad_accum, accum_count, step == ambient_steps_per_round - 1
                 )
                 round_losses.append(float(loss.item()))
+
+            del optimizer, scaler
+            if device.type == "cuda":
+                torch.cuda.empty_cache()
 
             candidate_bpb = evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device, amp_dtype)
             candidate_canary = evaluate_frozen_canaries(
@@ -1807,6 +1812,10 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             )
             sleep_losses.append(float(loss.item()))
 
+        del optimizer, scaler
+        if device.type == "cuda":
+            torch.cuda.empty_cache()
+
         candidate_bpb = evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device, amp_dtype)
         candidate_canary = evaluate_frozen_canaries(
             model, exit_gate, tokenizer, decision_ood_items, empty_ood_items, pw_eval_items,
@@ -1921,6 +1930,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--ambient-steps-per-round", type=int, default=512)
     parser.add_argument("--ambient-learning-rate", type=float, default=2e-5)
     parser.add_argument("--ambient-batch-size", type=int, default=4)
+    parser.add_argument("--ambient-grad-accum", type=int, default=4)
     parser.add_argument("--ambient-sequence-length", type=int, default=512)
     parser.add_argument("--ambient-kl-beta", type=float, default=0.03)
     parser.add_argument("--ambient-max-drop", type=float, default=0.035)

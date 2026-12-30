@@ -1,9 +1,9 @@
 """Kaggle GPU T4 x2 runner for Option A v2 (Everyday Ambient Listening + System-1 Dopamine CLS).
 
 Mounts `hirpa-option-a-data` (`everyday_bilingual_train.jsonl`, 27.6 MB balanced KO/EN)
-and `hirpa-ambient-r6-ckpt` (`bpb=3.0304, empty_shelf=0.7977`) directly from `/kaggle/input`
+and `hirpa-ambient-r6-ckpt` (latest promoted ambient checkpoint) directly from `/kaggle/input`
 with zero secrets, splits `hirpa-125m-core` on `cuda:0` (`fp16`) and
-`Gemma 4 E2B-it` + `Qwen/Qwen3-0.6B` + `Qwen/Qwen3-0.6B-Base` (System-1 Dopamine) on `cuda:1` (`fp16`).
+`Gemma 4 E2B-it` (`bf16`) + `Qwen/Qwen3-0.6B` (`fp16`) + `Qwen/Qwen3-0.6B-Base` (`fp16`) on `cuda:1`.
 """
 
 from __future__ import annotations
@@ -106,10 +106,11 @@ def main() -> None:
         "--mirror-eval", str(data_dir / "mirror_world_eval.jsonl"),
         "--ambient-heldout", str(data_dir / "helium_heldout.jsonl"),
         "--ambient-train", str(ambient_train_file),
-        "--ambient-warmup-rounds", os.environ.get("AMBIENT_WARMUP_ROUNDS", "14"),
-        "--ambient-steps-per-round", os.environ.get("AMBIENT_STEPS_PER_ROUND", "512"),
+        "--ambient-warmup-rounds", os.environ.get("AMBIENT_WARMUP_ROUNDS", "18"),
+        "--ambient-steps-per-round", os.environ.get("AMBIENT_STEPS_PER_ROUND", "256"),
         "--ambient-learning-rate", os.environ.get("AMBIENT_LEARNING_RATE", "5e-5"),
         "--ambient-batch-size", os.environ.get("AMBIENT_BATCH_SIZE", "4"),
+        "--ambient-grad-accum", os.environ.get("AMBIENT_GRAD_ACCUM", "4"),
         "--ambient-sequence-length", os.environ.get("AMBIENT_SEQUENCE_LENGTH", "512"),
         "--ambient-kl-beta", os.environ.get("AMBIENT_KL_BETA", "0.03"),
         "--ambient-max-drop", os.environ.get("AMBIENT_MAX_DROP", "0.035"),

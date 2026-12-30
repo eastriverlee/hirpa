@@ -87,7 +87,7 @@ def _greedy_eval_batched_direct(
     model: torch.nn.Module,
     examples: list[TokenizedTaskExample],
     device: torch.device,
-    batch_size: int = 16,
+    batch_size: int = 8,
 ) -> float:
     """Fast teacher-free exact match for direct-answer tasks (no <thought>)."""
     model.eval()
