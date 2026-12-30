@@ -73,6 +73,16 @@ def _extract_answer_tokens(generated: list[int], uses_thought: bool) -> list[int
     return generated[answer_pos + 1 :]
 
 
+def _eval_amp_dtype(device: torch.device) -> torch.dtype:
+    if (
+        device.type == "cuda"
+        and torch.cuda.get_device_capability(device)[0] >= 8
+        and torch.cuda.is_bf16_supported()
+    ):
+        return torch.bfloat16
+    return torch.float16
+
+
 def _greedy_eval_batched_direct(
     model: torch.nn.Module,
     examples: list[TokenizedTaskExample],
@@ -82,11 +92,13 @@ def _greedy_eval_batched_direct(
     """Fast teacher-free exact match for direct-answer tasks (no <thought>)."""
     model.eval()
     hits = 0
+    amp_dtype = _eval_amp_dtype(device)
     with torch.no_grad():
         for start in range(0, len(examples), batch_size):
             batch = examples[start : start + batch_size]
             input_ids, target_ids, loss_mask = _pad_examples(batch, device)
-            preds = model(input_ids).argmax(dim=-1)
+            with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=device.type == "cuda"):
+                preds = model(input_ids).argmax(dim=-1)
             for row_index in range(len(batch)):
                 mask = loss_mask[row_index]
                 hits += int((preds[row_index][mask] == target_ids[row_index][mask]).all().item())
@@ -106,6 +118,7 @@ def _greedy_eval_thought_batched(
     model.eval()
     hits = 0
     sample_summary = ""
+    amp_dtype = _eval_amp_dtype(device)
     buckets: dict[int, list[TokenizedTaskExample]] = {}
     for example in examples:
         buckets.setdefault(len(example.prompt_ids), []).append(example)
@@ -119,7 +132,8 @@ def _greedy_eval_thought_batched(
                 finished = [False] * len(chunk)
                 generated: list[list[int]] = [[] for _ in chunk]
                 for _ in range(max_new_tokens):
-                    next_tokens = model(seq)[:, -1].argmax(dim=-1)
+                    with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=device.type == "cuda"):
+                        next_tokens = model(seq)[:, -1].argmax(dim=-1)
                     append_col = next_tokens.unsqueeze(1)
                     seq = torch.cat([seq, append_col], dim=1)
                     for row_index in range(len(chunk)):

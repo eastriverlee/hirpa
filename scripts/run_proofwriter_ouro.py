@@ -84,7 +84,11 @@ def evaluate_proofwriter_by_depth(
     with torch.no_grad():
         amp_dtype = (
             torch.bfloat16
-            if (device.type == "cuda" and torch.cuda.is_bf16_supported())
+            if (
+                device.type == "cuda"
+                and torch.cuda.get_device_capability(device)[0] >= 8
+                and torch.cuda.is_bf16_supported()
+            )
             else torch.float16
         )
         for item in items:

@@ -193,7 +193,11 @@ def _score_prompt_options(
     start = time.perf_counter()
     amp_dtype = (
         torch.bfloat16
-        if (device.type == "cuda" and torch.cuda.is_bf16_supported())
+        if (
+            device.type == "cuda"
+            and torch.cuda.get_device_capability(device)[0] >= 8
+            and torch.cuda.is_bf16_supported()
+        )
         else torch.float16
     )
     with torch.no_grad():
@@ -220,7 +224,11 @@ def _greedy_thought_prefix(
     tensor = torch.tensor([sequence], dtype=torch.long, device=device)
     amp_dtype = (
         torch.bfloat16
-        if (device.type == "cuda" and torch.cuda.is_bf16_supported())
+        if (
+            device.type == "cuda"
+            and torch.cuda.get_device_capability(device)[0] >= 8
+            and torch.cuda.is_bf16_supported()
+        )
         else torch.float16
     )
     with torch.no_grad():
