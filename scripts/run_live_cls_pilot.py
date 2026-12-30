@@ -44,7 +44,9 @@ from src.torch_hirpa.cognitive_core.frontend import (
 from src.torch_hirpa.cognitive_core.thought_tasks import sample_rc_thought_train_example
 from src.torch_hirpa.cognitive_core.visual_stimuli import (
     FontPool,
+    VisualStimulus,
     load_photo_caption_pairs,
+    sample_photo_caption_stimulus,
     sample_random_visual_stimulus,
 )
 
@@ -791,6 +793,66 @@ def generate_live_overhearing_dialogues(
         if len(row_turns) >= 2:
             dialogues.append("".join(f"<speech>{t}" for t in row_turns) + "<EOS>")
     return dialogues
+
+
+def generate_live_visual_parent_lessons(
+    parent: Any,
+    photo_caption_pairs: list[tuple[Path, list[str]]],
+    lesson_count: int,
+    parent_batch_size: int,
+    rng: random.Random,
+    current_bpb: float = 3.0,
+) -> list[VisualStimulus]:
+    if lesson_count <= 0 or not photo_caption_pairs:
+        return []
+
+    lessons: list[VisualStimulus] = []
+    visible_indices: list[int] = []
+    parent_requests: list[tuple[str, str]] = []
+
+    for index in range(lesson_count):
+        lang = "ko" if (index % 2 == 0) else "en"
+        image_path, captions = rng.choice(photo_caption_pairs)
+        stimulus = sample_photo_caption_stimulus([(image_path, captions)], rng)
+        stimulus.lang = lang
+        question = (
+            rng.choice(("이 사진에는 무엇이 보이나요?", "이 장면을 설명해 주세요.", "사진 속에서 어떤 일이 일어나고 있나요?"))
+            if lang == "ko"
+            else rng.choice(("What is shown in this image?", "Describe what you see in this photo.", "What is happening in this scene?"))
+        )
+        stimulus.prompt_suffix = f"<speech>{question}<answer>"
+        lessons.append(stimulus)
+        if stimulus.expects_abstain:
+            continue
+
+        joined_captions = " / ".join(captions[:4])
+        maturity_rule = _maturity_guidance(current_bpb, lang)
+        observer_voice = PARENT_IDIOLECTS[0][lang]
+        if lang == "ko":
+            system_message = (
+                f"당신은 {observer_voice}입니다. {maturity_rule} "
+                "주어진 관찰 메모에 있는 사실만 바탕으로, 이 사진을 보여주는 한국어 설명을 자연스러운 한 문장으로 말하세요. "
+                "메모에 없는 추측이나 메타 설명은 쓰지 마세요."
+            )
+            user_message = f"사진 관찰 메모: {joined_captions}\n이 사진에 보이는 장면을 한국어 한 문장으로 알려주세요."
+        else:
+            system_message = (
+                f"You are an {observer_voice}. {maturity_rule} "
+                "Using only facts grounded in the observation notes, describe the photo in one crisp natural English sentence."
+            )
+            user_message = f"Photo observation notes: {joined_captions}\nDescribe what is visible in one clear sentence."
+        visible_indices.append(index)
+        parent_requests.append((system_message, user_message))
+
+    if parent_requests:
+        raw_replies = parent.generate_chat_batch(
+            parent_requests, max_new_tokens=72, batch_size=parent_batch_size
+        )
+        for lesson_index, raw_reply in zip(visible_indices, raw_replies):
+            cleaned = _clean_generated_speech(raw_reply)
+            if cleaned:
+                lessons[lesson_index].target_text = cleaned
+    return lessons
 
 
 class HippocampalEmbedder:
@@ -1708,6 +1770,18 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             rng=rng,
             current_bpb=current_bpb,
         )
+        visual_parent_lessons = (
+            generate_live_visual_parent_lessons(
+                parents[0],
+                visual_photo_caption_pairs,
+                lesson_count=16 if not args.tiny_smoke else 2,
+                parent_batch_size=args.parent_batch_size,
+                rng=rng,
+                current_bpb=current_bpb,
+            )
+            if (visual_mix > 0.0 and visual_photo_caption_pairs)
+            else []
+        )
 
         cycle_verified = 0
         cycle_understood = 0
@@ -1888,12 +1962,15 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         for step in range(args.sleep_steps):
             roll = rng.random()
             if visual_mix > 0.0 and font_pool is not None and roll < (visual_mix * 0.5):
-                stimulus = sample_random_visual_stimulus(
-                    font_pool,
-                    rng,
-                    photo_paths=visual_photo_paths or None,
-                    photo_caption_pairs=visual_photo_caption_pairs or None,
-                )
+                if visual_parent_lessons and rng.random() < 0.50:
+                    stimulus = visual_parent_lessons[step % len(visual_parent_lessons)]
+                else:
+                    stimulus = sample_random_visual_stimulus(
+                        font_pool,
+                        rng,
+                        photo_paths=visual_photo_paths or None,
+                        photo_caption_pairs=visual_photo_caption_pairs or None,
+                    )
                 loss = _compute_visual_stimulus_loss(model, stimulus, tokenizer, device, amp_dtype)
             elif roll < 0.35 and (
                 selected_verified
@@ -2042,6 +2119,16 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             "max_dopamine": round(max(cycle_dopamine_scores), 4) if cycle_dopamine_scores else 0.0,
             "mean_novelty": round(sum(cycle_novelty_scores) / max(1, len(cycle_novelty_scores)), 4),
             "overhearing_dialogue_count": len(overhearing_dialogues),
+            "visual_parent_lesson_count": len(visual_parent_lessons),
+            "sample_visual_lesson": (
+                {
+                    "lang": visual_parent_lessons[0].lang,
+                    "expects_abstain": visual_parent_lessons[0].expects_abstain,
+                    "target": visual_parent_lessons[0].target_text,
+                }
+                if visual_parent_lessons
+                else None
+            ),
             "sample_overhearing_dialogue": overhearing_dialogues[0] if overhearing_dialogues else "",
             "passive_parent_replies": parent_counts,
             "sample_parent_replies": sample_parent_replies,

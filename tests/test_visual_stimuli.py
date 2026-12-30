@@ -9,6 +9,10 @@ import torch
 import torch.nn.functional as F
 
 from scripts.eval_visual_cortex import evaluate_visual_cortex
+from scripts.run_live_cls_pilot import (
+    MockParentVoice,
+    generate_live_visual_parent_lessons,
+)
 from src.torch_hirpa.cognitive_core import ZeroTrustDualDoorHIRPA, local_probe_config
 from src.torch_hirpa.cognitive_core.frontend import ProtectedByteSubwordTokenizer, RoleTokenIDs
 from src.torch_hirpa.cognitive_core.visual_stimuli import (
@@ -63,6 +67,16 @@ def test_multifont_warped_text_and_procedural_stimuli(tmp_path: Path) -> None:
     photo_occluded = sample_photo_caption_stimulus(caption_pairs, rng, occlude=True)
     assert photo_clear.kind == "visual_photo_caption" and not photo_clear.expects_abstain
     assert photo_occluded.expects_abstain and photo_occluded.hidden_fact
+
+    lessons = generate_live_visual_parent_lessons(
+        MockParentVoice("parent_mock"),
+        caption_pairs,
+        lesson_count=4,
+        parent_batch_size=2,
+        rng=rng,
+    )
+    assert len(lessons) == 4
+    assert {lesson.lang for lesson in lessons} == {"ko", "en"}
 
 
 def test_visual_cortex_eval_suite_smoke() -> None:
