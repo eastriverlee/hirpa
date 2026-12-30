@@ -27,6 +27,7 @@ from src.torch_hirpa.cognitive_core.layers import (
     HybridBlock,
     RMSNorm,
 )
+from src.torch_hirpa.cognitive_core.vision import VisualCortexStem
 
 
 def _softcap(logits: torch.Tensor, cap: float) -> torch.Tensor:
@@ -43,14 +44,25 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         gate_bias_init: float = -3.5,
         anchored_floor: bool = False,
         anchored_delta_init: float = -3.0,
+        enable_vision: bool = False,
     ):
         super().__init__()
         self.config = config
         self.mixer_loop_count = max(1, int(mixer_loop_count))
         self.gate_bias_init = float(gate_bias_init)
         self.anchored_floor = bool(anchored_floor)
+        self.enable_vision = bool(enable_vision)
 
         self.embedding = nn.Embedding(config.vocab_size, config.model_dimension)
+        self.visual_cortex: VisualCortexStem | None = (
+            VisualCortexStem(
+                config.model_dimension,
+                input_channels=4,
+                rms_norm_epsilon=config.rms_norm_epsilon,
+            )
+            if self.enable_vision
+            else None
+        )
         raw_init = anchored_delta_init if self.anchored_floor else self.gate_bias_init
         self.write_gate_logits = nn.Parameter(
             torch.full((config.kind_vocab_size, 1), raw_init)
@@ -105,15 +117,12 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
             "trust_alpha": alpha,
         }
 
-    def forward_hidden(
+    def _run_core_hidden(
         self,
-        token_ids: torch.Tensor,
-        kind_ids: torch.Tensor | None = None,
+        hidden: torch.Tensor,
+        kind_ids: torch.Tensor,
     ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
-        if kind_ids is None:
-            kind_ids = infer_kind_ids(token_ids)
         doors = self.compute_role_doors(kind_ids)
-        hidden = self.embedding(token_ids)
         write_gate = doors["write_gate"]
         source_log_bias = doors["source_log_bias"]
 
@@ -143,6 +152,24 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         hidden = self.final_norm(hidden)
         return hidden, doors
 
+    def forward_hidden(
+        self,
+        token_ids: torch.Tensor,
+        kind_ids: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
+        if kind_ids is None:
+            kind_ids = infer_kind_ids(token_ids)
+        hidden = self.embedding(token_ids)
+        return self._run_core_hidden(hidden, kind_ids)
+
+    def _project_logits(self, hidden: torch.Tensor) -> torch.Tensor:
+        raw_logits = (
+            hidden @ self.embedding.weight.T
+            if self.lm_head is None
+            else self.lm_head(hidden)
+        )
+        return _softcap(raw_logits, self.config.final_logit_softcap)
+
     def forward(
         self,
         token_ids: torch.Tensor,
@@ -150,12 +177,51 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         return_aux: bool = False,
     ) -> torch.Tensor | tuple[torch.Tensor, dict[str, torch.Tensor]]:
         hidden, aux = self.forward_hidden(token_ids, kind_ids=kind_ids)
-        raw_logits = (
-            hidden @ self.embedding.weight.T
-            if self.lm_head is None
-            else self.lm_head(hidden)
+        logits = self._project_logits(hidden)
+        if not return_aux:
+            return logits
+        return logits, aux
+
+    def attach_visual_cortex(self) -> VisualCortexStem:
+        if self.visual_cortex is None:
+            device = self.embedding.weight.device
+            dtype = self.embedding.weight.dtype
+            self.visual_cortex = VisualCortexStem(
+                self.config.model_dimension,
+                input_channels=4,
+                rms_norm_epsilon=self.config.rms_norm_epsilon,
+            ).to(device=device, dtype=dtype)
+            self.enable_vision = True
+        return self.visual_cortex
+
+    def forward_multimodal(
+        self,
+        prefix_ids: torch.Tensor,
+        images: torch.Tensor,
+        suffix_ids: torch.Tensor,
+        return_aux: bool = False,
+    ) -> torch.Tensor | tuple[torch.Tensor, dict[str, torch.Tensor]]:
+        """Inject built-in visual cortex tokens between prefix and suffix text tokens."""
+        if self.visual_cortex is None:
+            raise RuntimeError("Visual cortex is not attached; construct with enable_vision=True or call attach_visual_cortex().")
+        visual_tokens = self.visual_cortex(images)
+        prefix_hidden = self.embedding(prefix_ids)
+        suffix_hidden = self.embedding(suffix_ids)
+        combined_hidden = torch.cat([prefix_hidden, visual_tokens, suffix_hidden], dim=1)
+
+        prefix_kinds = infer_kind_ids(prefix_ids)
+        # Visual embeddings come directly from HIRPA's own retina stem, so tag as direct OBS (kind 8).
+        visual_kinds = torch.full(
+            (prefix_ids.shape[0], visual_tokens.shape[1]),
+            8,
+            dtype=prefix_kinds.dtype,
+            device=prefix_ids.device,
         )
-        logits = _softcap(raw_logits, self.config.final_logit_softcap)
+        suffix_kinds = infer_kind_ids(suffix_ids)
+        combined_kinds = torch.cat([prefix_kinds, visual_kinds, suffix_kinds], dim=1)
+
+        hidden, aux = self._run_core_hidden(combined_hidden, combined_kinds)
+        logits = self._project_logits(hidden)
         if not return_aux:
             return logits
         return logits, aux

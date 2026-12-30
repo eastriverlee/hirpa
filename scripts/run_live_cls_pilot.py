@@ -42,6 +42,10 @@ from src.torch_hirpa.cognitive_core.frontend import (
     RoleTokenIDs,
 )
 from src.torch_hirpa.cognitive_core.thought_tasks import sample_rc_thought_train_example
+from src.torch_hirpa.cognitive_core.visual_stimuli import (
+    FontPool,
+    sample_random_visual_stimulus,
+)
 
 DECISION_WEIGHT = 1.0
 FOLLOWUP_WEIGHT = 0.25
@@ -1185,6 +1189,34 @@ def _mean_speech_logprob(
     return gathered[0, speech_start:].mean()
 
 
+def _compute_visual_stimulus_loss(
+    model: nn.Module,
+    stimulus: Any,
+    tokenizer: ProtectedByteSubwordTokenizer,
+    device: torch.device,
+    amp_dtype: torch.dtype | None = None,
+) -> torch.Tensor:
+    resolved_dtype = amp_dtype or _resolve_amp_dtype(device, "auto")
+    use_amp = device.type == "cuda" and resolved_dtype in (torch.bfloat16, torch.float16)
+    prefix_ids = torch.tensor([tokenizer.encode(stimulus.prompt_prefix)], dtype=torch.long, device=device)
+    target_tokens = (
+        [RoleTokenIDs.ABSTAIN]
+        if stimulus.expects_abstain
+        else tokenizer.encode(stimulus.target_text) + [RoleTokenIDs.EOS]
+    )
+    suffix_full = tokenizer.encode(stimulus.prompt_suffix) + target_tokens
+    suffix_in = torch.tensor([suffix_full[:-1]], dtype=torch.long, device=device)
+    target_tensor = torch.tensor([target_tokens], dtype=torch.long, device=device)
+    image_batch = stimulus.image_tensor.unsqueeze(0).to(device)
+    with torch.amp.autocast("cuda", dtype=resolved_dtype, enabled=use_amp):
+        logits = model.forward_multimodal(prefix_ids, image_batch, suffix_in).float()
+    answer_logits = logits[:, -len(target_tokens) :, :]
+    return F.cross_entropy(
+        answer_logits.reshape(-1, answer_logits.size(-1)),
+        target_tensor.reshape(-1),
+    )
+
+
 def _compute_interact_dpo_loss(
     model: nn.Module,
     ref_model: nn.Module,
@@ -1407,15 +1439,29 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
 
     if args.init_checkpoint_dir and not args.tiny_smoke:
         init_dir = Path(args.init_checkpoint_dir)
-        model.load_state_dict(load_file(str(init_dir / "model.safetensors"), device=str(device)), strict=True)
+        state_dict = load_file(str(init_dir / "model.safetensors"), device=str(device))
+        has_visual = any(key.startswith("visual_cortex.") for key in state_dict)
+        if has_visual or getattr(args, "enable_vision", False):
+            model.attach_visual_cortex()
+        model.load_state_dict(state_dict, strict=not (getattr(args, "enable_vision", False) and not has_visual))
         gate_path = init_dir / "exit_gate.safetensors"
         if gate_path.exists():
             gate_state = load_file(str(gate_path), device=str(device))
             exit_gate.weight.data.copy_(gate_state["weight"])
             exit_gate.bias.data.copy_(gate_state["bias"])
     else:
+        if getattr(args, "enable_vision", False):
+            model.attach_visual_cortex()
         nn.init.zeros_(exit_gate.weight)
         nn.init.constant_(exit_gate.bias, -1.1)
+
+    visual_mix = float(getattr(args, "visual_mix", 0.0)) if getattr(args, "enable_vision", False) else 0.0
+    font_pool = FontPool() if visual_mix > 0.0 else None
+    photo_dir_str = str(getattr(args, "visual_photo_dir", "") or "")
+    visual_photo_paths: list[Path] = []
+    if photo_dir_str and Path(photo_dir_str).exists():
+        for ext in ("*.jpg", "*.jpeg", "*.png", "*.webp"):
+            visual_photo_paths.extend(Path(photo_dir_str).rglob(ext))
 
     ref_model = copy.deepcopy(model).to(device)
     ref_model.eval()
@@ -1479,7 +1525,13 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             diverged = False
 
             for step in range(ambient_steps_per_round):
-                if rng.random() < 0.50:
+                step_roll = rng.random()
+                if visual_mix > 0.0 and font_pool is not None and step_roll < visual_mix:
+                    stimulus = sample_random_visual_stimulus(
+                        font_pool, rng, photo_paths=visual_photo_paths or None
+                    )
+                    loss = _compute_visual_stimulus_loss(model, stimulus, tokenizer, device, amp_dtype)
+                elif step_roll < visual_mix + (1.0 - visual_mix) * 0.50:
                     token_batch, weight_batch, ambient_cursor = _pack_ambient_batch(
                         ambient_train_rows,
                         ambient_cursor,
@@ -1821,7 +1873,12 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
 
         for step in range(args.sleep_steps):
             roll = rng.random()
-            if roll < 0.35 and (
+            if visual_mix > 0.0 and font_pool is not None and roll < (visual_mix * 0.5):
+                stimulus = sample_random_visual_stimulus(
+                    font_pool, rng, photo_paths=visual_photo_paths or None
+                )
+                loss = _compute_visual_stimulus_loss(model, stimulus, tokenizer, device, amp_dtype)
+            elif roll < 0.35 and (
                 selected_verified
                 or interact_dpo_pairs
                 or dopamine_self_pairs
@@ -2054,6 +2111,9 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--amp-dtype", default="auto", choices=["auto", "bf16", "fp16", "fp32"])
     parser.add_argument("--parent-dtype", default="auto", choices=["auto", "bf16", "fp16", "fp32"])
     parser.add_argument("--keep-only-latest-checkpoint", action="store_true")
+    parser.add_argument("--enable-vision", action="store_true")
+    parser.add_argument("--visual-mix", type=float, default=0.0)
+    parser.add_argument("--visual-photo-dir", default="")
     parser.add_argument("--tiny-smoke", action="store_true")
     return parser.parse_args()
 

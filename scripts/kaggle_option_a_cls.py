@@ -94,6 +94,13 @@ def main() -> None:
         print(f"FALLBACK_HF_INIT={init_dir}", flush=True)
     print(f"DATA_DIR={data_dir} AMBIENT_TRAIN={ambient_train_file.name}", flush=True)
 
+    enable_vision = os.environ.get("ENABLE_VISION", "0") == "1"
+    if enable_vision:
+        subprocess.run(
+            ["bash", "-lc", "apt-get update -qq && apt-get install -y -qq fonts-nanum fonts-dejavu-core fonts-liberation"],
+            check=False,
+        )
+
     print("=== [3/4] Run Option A v2: Everyday Listening + System-1 Dopamine Two-Parent CLS ===", flush=True)
     env = dict(os.environ)
     env["PYTHONPATH"] = str(repo_dir)
@@ -141,6 +148,11 @@ def main() -> None:
         "--parent-dtype", os.environ.get("PARENT_DTYPE", "fp16"),
         "--keep-only-latest-checkpoint",
     ]
+    if enable_vision:
+        cmd.extend(["--enable-vision", "--visual-mix", os.environ.get("VISUAL_MIX", "0.20")])
+        photo_dir = os.environ.get("VISUAL_PHOTO_DIR", "")
+        if photo_dir:
+            cmd.extend(["--visual-photo-dir", photo_dir])
     subprocess.run(cmd, cwd=str(repo_dir), env=env, check=True)
     print("=== [4/4] KAGGLE_OPTION_A_V2_DONE ===", flush=True)
 
