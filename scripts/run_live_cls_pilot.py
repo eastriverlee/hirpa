@@ -49,11 +49,15 @@ TURN2_ANSWER_WEIGHT = 1.0
 PARENT_LISTENING_WEIGHT = 0.45
 ANCHOR_LOSS_WEIGHT = 0.70
 
-REGISTERS: tuple[str, ...] = (
-    "calm clear adult conversation",
-    "thoughtful analytical discussion",
-    "curious Socratic dialogue",
-    "concise logical exchange",
+PARENT_IDIOLECTS: tuple[dict[str, str], ...] = (
+    {
+        "ko": "경험주의적 관찰자(직접 관찰된 사실과 구체적 인과관계를 차분히 짚는 성인 화자)",
+        "en": "empirical observer (calm adult speaker grounding claims in observed evidence and concrete cause-and-effect)",
+    },
+    {
+        "ko": "개념적 회의주의자(단어의 정의·숨겨진 전제·반례 가능성을 날카롭게 묻는 성인 화자)",
+        "en": "conceptual skeptic (analytical adult speaker probing definitions, counterexamples, and hidden premises)",
+    },
 )
 
 SPEECH_PROBES: tuple[tuple[str, str], ...] = (
@@ -677,16 +681,18 @@ def generate_live_overhearing_dialogues(
 
     turn1_requests: list[tuple[str, str]] = []
     for item in chosen:
-        maturity_rule = _maturity_guidance(current_bpb, item["lang"])
-        if item["lang"] == "ko":
+        lang = str(item["lang"])
+        maturity_rule = _maturity_guidance(current_bpb, lang)
+        observer_voice = PARENT_IDIOLECTS[0][lang]
+        if lang == "ko":
             system_message = (
-                f"당신은 지적이고 차분한 성인 대화자입니다. {maturity_rule} "
+                f"당신은 {observer_voice}입니다. {maturity_rule} "
                 "백과사전 나열이나 안내 문구 없이 자연스러운 한국어 구어체 한 문장으로 상황을 꺼내세요."
             )
             user_message = f"장면: {item['prompt']}\n상대방에게 이 장면에 대한 첫 관찰을 성인 대화체 한 문장으로 건네세요."
         else:
             system_message = (
-                f"You are a thoughtful adult speaker. {maturity_rule} "
+                f"You are an {observer_voice}. {maturity_rule} "
                 "Open with one concise, natural English remark about the scene. No trivia lectures or meta text."
             )
             user_message = f"Scene: {item['prompt']}\nOpen with one grounded adult observation about this scene."
@@ -702,16 +708,18 @@ def generate_live_overhearing_dialogues(
         if not turns[i]:
             continue
         active_turn2.append(i)
-        maturity_rule = _maturity_guidance(current_bpb, item["lang"])
-        if item["lang"] == "ko":
+        lang = str(item["lang"])
+        maturity_rule = _maturity_guidance(current_bpb, lang)
+        skeptic_voice = PARENT_IDIOLECTS[1][lang]
+        if lang == "ko":
             system_message = (
-                f"당신은 논리적으로 사고하는 성인 대화자입니다. {maturity_rule} "
+                f"당신은 {skeptic_voice}입니다. {maturity_rule} "
                 "상대 말에서 정의되지 않은 개념이나 빠진 전제를 짚어 자연스러운 한국어 한 문장으로 되물으세요."
             )
             user_message = f"상대방: {turns[i][-1]}\n빠진 정보나 모호한 개념({item.get('missing_key') or '핵심 전제'})을 정확히 짚어 되물으세요."
         else:
             system_message = (
-                f"You are an analytical adult speaker. {maturity_rule} "
+                f"You are a {skeptic_voice}. {maturity_rule} "
                 "Point out the undefined term or missing premise in one natural English question."
             )
             user_message = f"Partner: {turns[i][-1]}\nAsk directly about the missing premise or undefined term ({item.get('missing_key') or 'key detail'})."
@@ -1158,6 +1166,53 @@ def _compute_batched_sleep_loss(
     return ce_loss + kl_beta * kl_loss
 
 
+def _mean_speech_logprob(
+    model: nn.Module,
+    prefix_ids: list[int],
+    speech_ids: list[int],
+    device: torch.device,
+    resolved_dtype: torch.dtype,
+    use_amp: bool,
+) -> torch.Tensor:
+    full_tokens = prefix_ids + speech_ids
+    input_ids = torch.tensor([full_tokens[:-1]], dtype=torch.long, device=device)
+    target_ids = torch.tensor([full_tokens[1:]], dtype=torch.long, device=device)
+    with torch.amp.autocast("cuda", dtype=resolved_dtype, enabled=use_amp):
+        logits = model(input_ids).float()
+    log_probs = F.log_softmax(logits, dim=-1)
+    gathered = torch.gather(log_probs, dim=-1, index=target_ids.unsqueeze(-1)).squeeze(-1)
+    speech_start = max(0, len(prefix_ids) - 1)
+    return gathered[0, speech_start:].mean()
+
+
+def _compute_interact_dpo_loss(
+    model: nn.Module,
+    ref_model: nn.Module,
+    scene_prompt: str,
+    preferred_utterance: str,
+    rejected_utterance: str,
+    tokenizer: ProtectedByteSubwordTokenizer,
+    dpo_beta: float,
+    device: torch.device,
+    amp_dtype: torch.dtype | None = None,
+) -> torch.Tensor:
+    resolved_dtype = amp_dtype or _resolve_amp_dtype(device, "auto")
+    use_amp = device.type == "cuda" and resolved_dtype in (torch.bfloat16, torch.float16)
+    base_prompt = scene_prompt if scene_prompt.endswith("<answer>") else f"{scene_prompt}<answer>"
+    prefix_ids = tokenizer.encode(base_prompt) + [RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH]
+    preferred_ids = tokenizer.encode(preferred_utterance) + [RoleTokenIDs.EOS]
+    rejected_ids = tokenizer.encode(rejected_utterance) + [RoleTokenIDs.EOS]
+
+    policy_preferred = _mean_speech_logprob(model, prefix_ids, preferred_ids, device, resolved_dtype, use_amp)
+    policy_rejected = _mean_speech_logprob(model, prefix_ids, rejected_ids, device, resolved_dtype, use_amp)
+    with torch.no_grad():
+        ref_preferred = _mean_speech_logprob(ref_model, prefix_ids, preferred_ids, device, resolved_dtype, use_amp)
+        ref_rejected = _mean_speech_logprob(ref_model, prefix_ids, rejected_ids, device, resolved_dtype, use_amp)
+    margin = (policy_preferred - ref_preferred) - (policy_rejected - ref_rejected)
+    dpo_loss = -F.logsigmoid(dpo_beta * margin)
+    return dpo_loss - 0.15 * policy_preferred
+
+
 def _compute_weighted_sleep_loss(
     model: nn.Module,
     ref_model: nn.Module,
@@ -1575,6 +1630,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
 
         passive_pairs: list[tuple[str, str, str]] = []
         dopamine_self_pairs: list[tuple[str, str, float]] = []
+        interact_dpo_pairs: list[tuple[str, str, str]] = []
         cycle_dopamine_scores: list[float] = []
         cycle_novelty_scores: list[float] = []
         overhearing_dialogues = generate_live_overhearing_dialogues(
@@ -1598,9 +1654,9 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             scenario = train_scenarios[scenario_cursor % len(train_scenarios)]
             scenario_cursor += 1
             parent_index = episode_index % len(parents)
-            register_hint = REGISTERS[(cycle * 13 + episode_index) % len(REGISTERS)]
             expects_abstain = scenario["label"] == "ABSTAIN"
             lang = str(scenario["lang"])
+            register_hint = PARENT_IDIOLECTS[parent_index % len(PARENT_IDIOLECTS)][lang]
 
             if not expects_abstain:
                 emitted_abstain, answer_text, surprisal, _abstain_prob = sample_infant_turn1(
@@ -1671,6 +1727,9 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             best_utterance, best_surprisal, best_dopamine, best_novelty, best_embedding = max(
                 candidates, key=lambda item: item[2]
             )
+            worst_utterance, _worst_surprisal, worst_dopamine, _worst_novelty, _worst_embedding = min(
+                candidates, key=lambda item: item[2]
+            )
             cycle_dopamine_scores.append(best_dopamine)
             cycle_novelty_scores.append(best_novelty)
             if system1_scorer is not None and best_embedding:
@@ -1679,6 +1738,14 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             if best_utterance.strip() and advantage > 0.015 and best_dopamine >= 0.15:
                 reward_weight = min(0.75, max(0.08, advantage * 2.5))
                 dopamine_self_pairs.append((str(scenario["prompt"]), best_utterance, reward_weight))
+            if (
+                best_utterance.strip()
+                and worst_utterance.strip()
+                and best_utterance != worst_utterance
+                and best_dopamine >= 0.15
+                and (best_dopamine - worst_dopamine) >= 0.08
+            ):
+                interact_dpo_pairs.append((str(scenario["prompt"]), best_utterance, worst_utterance))
             pending_by_parent[parent_index].append(
                 (scenario, best_utterance, best_surprisal, True, episode_index, register_hint)
             )
@@ -1756,39 +1823,56 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             roll = rng.random()
             if roll < 0.35 and (
                 selected_verified
+                or interact_dpo_pairs
                 or dopamine_self_pairs
                 or overhearing_dialogues
                 or passive_pairs
                 or epistemic_replay.has_items()
             ):
                 sub = rng.random()
-                if selected_verified and sub < 0.20:
-                    episode = selected_verified[step % len(selected_verified)]
-                    tokens, weights = _encode_verified_episode(episode, tokenizer)
-                elif dopamine_self_pairs and sub < 0.45:
-                    scene_prompt, best_speech, reward_weight = dopamine_self_pairs[
-                        step % len(dopamine_self_pairs)
+                if interact_dpo_pairs and sub < 0.15:
+                    scene_prompt, preferred_speech, rejected_speech = interact_dpo_pairs[
+                        step % len(interact_dpo_pairs)
                     ]
-                    tokens, weights = _encode_dopamine_self_speech(
-                        scene_prompt, best_speech, reward_weight, tokenizer
+                    loss = _compute_interact_dpo_loss(
+                        model,
+                        ref_model,
+                        scene_prompt,
+                        preferred_speech,
+                        rejected_speech,
+                        tokenizer,
+                        float(getattr(args, "dpo_beta", 0.20)),
+                        device,
+                        amp_dtype,
                     )
-                elif epistemic_replay.has_items() and sub < 0.65:
-                    scene_prompt, expects_abstain, truth = epistemic_replay.sample(rng)
-                    tokens, weights = _encode_world_epistemic_feedback(
-                        scene_prompt, expects_abstain, truth, tokenizer
-                    )
-                elif overhearing_dialogues and sub < 0.88:
-                    dialogue = overhearing_dialogues[step % len(overhearing_dialogues)]
-                    tokens, weights = _encode_overhearing_dialogue(dialogue, tokenizer)
-                elif passive_pairs:
-                    scene, reply, _parent_name = passive_pairs[step % len(passive_pairs)]
-                    tokens, weights = _encode_passive_parent_listening(scene, reply, tokenizer)
                 else:
-                    dialogue = overhearing_dialogues[step % len(overhearing_dialogues)]
-                    tokens, weights = _encode_overhearing_dialogue(dialogue, tokenizer)
-                loss = _compute_weighted_sleep_loss(
-                    model, ref_model, tokens, weights, args.kl_beta, device, amp_dtype
-                )
+                    if selected_verified and sub < 0.30:
+                        episode = selected_verified[step % len(selected_verified)]
+                        tokens, weights = _encode_verified_episode(episode, tokenizer)
+                    elif dopamine_self_pairs and sub < 0.52:
+                        scene_prompt, best_speech, reward_weight = dopamine_self_pairs[
+                            step % len(dopamine_self_pairs)
+                        ]
+                        tokens, weights = _encode_dopamine_self_speech(
+                            scene_prompt, best_speech, reward_weight, tokenizer
+                        )
+                    elif epistemic_replay.has_items() and sub < 0.70:
+                        scene_prompt, expects_abstain, truth = epistemic_replay.sample(rng)
+                        tokens, weights = _encode_world_epistemic_feedback(
+                            scene_prompt, expects_abstain, truth, tokenizer
+                        )
+                    elif overhearing_dialogues and sub < 0.90:
+                        dialogue = overhearing_dialogues[step % len(overhearing_dialogues)]
+                        tokens, weights = _encode_overhearing_dialogue(dialogue, tokenizer)
+                    elif passive_pairs:
+                        scene, reply, _parent_name = passive_pairs[step % len(passive_pairs)]
+                        tokens, weights = _encode_passive_parent_listening(scene, reply, tokenizer)
+                    else:
+                        dialogue = overhearing_dialogues[step % len(overhearing_dialogues)]
+                        tokens, weights = _encode_overhearing_dialogue(dialogue, tokenizer)
+                    loss = _compute_weighted_sleep_loss(
+                        model, ref_model, tokens, weights, args.kl_beta, device, amp_dtype
+                    )
             else:
                 if decision_train_items and rng.random() < 0.65:
                     item = rng.choice(decision_train_items)
@@ -1875,6 +1959,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             "cycle_understood": cycle_understood,
             "cycle_abstain_correct": cycle_abstain_correct,
             "dopamine_reinforced_count": len(dopamine_self_pairs),
+            "interact_dpo_pair_count": len(interact_dpo_pairs),
             "mean_dopamine": round(sum(cycle_dopamine_scores) / max(1, len(cycle_dopamine_scores)), 4),
             "max_dopamine": round(max(cycle_dopamine_scores), 4) if cycle_dopamine_scores else 0.0,
             "mean_novelty": round(sum(cycle_novelty_scores) / max(1, len(cycle_novelty_scores)), 4),
@@ -1960,6 +2045,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--grad-accum", type=int, default=8)
     parser.add_argument("--learning-rate", type=float, default=2e-5)
     parser.add_argument("--kl-beta", type=float, default=0.25)
+    parser.add_argument("--dpo-beta", type=float, default=0.20)
     parser.add_argument("--ema-tau", type=float, default=0.2)
     parser.add_argument("--max-drop", type=float, default=0.025)
     parser.add_argument("--seed", type=int, default=42)

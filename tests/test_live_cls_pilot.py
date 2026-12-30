@@ -8,10 +8,12 @@ from argparse import Namespace
 from pathlib import Path
 
 from scripts.run_live_cls_pilot import (
+    PARENT_IDIOLECTS,
     BalancedEpistemicReplay,
     HippocampalEpisodeBuffer,
     System1DopamineScorer,
     VerifiedEpisode,
+    _compute_interact_dpo_loss,
     _encode_verified_episode,
     _encode_world_epistemic_feedback,
     _pack_ambient_batch,
@@ -174,6 +176,34 @@ def test_packed_ambient_and_padded_anchor_batches() -> None:
     assert padded_weights == [[0.0, 1.0, 1.0], [0.0, 1.0, 0.0]]
 
 
+def test_interact_dpo_and_parent_idiolects() -> None:
+    import copy
+    import torch
+    from scripts.run_25m_pure_pilot import _build_scaled_arm
+
+    assert len(PARENT_IDIOLECTS) == 2
+    assert PARENT_IDIOLECTS[0]["ko"] != PARENT_IDIOLECTS[1]["ko"]
+    assert PARENT_IDIOLECTS[0]["en"] != PARENT_IDIOLECTS[1]["en"]
+
+    tokenizer = ProtectedByteSubwordTokenizer()
+    device = torch.device("cpu")
+    model, _ = _build_scaled_arm("slot_delta_3to1", tokenizer.vocab_size, 64, 4, device)
+    ref_model = copy.deepcopy(model)
+    loss = _compute_interact_dpo_loss(
+        model,
+        ref_model,
+        "<obs>x<speech>what is brerb?",
+        "What does brerb mean?",
+        "ok ok ok",
+        tokenizer,
+        0.20,
+        device,
+    )
+    assert torch.isfinite(loss)
+    loss.backward()
+    assert any(param.grad is not None for param in model.parameters())
+
+
 def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
     mini_heldout = tmp_path / "mini_heldout.jsonl"
     mini_heldout.write_text(
@@ -227,6 +257,7 @@ def test_tiny_smoke_end_to_end_two_parent_cycle(tmp_path: Path) -> None:
         grad_accum=2,
         learning_rate=1e-4,
         kl_beta=0.1,
+        dpo_beta=0.2,
         ema_tau=0.2,
         max_drop=0.05,
         seed=42,
