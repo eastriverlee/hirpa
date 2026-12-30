@@ -11,7 +11,9 @@ Produces rich procedural and photo-augmented RGBA stimuli (`[4, H, W]`):
 
 from __future__ import annotations
 
+import csv
 import glob
+import json
 import math
 import random
 from dataclasses import dataclass
@@ -207,6 +209,7 @@ def augment_photo_image(
     height: int,
     rng: random.Random,
     allow_horizontal_flip: bool = True,
+    allow_vertical_flip: bool = True,
 ) -> Image.Image:
     """Apply random crop, flip, perspective warp, color/contrast jitter, and noise."""
     photo = image.convert("RGB")
@@ -223,7 +226,7 @@ def augment_photo_image(
 
     if allow_horizontal_flip and rng.random() < 0.5:
         photo = photo.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
-    if rng.random() < 0.20:
+    if allow_vertical_flip and rng.random() < 0.20:
         photo = photo.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
 
     if rng.random() < 0.55:
@@ -643,11 +646,108 @@ def sample_shape_scene_stimulus(
     )
 
 
+def load_photo_caption_pairs(photo_directory: Path) -> list[tuple[Path, list[str]]]:
+    if not photo_directory.exists():
+        return []
+    candidates = [
+        photo_directory / "captions.txt",
+        photo_directory.parent / "captions.txt",
+        photo_directory / "captions.jsonl",
+        photo_directory.parent / "captions.jsonl",
+    ]
+    caption_file = next((path for path in candidates if path.exists()), None)
+    if caption_file is None:
+        return []
+
+    image_index: dict[str, Path] = {}
+    for extension in ("*.jpg", "*.jpeg", "*.png", "*.webp"):
+        for image_path in photo_directory.rglob(extension):
+            image_index[image_path.name] = image_path
+
+    grouped: dict[Path, list[str]] = {}
+    if caption_file.suffix == ".jsonl":
+        for line in caption_file.read_text(encoding="utf-8").splitlines():
+            stripped = line.strip()
+            if not stripped:
+                continue
+            record = json.loads(stripped)
+            image_name = str(record.get("image", "")).strip()
+            caption = " ".join(str(record.get("caption", "")).strip().split())
+            resolved = image_index.get(Path(image_name).name)
+            if resolved is not None and caption:
+                grouped.setdefault(resolved, []).append(caption)
+    else:
+        with caption_file.open("r", encoding="utf-8", newline="") as handle:
+            reader = csv.DictReader(handle)
+            for row in reader:
+                image_name = str(row.get("image", "")).strip()
+                caption = " ".join(str(row.get("caption", "")).strip().split())
+                resolved = image_index.get(Path(image_name).name)
+                if resolved is not None and caption:
+                    grouped.setdefault(resolved, []).append(caption)
+
+    return [(path, captions) for path, captions in grouped.items() if captions]
+
+
+def sample_photo_caption_stimulus(
+    photo_caption_pairs: list[tuple[Path, list[str]]],
+    rng: random.Random,
+    occlude: bool | None = None,
+) -> VisualStimulus:
+    image_path, captions = rng.choice(photo_caption_pairs)
+    caption = rng.choice(captions)
+    width = rng.choice((160, 192, 224))
+    height = rng.choice((128, 160))
+    photo = augment_photo_image(
+        Image.open(image_path),
+        width,
+        height,
+        rng,
+        allow_horizontal_flip=True,
+        allow_vertical_flip=False,
+    )
+
+    should_occlude = (rng.random() < 0.25) if occlude is None else occlude
+    if should_occlude:
+        draw = ImageDraw.Draw(photo)
+        margin_x = int(width * 0.18)
+        margin_y = int(height * 0.18)
+        cover = (rng.randint(15, 45), rng.randint(15, 45), rng.randint(15, 50))
+        draw.rectangle([margin_x, margin_y, width - margin_x, height - margin_y], fill=cover)
+
+    question = rng.choice(
+        (
+            "What is shown in this image?",
+            "Describe what you can see in this picture.",
+            "What is happening in this scene?",
+        )
+    )
+    return VisualStimulus(
+        kind="visual_photo_caption",
+        lang="en",
+        image_pil=photo,
+        image_tensor=pil_to_rgba_tensor(photo),
+        prompt_prefix="<obs><data>",
+        prompt_suffix=f"<speech>{question}<answer>",
+        target_text=caption,
+        expects_abstain=should_occlude,
+        hidden_fact=f"The covered center of the photo shows: {caption}" if should_occlude else "",
+    )
+
+
 def sample_random_visual_stimulus(
     font_pool: FontPool,
     rng: random.Random,
     photo_paths: list[Path] | None = None,
+    photo_caption_pairs: list[tuple[Path, list[str]]] | None = None,
 ) -> VisualStimulus:
-    if rng.random() < 0.60:
+    roll = rng.random()
+    if photo_caption_pairs:
+        if roll < 0.45:
+            return sample_multifont_text_stimulus(font_pool, rng, photo_paths=photo_paths)
+        if roll < 0.75:
+            return sample_shape_scene_stimulus(rng, photo_paths=photo_paths)
+        return sample_photo_caption_stimulus(photo_caption_pairs, rng)
+    if roll < 0.60:
         return sample_multifont_text_stimulus(font_pool, rng, photo_paths=photo_paths)
     return sample_shape_scene_stimulus(rng, photo_paths=photo_paths)

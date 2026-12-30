@@ -44,6 +44,7 @@ from src.torch_hirpa.cognitive_core.frontend import (
 from src.torch_hirpa.cognitive_core.thought_tasks import sample_rc_thought_train_example
 from src.torch_hirpa.cognitive_core.visual_stimuli import (
     FontPool,
+    load_photo_caption_pairs,
     sample_random_visual_stimulus,
 )
 
@@ -1460,9 +1461,16 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     font_pool = FontPool() if visual_mix > 0.0 else None
     photo_dir_str = str(getattr(args, "visual_photo_dir", "") or "")
     visual_photo_paths: list[Path] = []
+    visual_photo_caption_pairs: list[tuple[Path, list[str]]] = []
     if photo_dir_str and Path(photo_dir_str).exists():
+        photo_directory = Path(photo_dir_str)
         for ext in ("*.jpg", "*.jpeg", "*.png", "*.webp"):
-            visual_photo_paths.extend(Path(photo_dir_str).rglob(ext))
+            visual_photo_paths.extend(photo_directory.rglob(ext))
+        visual_photo_caption_pairs = load_photo_caption_pairs(photo_directory)
+        print(
+            f"[vision] photo_count={len(visual_photo_paths)} captioned_photo_count={len(visual_photo_caption_pairs)}",
+            flush=True,
+        )
 
     ref_model = copy.deepcopy(model).to(device)
     ref_model.eval()
@@ -1530,7 +1538,10 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                 step_roll = rng.random()
                 if visual_mix > 0.0 and font_pool is not None and step_roll < visual_mix:
                     stimulus = sample_random_visual_stimulus(
-                        font_pool, rng, photo_paths=visual_photo_paths or None
+                        font_pool,
+                        rng,
+                        photo_paths=visual_photo_paths or None,
+                        photo_caption_pairs=visual_photo_caption_pairs or None,
                     )
                     loss = _compute_visual_stimulus_loss(model, stimulus, tokenizer, device, amp_dtype)
                 elif step_roll < visual_mix + (1.0 - visual_mix) * 0.50:
@@ -1878,7 +1889,10 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             roll = rng.random()
             if visual_mix > 0.0 and font_pool is not None and roll < (visual_mix * 0.5):
                 stimulus = sample_random_visual_stimulus(
-                    font_pool, rng, photo_paths=visual_photo_paths or None
+                    font_pool,
+                    rng,
+                    photo_paths=visual_photo_paths or None,
+                    photo_caption_pairs=visual_photo_caption_pairs or None,
                 )
                 loss = _compute_visual_stimulus_loss(model, stimulus, tokenizer, device, amp_dtype)
             elif roll < 0.35 and (

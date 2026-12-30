@@ -8,12 +8,15 @@ from pathlib import Path
 import torch
 import torch.nn.functional as F
 
+from scripts.eval_visual_cortex import evaluate_visual_cortex
 from src.torch_hirpa.cognitive_core import ZeroTrustDualDoorHIRPA, local_probe_config
 from src.torch_hirpa.cognitive_core.frontend import ProtectedByteSubwordTokenizer, RoleTokenIDs
 from src.torch_hirpa.cognitive_core.visual_stimuli import (
     FontPool,
     augment_photo_image,
+    load_photo_caption_pairs,
     sample_multifont_text_stimulus,
+    sample_photo_caption_stimulus,
     sample_random_visual_stimulus,
     sample_shape_scene_stimulus,
 )
@@ -46,6 +49,51 @@ def test_multifont_warped_text_and_procedural_stimuli(tmp_path: Path) -> None:
     shape_occ = sample_shape_scene_stimulus(rng, lang="en", occlude=True)
     assert shape_clear.image_tensor.shape[0] == 4
     assert shape_occ.expects_abstain and shape_occ.hidden_fact
+
+    images_dir = tmp_path / "Images"
+    images_dir.mkdir()
+    clear_ko.image_pil.save(images_dir / "sample_001.jpg")
+    (tmp_path / "captions.txt").write_text(
+        "image,caption\nsample_001.jpg,A red dog walks beside a wooden fence.\n",
+        encoding="utf-8",
+    )
+    caption_pairs = load_photo_caption_pairs(tmp_path)
+    assert len(caption_pairs) == 1
+    photo_clear = sample_photo_caption_stimulus(caption_pairs, rng, occlude=False)
+    photo_occluded = sample_photo_caption_stimulus(caption_pairs, rng, occlude=True)
+    assert photo_clear.kind == "visual_photo_caption" and not photo_clear.expects_abstain
+    assert photo_occluded.expects_abstain and photo_occluded.hidden_fact
+
+
+def test_visual_cortex_eval_suite_smoke() -> None:
+    tokenizer = ProtectedByteSubwordTokenizer()
+    cfg = local_probe_config(
+        local_mixer="deltanet",
+        frontend="subword",
+        vocab_size=tokenizer.vocab_size,
+        model_dimension=64,
+        physical_layer_count=2,
+        repeat_passes=2,
+        full_attention_interval=2,
+    )
+    cfg.monotone_slot_decay = True
+    cfg.tie_embeddings = False
+    torch.manual_seed(3)
+    model = ZeroTrustDualDoorHIRPA(cfg, mixer_loop_count=2)
+    model.attach_visual_cortex()
+
+    report = evaluate_visual_cortex(
+        model,
+        tokenizer,
+        torch.device("cpu"),
+        text_sample_count=4,
+        shape_sample_count=4,
+        seed=17,
+        max_decode_bytes=8,
+    )
+    assert report["total_stimuli"] == 8
+    assert 0.0 <= report["occlusion_abstain_auroc"] <= 1.0
+    assert len(report["samples"]) == 8
 
 
 def test_visual_cortex_attach_preserves_text_and_trains_multimodal() -> None:

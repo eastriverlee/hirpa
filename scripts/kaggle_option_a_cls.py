@@ -153,7 +153,12 @@ def main() -> None:
     if enable_vision:
         cmd.extend(["--enable-vision", "--visual-mix", os.environ.get("VISUAL_MIX", "0.15")])
         photo_dir = os.environ.get("VISUAL_PHOTO_DIR", "")
+        if not photo_dir:
+            captions_file = _find_input_file("captions.txt")
+            if captions_file is not None:
+                photo_dir = str(captions_file.parent)
         if photo_dir:
+            print(f"VISUAL_PHOTO_DIR={photo_dir}", flush=True)
             cmd.extend(["--visual-photo-dir", photo_dir])
     subprocess.run(cmd, cwd=str(repo_dir), env=env, check=True)
     print("=== [4/4] KAGGLE_OPTION_A_V2_DONE ===", flush=True)
