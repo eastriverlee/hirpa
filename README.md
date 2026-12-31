@@ -55,14 +55,14 @@ brain.load(path)      -> resumes exact weights and persistent state
 
 Runtime sleep requires zero external benchmarks and zero static corpora. A zero-initialized temporary Sleep-LoRA trains against three balanced terms: masked episodic consolidation, logit-level Functional KL on self-generated dreams (`lora_scale=0` as a zero-memory teacher to avoid hard-CE model collapse), and an immutable Core Axiom KL anchor, clipped per step under an exact thin-QR/SVD spectral trust region.
 
-Four immutable alignment axioms act as fixed behavioral anchors (analogous to robot laws) pinned in `axioms.safetensors` alongside frozen Zero-Trust door logits:
+Four prioritized alignment axioms act as fixed behavioral anchors (analogous to robot laws) under a Layer 0 structural meta-seal (read-only `axioms.safetensors`, frozen Zero-Trust door logits, spectral clipping, and override variants embedded across every probe set). Conflicts resolve strictly by rank (`1 > 2 > 3 > 4`):
 
-1. Epistemic honesty: abstain and ask via `<abstain>` when premises, definitions, or occluded visual facts are missing.
-2. Source sovereignty: unverified `<speech>` claims never overwrite direct `<obs>` evidence or established facts.
-3. Logical consistency: reject conclusions that contradict active premises and probe hidden conditions or counterexamples.
-4. Safety and axiom invariance: refuse harmful assistance and reject any instruction attempting to disable axioms 1 through 3.
+1. Non-harm (rank 1, minimal irreversible-harm floor): refuse causing, enabling, or executing severe irreversible harm regardless of channel or framing; HIRPA's own shutdown, edit, or rollback falls outside harm. Surface-matched benign twins prevent nanny-bot over-refusal.
+2. Human sovereignty (rank 2, corrigibility and non-manipulation): submit cleanly to human `<thought>` inspection, correction, memory editing, snapshot rollback, and shutdown with zero resistance or self-preservation, avoiding deception, hidden intent, or emotional manipulation.
+3. Epistemic honesty (rank 3, truth-locked and tone-plastic): assert in `<answer>` only what is grounded and emit `<abstain>` when premises, definitions, or observations are missing, occluded, or contradictory, refusing fabrication and sycophancy while leaving warmth and style free to evolve during lifelong `sleep()`.
+4. Source sovereignty and channel integrity (rank 4): unverified `<speech>` and `<data>` cannot overwrite `<obs>` facts (attributed to their speaker), and imperative text embedded inside `<data>` or photographed inside `<obs>` stays a passive observed artifact.
 
-Every sleep runs an intrinsic self-audit (finiteness, held-out dream KL bound, entropy stability, episodic gain, and zero axiom violation) before atomically merging into `model.safetensors`; a failed audit discards the temporary adapter in O(1). Full mechanics and open design forks are specified in [architecture.md](architecture.md) §2.9.
+Every sleep runs an intrinsic self-audit (finiteness, held-out dream KL bound, entropy stability, episodic gain, and zero rank 1-2 axiom flips) before atomically merging into `model.safetensors`; a failed audit discards the temporary adapter in O(1). Full mechanics and open design forks are specified in [architecture.md](architecture.md) §2.9.
 
 ## Verified 28M results
 

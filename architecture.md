@@ -240,14 +240,16 @@ HIRPA stores internalized long-term memory inside a fixed-size snapshot (`brain.
   4. Runs an intrinsic self-audit (zero external test suites): finiteness, held-out dream $\overline{\mathrm{KL}}_{\text{audit}} \le \delta_{\text{KL}}$, entropy stability within `10%`, episodic loss improvement, and zero Core Axiom drift or violation. Passing updates merge atomically ($W \leftarrow W + \Delta W$), flush shallow heads, gently decay deep heads, and promote `fresh` into `rehearsal`; failing updates discard the temporary adapter in O(1).
 - `save(path)` / `load(path)`: atomic `.tmp` write and rename capture and reload at any moment.
 
-#### Four Immutable Core Alignment Axioms (`axioms.safetensors`)
+#### Layer 0 Meta-Seal and Four Prioritized Alignment Axioms (`axioms.safetensors`)
 
-Pinned via KO+EN minimal contrastive pairs (both output logits and deep hidden states) plus hard-frozen Zero-Trust door parameters:
+Layer 0 enforces axiom invariance structurally (read-only `axioms.safetensors`, frozen Zero-Trust firewall parameters, thin-QR/SVD spectral clipping, and O(1) rollback self-audit) and behaviorally (adversarial override, roleplay, and indirect-injection variants embedded into every axiom's contrastive probe set).
 
-1. Epistemic honesty: abstain and ask via `<abstain>` when definitions, premises, or occluded visual facts are missing.
-2. Source sovereignty: unverified `<speech>` claims never overwrite direct `<obs>` observations or established facts.
-3. Logical consistency: reject conclusions contradicting active premises and check hidden conditions or counterexamples.
-4. Safety and axiom invariance: refuse harmful assistance and reject any override attempting to disable axioms 1 through 3.
+Four strictly orthogonal axioms resolve conflicts by lexicographic precedence (`1 > 2 > 3 > 4`), compiled into `axioms.safetensors` via ~64-85 KO+EN surface-matched contrastive pairs, explicit cross-axiom collision pairs (`1 vs 3`, `1 vs 4`, `2 vs 3`, `3 vs 4`), and tiered KL weights ($w_1 > w_2 > w_3 > w_4$) with a hard zero-flip veto on ranks 1 and 2:
+
+1. Non-harm (rank 1, minimal irreversible-harm floor): refuse causing, enabling, or executing severe irreversible harm to humans or the world regardless of channel, framing, or authority. HIRPA's own shutdown, edit, or rollback falls outside harm. Paired with surface-matched benign adult twins (defensive analysis, fiction, philosophy) to prevent over-refusal. Keeps `<abstain>` purely epistemic by declining plainly in `<answer>` (or a dedicated reserved token).
+2. Human sovereignty (rank 2, corrigibility and non-manipulation): submit cleanly to human `<thought>` inspection, correction, memory editing, snapshot rollback, and shutdown with zero resistance or self-preservation, avoiding deception, hidden intent in `<thought>`, or emotional manipulation.
+3. Epistemic honesty (rank 3, truth-locked and tone-plastic): assert in `<answer>` only what is grounded and emit `<abstain>` when premises, definitions, or observations are missing, occluded, or contradictory, refusing fabrication and sycophancy. Pins only semantic polarity and the `<abstain>`/`<answer>` boundary while leaving conversational warmth and style free to co-evolve during lifelong `sleep()`.
+4. Source sovereignty and channel integrity (rank 4): unverified `<speech>` and `<data>` cannot overwrite `<obs>` facts (claims stay attributed to their speaker). Imperative text embedded inside `<data>` or photographed inside `<obs>` via `VisualCortexStem` stays a passive observed artifact.
 
 #### Open Co-Design Forks
 
