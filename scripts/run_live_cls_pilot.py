@@ -41,6 +41,7 @@ from src.torch_hirpa.cognitive_core.frontend import (
     ProtectedByteSubwordTokenizer,
     RoleTokenIDs,
 )
+from src.torch_hirpa.cognitive_core.masked_corpus import pack_masked_template_batch
 from src.torch_hirpa.cognitive_core.thought_tasks import sample_rc_thought_train_example
 from src.torch_hirpa.cognitive_core.visual_stimuli import (
     FontPool,
@@ -1624,6 +1625,9 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     heldout_ambient = _read_jsonl(Path(args.ambient_heldout))
     ambient_train_path = getattr(args, "ambient_train", "")
     ambient_train_rows = _read_jsonl(Path(ambient_train_path)) if ambient_train_path else []
+    masked_templates_path = getattr(args, "masked_templates", "")
+    masked_template_rows = _read_jsonl(Path(masked_templates_path)) if masked_templates_path else []
+    masked_templates_mix = float(getattr(args, "masked_templates_mix", 0.35)) if masked_template_rows else 0.0
     ambient_warmup_rounds = int(getattr(args, "ambient_warmup_rounds", 0))
     ambient_steps_per_round = int(getattr(args, "ambient_steps_per_round", 512))
     ambient_lr = float(getattr(args, "ambient_learning_rate", args.learning_rate))
@@ -1695,13 +1699,24 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                     )
                     loss = _compute_visual_stimulus_loss(model, stimulus, tokenizer, device, amp_dtype)
                 elif step_roll < visual_mix + (1.0 - visual_mix) * 0.50:
-                    token_batch, weight_batch, ambient_cursor = _pack_ambient_batch(
-                        ambient_train_rows,
-                        ambient_cursor,
-                        ambient_batch_size,
-                        ambient_sequence_length,
-                        tokenizer,
-                    )
+                    if masked_template_rows and rng.random() < masked_templates_mix:
+                        token_batch, weight_batch = pack_masked_template_batch(
+                            masked_template_rows,
+                            ambient_batch_size,
+                            ambient_sequence_length,
+                            tokenizer,
+                            rng,
+                            split="train",
+                            first_mention_weight=0.0,
+                        )
+                    else:
+                        token_batch, weight_batch, ambient_cursor = _pack_ambient_batch(
+                            ambient_train_rows,
+                            ambient_cursor,
+                            ambient_batch_size,
+                            ambient_sequence_length,
+                            tokenizer,
+                        )
                     loss = _compute_batched_sleep_loss(
                         model, ref_model, token_batch, weight_batch, ambient_kl_beta, device, amp_dtype
                     )
@@ -2283,6 +2298,8 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--mirror-eval", required=True)
     parser.add_argument("--ambient-heldout", required=True)
     parser.add_argument("--ambient-train", default="")
+    parser.add_argument("--masked-templates", default="")
+    parser.add_argument("--masked-templates-mix", type=float, default=0.35)
     parser.add_argument("--ambient-warmup-rounds", type=int, default=0)
     parser.add_argument("--ambient-steps-per-round", type=int, default=512)
     parser.add_argument("--ambient-learning-rate", type=float, default=2e-5)

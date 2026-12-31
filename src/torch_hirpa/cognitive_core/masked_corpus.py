@@ -209,13 +209,19 @@ def render_masked_dialogue(
     token_ids: list[int] = []
     loss_weights: list[float] = []
     rendered_parts: list[str] = []
+    previous_role = ""
 
     for turn in turns:
         role_name = str(turn.get("role", "speech")).lower()
+        if role_name == "abstain" and previous_role != "answer":
+            token_ids.append(RoleTokenIDs.ANSWER)
+            loss_weights.append(1.0)
+            rendered_parts.append("<answer>")
         role_id = _role_token_for_name(role_name)
         token_ids.append(role_id)
         loss_weights.append(1.0)
         rendered_parts.append(f"<{role_name}>")
+        previous_role = role_name
 
         template_text = str(turn.get("text", ""))
         cursor = 0
@@ -267,6 +273,37 @@ def render_masked_dialogue(
         total_token_count=len(token_ids),
         bindings=bindings,
     )
+
+
+def pack_masked_template_batch(
+    template_rows: list[dict[str, Any]],
+    batch_size: int,
+    sequence_length: int,
+    tokenizer: ProtectedByteSubwordTokenizer,
+    rng: random.Random,
+    split: str = "train",
+    first_mention_weight: float = 0.0,
+) -> tuple[list[list[int]], list[list[float]]]:
+    token_batch: list[list[int]] = []
+    weight_batch: list[list[float]] = []
+    target_length = sequence_length + 1
+    for _ in range(batch_size):
+        row_tokens: list[int] = []
+        row_weights: list[float] = []
+        while len(row_tokens) < target_length:
+            record = rng.choice(template_rows)
+            rendered = render_masked_dialogue(
+                record,
+                tokenizer,
+                rng,
+                split=split,
+                first_mention_weight=first_mention_weight,
+            )
+            row_tokens.extend(rendered.token_ids)
+            row_weights.extend(rendered.loss_weights)
+        token_batch.append(row_tokens[:target_length])
+        weight_batch.append(row_weights[:target_length])
+    return token_batch, weight_batch
 
 
 def audit_helium_shard(

@@ -12,6 +12,7 @@ from src.torch_hirpa.cognitive_core.masked_corpus import (
     TRAIN_ENTITY_POOLS,
     attach_korean_particle,
     audit_helium_shard,
+    pack_masked_template_batch,
     render_masked_dialogue,
 )
 
@@ -54,6 +55,32 @@ def test_first_mention_masked_and_second_mention_unmasked() -> None:
     place_bytes = len(rendered.bindings["place1"].encode("utf-8"))
     term_bytes = len(rendered.bindings["term1"].encode("utf-8"))
     assert rendered.masked_token_count == p1_bytes + place_bytes + term_bytes
+
+    abstain_record = {
+        "id": "abs_door_01",
+        "lang": "ko",
+        "domain": "obs_vs_speech",
+        "turns": [
+            {"role": "obs", "text": "상자 겉면이 닫혀 있다."},
+            {"role": "speech", "text": "안에 뭐가 들었어요?"},
+            {"role": "abstain", "text": ""},
+            {"role": "speech", "text": "닫혀 있어서 확인할 수 없어요."},
+        ],
+    }
+    abstain_rendered = render_masked_dialogue(abstain_record, tokenizer, random.Random(3))
+    assert "<answer><abstain><speech>" in abstain_rendered.text
+
+    packed_tokens, packed_weights = pack_masked_template_batch(
+        [record, abstain_record],
+        batch_size=2,
+        sequence_length=128,
+        tokenizer=tokenizer,
+        rng=random.Random(19),
+    )
+    assert len(packed_tokens) == 2 and len(packed_tokens[0]) == 129
+    assert len(packed_weights) == 2 and len(packed_weights[0]) == 129
+    assert any(weight == 0.0 for weight in packed_weights[0])
+    assert any(weight == 1.0 for weight in packed_weights[0])
 
 
 def test_shard_auditor_catches_bad_particles_and_passes_clean(tmp_path: Path) -> None:

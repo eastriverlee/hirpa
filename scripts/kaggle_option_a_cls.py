@@ -156,6 +156,9 @@ def main() -> None:
     pw_train_file = _find_input_file("proofwriter_nb_xl_fwd_train.jsonl")
     if pw_train_file is not None:
         cmd.extend(["--pw-train", str(pw_train_file)])
+    masked_templates_file = _find_input_file("helium_v2_train_templates.jsonl")
+    if masked_templates_file is not None:
+        cmd.extend(["--masked-templates", str(masked_templates_file)])
     if enable_vision:
         cmd.extend(["--enable-vision", "--visual-mix", os.environ.get("VISUAL_MIX", "0.18")])
         photo_dir = os.environ.get("VISUAL_PHOTO_DIR", "")
