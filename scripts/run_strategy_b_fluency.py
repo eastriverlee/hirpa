@@ -1,0 +1,532 @@
+"""Strategy B: 3-pillar anti-memorization bilingual fluency + visual grounding trainer."""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import math
+import random
+import time
+from pathlib import Path
+from typing import Any, Iterator
+
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from safetensors.torch import load_file, save_file
+
+from scripts.eval_visual_cortex import evaluate_visual_cortex
+from scripts.run_live_cls_pilot import (
+    _build_grad_scaler,
+    _build_pilot_optimizer,
+    _compute_batched_sleep_loss,
+    _pack_ambient_batch,
+    _pad_weighted_batch,
+    _read_jsonl,
+    _resolve_amp_dtype,
+    _run_grad_step,
+    _sample_anchor_example,
+    evaluate_ambient_heldout_bpb,
+    evaluate_frozen_canaries,
+)
+from scripts.run_25m_pure_pilot import _build_scaled_arm
+from src.torch_hirpa.cognitive_core.checkpoint import save_cognitive_checkpoint
+from scripts.eval_decision_suite import load_decision_jsonl
+from src.torch_hirpa.cognitive_core.frontend import ProtectedByteSubwordTokenizer
+from src.torch_hirpa.cognitive_core.masked_corpus import pack_masked_template_batch
+from src.torch_hirpa.cognitive_core.visual_losses import compute_paired_visual_loss
+from src.torch_hirpa.cognitive_core.visual_stimuli import (
+    FontPool,
+    load_photo_caption_pairs,
+    sample_random_visual_stimulus,
+)
+
+
+def _iter_hf_text_stream(dataset_id: str, config_name: str, text_field: str) -> Iterator[str]:
+    from datasets import load_dataset
+
+    while True:
+        kwargs: dict[str, Any] = {"split": "train", "streaming": True}
+        if config_name:
+            kwargs["name"] = config_name
+        stream = load_dataset(dataset_id, **kwargs)
+        for row in stream:
+            text = str(row.get(text_field, "")).strip()
+            if len(text) >= 80:
+                yield text
+
+
+class BilingualStreamPacker:
+    def __init__(
+        self,
+        ko_dataset: str,
+        ko_config: str,
+        en_dataset: str,
+        en_config: str,
+        tokenizer: ProtectedByteSubwordTokenizer,
+    ) -> None:
+        self.tokenizer = tokenizer
+        self.ko_iterator = _iter_hf_text_stream(ko_dataset, ko_config, "text")
+        self.en_iterator = _iter_hf_text_stream(en_dataset, en_config, "text")
+        self.buffer: list[int] = []
+        self.next_is_korean = True
+
+    def next_batch(self, batch_size: int, sequence_length: int) -> tuple[list[list[int]], list[list[float]]]:
+        target_length = sequence_length + 1
+        token_batch: list[list[int]] = []
+        weight_batch: list[list[float]] = []
+        for _ in range(batch_size):
+            while len(self.buffer) < target_length:
+                iterator = self.ko_iterator if self.next_is_korean else self.en_iterator
+                self.next_is_korean = not self.next_is_korean
+                raw_text = next(iterator).replace("<", " ").replace(">", " ")
+                encoded = self.tokenizer.encode(f"<data>{raw_text}<EOS>")
+                self.buffer.extend(encoded)
+            chunk = self.buffer[:target_length]
+            del self.buffer[:sequence_length]
+            token_batch.append(chunk)
+            weight_batch.append([1.0] * len(chunk))
+        return token_batch, weight_batch
+
+
+def _compute_cosine_learning_rate(
+    step_index: int,
+    total_steps: int,
+    warmup_steps: int,
+    peak_learning_rate: float,
+    min_learning_rate: float,
+) -> float:
+    if step_index < warmup_steps:
+        return peak_learning_rate * float(step_index + 1) / float(max(1, warmup_steps))
+    progress = float(step_index - warmup_steps) / float(max(1, total_steps - warmup_steps))
+    cosine = 0.5 * (1.0 + math.cos(math.pi * min(1.0, max(0.0, progress))))
+    return min_learning_rate + (peak_learning_rate - min_learning_rate) * cosine
+
+
+def _update_optimizer_learning_rate(
+    optimizer: torch.optim.Optimizer,
+    base_learning_rate: float,
+    group_multipliers: list[float],
+) -> None:
+    for group, multiplier in zip(optimizer.param_groups, group_multipliers):
+        group["lr"] = base_learning_rate * multiplier
+
+
+def _compute_lm_loss(
+    model: nn.Module,
+    token_batch: list[list[int]],
+    weight_batch: list[list[float]],
+    device: torch.device,
+    amp_dtype: torch.dtype,
+) -> torch.Tensor:
+    use_amp = device.type == "cuda" and amp_dtype in (torch.bfloat16, torch.float16)
+    batch_tensor = torch.tensor(token_batch, dtype=torch.long, device=device)
+    weights = torch.tensor(weight_batch, dtype=torch.float32, device=device)[:, 1:]
+    inputs = batch_tensor[:, :-1]
+    targets = batch_tensor[:, 1:]
+    with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=use_amp):
+        logits = model(inputs).float()
+    per_token = F.cross_entropy(
+        logits.reshape(-1, logits.size(-1)),
+        targets.reshape(-1),
+        reduction="none",
+    ).reshape_as(targets)
+    return (per_token * weights).sum() / weights.sum().clamp_min(1.0)
+
+
+def _load_visual_phrases(phrases_path: str) -> dict[str, list[str]] | None:
+    if not phrases_path or not Path(phrases_path).exists():
+        return None
+    loaded = json.loads(Path(phrases_path).read_text(encoding="utf-8"))
+    if not isinstance(loaded, dict):
+        return None
+    return {
+        key: [str(item) for item in value]
+        for key, value in loaded.items()
+        if isinstance(value, list) and value
+    }
+
+
+def _load_masked_sources(masked_paths_csv: str) -> list[list[dict[str, Any]]]:
+    sources: list[list[dict[str, Any]]] = []
+    for raw_path in masked_paths_csv.split(","):
+        cleaned = raw_path.strip()
+        if cleaned and Path(cleaned).exists():
+            rows = _read_jsonl(Path(cleaned))
+            if rows:
+                sources.append(rows)
+    return sources
+
+
+def _save_run_checkpoint(
+    model: nn.Module,
+    exit_gate: nn.Linear,
+    directory: Path,
+    metadata: dict[str, Any],
+) -> None:
+    save_cognitive_checkpoint(model, directory, metadata=metadata)
+    save_file(
+        {"weight": exit_gate.weight.detach().cpu(), "bias": exit_gate.bias.detach().cpu()},
+        str(directory / "exit_gate.safetensors"),
+    )
+
+
+def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
+    torch.manual_seed(args.seed)
+    rng = random.Random(args.seed)
+    device = torch.device(args.device)
+    amp_dtype = _resolve_amp_dtype(device, args.amp_dtype)
+    use_grad_scaler = device.type == "cuda" and amp_dtype == torch.float16
+    output_directory = Path(args.output_dir)
+    output_directory.mkdir(parents=True, exist_ok=True)
+
+    tokenizer = ProtectedByteSubwordTokenizer()
+    dimension = 128 if args.tiny_smoke else args.dimension
+    layers = 4 if args.tiny_smoke else args.hirpa_layers
+    model, kind = _build_scaled_arm("slot_delta_3to1", tokenizer.vocab_size, dimension, layers, device)
+    exit_gate = nn.Linear(dimension, 1).to(device)
+
+    if args.init_checkpoint_dir and not args.tiny_smoke:
+        init_directory = Path(args.init_checkpoint_dir)
+        state_dict = load_file(str(init_directory / "model.safetensors"), device=str(device))
+        has_visual = any(key.startswith("visual_cortex.") for key in state_dict)
+        if has_visual or args.enable_vision:
+            model.attach_visual_cortex()
+        model.load_state_dict(state_dict, strict=not (args.enable_vision and not has_visual))
+        gate_path = init_directory / "exit_gate.safetensors"
+        if gate_path.exists():
+            gate_state = load_file(str(gate_path), device=str(device))
+            exit_gate.weight.data.copy_(gate_state["weight"])
+            exit_gate.bias.data.copy_(gate_state["bias"])
+    else:
+        if args.enable_vision:
+            model.attach_visual_cortex()
+        nn.init.zeros_(exit_gate.weight)
+        nn.init.constant_(exit_gate.bias, -1.1)
+
+    reference_model = copy.deepcopy(model).to(device)
+    reference_model.eval()
+    for parameter in reference_model.parameters():
+        parameter.requires_grad_(False)
+
+    heldout_ambient = _read_jsonl(Path(args.ambient_heldout)) if args.ambient_heldout else []
+    dialogue_rows = _read_jsonl(Path(args.dialogue_train)) if args.dialogue_train else []
+    masked_sources = _load_masked_sources(args.masked_sources)
+    decision_train = load_decision_jsonl(Path(args.decision_train)) if args.decision_train else []
+    proofwriter_train = load_decision_jsonl(Path(args.pw_train)) if args.pw_train else []
+    empty_train = load_decision_jsonl(Path(args.empty_train)) if args.empty_train else []
+    decision_ood = load_decision_jsonl(Path(args.decision_ood)) if args.decision_ood else []
+    empty_ood = load_decision_jsonl(Path(args.empty_ood)) if args.empty_ood else []
+    proofwriter_eval = load_decision_jsonl(Path(args.pw_eval))[: args.pw_eval_limit] if args.pw_eval else []
+    if args.tiny_smoke:
+        heldout_ambient = heldout_ambient[:4]
+        decision_ood = decision_ood[:4]
+        empty_ood = empty_ood[:4]
+        proofwriter_eval = proofwriter_eval[:4]
+
+    stream_packer: BilingualStreamPacker | None = None
+    if args.enable_hf_stream and not args.tiny_smoke:
+        stream_packer = BilingualStreamPacker(
+            args.ko_stream_dataset,
+            args.ko_stream_config,
+            args.en_stream_dataset,
+            args.en_stream_config,
+            tokenizer,
+        )
+
+    visual_mix = args.visual_mix if args.enable_vision else 0.0
+    font_pool = FontPool() if visual_mix > 0.0 else None
+    visual_phrases = _load_visual_phrases(args.visual_phrases_json)
+    visual_photo_paths: list[Path] = []
+    visual_photo_caption_pairs: list[tuple[Path, list[str]]] = []
+    if args.visual_photo_dir and Path(args.visual_photo_dir).exists():
+        photo_directory = Path(args.visual_photo_dir)
+        for pattern in ("*.jpg", "*.jpeg", "*.png", "*.webp"):
+            visual_photo_paths.extend(photo_directory.rglob(pattern))
+        visual_photo_caption_pairs = load_photo_caption_pairs(photo_directory)
+
+    optimizer = _build_pilot_optimizer(
+        model, kind, args.learning_rate, visual_lr_multiplier=args.visual_lr_multiplier
+    )
+    group_multipliers = [group["lr"] / max(1e-12, args.learning_rate) for group in optimizer.param_groups]
+    scaler = _build_grad_scaler(use_grad_scaler)
+
+    bytes_per_language_step = args.batch_size * args.sequence_length
+    total_micro_steps = (
+        args.bench_steps
+        if args.bench_steps > 0
+        else max(1, int(args.target_megabytes * 1024 * 1024 / max(1, bytes_per_language_step)))
+    )
+    warmup_steps = min(args.warmup_steps, max(1, total_micro_steps // 10))
+    max_anchor_tokens = args.batch_size * args.sequence_length
+
+    baseline_bpb = (
+        evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device, amp_dtype)
+        if heldout_ambient
+        else 0.0
+    )
+    baseline_canary = (
+        evaluate_frozen_canaries(
+            model,
+            exit_gate,
+            tokenizer,
+            decision_ood,
+            empty_ood,
+            proofwriter_eval,
+            1 if args.tiny_smoke else args.max_passes,
+            args.rc_eval_count,
+            device,
+            args.tiny_smoke,
+        )
+        if decision_ood
+        else {}
+    )
+    print(
+        f"[strategy-b start] device={device} amp={amp_dtype} target_steps={total_micro_steps} "
+        f"baseline_bpb={baseline_bpb:.4f} baseline_canary={baseline_canary} "
+        f"masked_sources={[len(source) for source in masked_sources]} stream={stream_packer is not None}",
+        flush=True,
+    )
+
+    model.train()
+    optimizer.zero_grad(set_to_none=True)
+    dialogue_cursor = 0
+    accum_count = 0
+    bytes_seen = 0
+    running_loss = 0.0
+    best_bpb = baseline_bpb if baseline_bpb > 0.0 else float("inf")
+    eval_history: list[dict[str, Any]] = []
+    start_time = time.perf_counter()
+
+    for step in range(total_micro_steps):
+        current_learning_rate = _compute_cosine_learning_rate(
+            step, total_micro_steps, warmup_steps, args.learning_rate, args.min_learning_rate
+        )
+        _update_optimizer_learning_rate(optimizer, current_learning_rate, group_multipliers)
+
+        roll = rng.random()
+        if visual_mix > 0.0 and font_pool is not None and roll < visual_mix:
+            stimulus = sample_random_visual_stimulus(
+                font_pool,
+                rng,
+                photo_paths=visual_photo_paths or None,
+                photo_caption_pairs=visual_photo_caption_pairs or None,
+                extra_phrases_by_language=visual_phrases,
+            )
+            loss, _visual_metrics = compute_paired_visual_loss(
+                model, stimulus, tokenizer, device, amp_dtype=amp_dtype
+            )
+        elif roll < visual_mix + args.anchor_mix:
+            anchor_sequences: list[list[int]] = []
+            anchor_weights: list[list[float]] = []
+            max_length = 0
+            for _ in range(args.batch_size):
+                example = _sample_anchor_example(
+                    decision_train, proofwriter_train, empty_train, rng, tokenizer
+                )
+                sequence = list(example.prompt_ids) + list(example.target_ids)
+                candidate_length = max(max_length, len(sequence))
+                if anchor_sequences and (len(anchor_sequences) + 1) * candidate_length > max_anchor_tokens:
+                    break
+                anchor_sequences.append(sequence)
+                anchor_weights.append(
+                    [0.0] * len(example.prompt_ids) + [1.0] * len(example.target_ids)
+                )
+                max_length = candidate_length
+            token_batch, weight_batch = _pad_weighted_batch(anchor_sequences, anchor_weights)
+            loss = _compute_batched_sleep_loss(
+                model,
+                reference_model,
+                token_batch,
+                weight_batch,
+                args.anchor_kl_beta,
+                device,
+                amp_dtype,
+            )
+            bytes_seen += sum(len(row) for row in token_batch)
+        else:
+            language_roll = rng.random()
+            if masked_sources and (language_roll < args.masked_share or (stream_packer is None and not dialogue_rows)):
+                chosen_source = rng.choice(masked_sources)
+                token_batch, weight_batch = pack_masked_template_batch(
+                    chosen_source,
+                    args.batch_size,
+                    args.sequence_length,
+                    tokenizer,
+                    rng,
+                )
+            elif stream_packer is not None and (not dialogue_rows or language_roll >= args.masked_share + 0.15):
+                token_batch, weight_batch = stream_packer.next_batch(
+                    args.batch_size, args.sequence_length
+                )
+            elif dialogue_rows:
+                token_batch, weight_batch, dialogue_cursor = _pack_ambient_batch(
+                    dialogue_rows,
+                    dialogue_cursor,
+                    args.batch_size,
+                    args.sequence_length,
+                    tokenizer,
+                )
+            else:
+                example = _sample_anchor_example(
+                    decision_train, proofwriter_train, empty_train, rng, tokenizer
+                )
+                sequence = list(example.prompt_ids) + list(example.target_ids)
+                weights = [0.0] * len(example.prompt_ids) + [1.0] * len(example.target_ids)
+                token_batch, weight_batch = _pad_weighted_batch([sequence], [weights])
+            loss = _compute_lm_loss(model, token_batch, weight_batch, device, amp_dtype)
+            bytes_seen += sum(len(row) for row in token_batch)
+
+        running_loss += float(loss.item())
+        accum_count = _run_grad_step(
+            loss,
+            model,
+            optimizer,
+            scaler,
+            args.grad_accum,
+            accum_count,
+            step == total_micro_steps - 1,
+        )
+
+        is_eval_step = (
+            args.eval_every > 0
+            and ((step + 1) % args.eval_every == 0 or step == total_micro_steps - 1)
+            and args.bench_steps == 0
+        )
+        if is_eval_step:
+            elapsed = time.perf_counter() - start_time
+            megabytes_seen = bytes_seen / (1024.0 * 1024.0)
+            current_bpb = (
+                evaluate_ambient_heldout_bpb(model, tokenizer, heldout_ambient, device, amp_dtype)
+                if heldout_ambient
+                else 0.0
+            )
+            current_canary = (
+                evaluate_frozen_canaries(
+                    model,
+                    exit_gate,
+                    tokenizer,
+                    decision_ood,
+                    empty_ood,
+                    proofwriter_eval,
+                    1 if args.tiny_smoke else args.max_passes,
+                    args.rc_eval_count,
+                    device,
+                    args.tiny_smoke,
+                )
+                if decision_ood
+                else {}
+            )
+            visual_summary: dict[str, Any] = {}
+            if args.enable_vision:
+                visual_report = evaluate_visual_cortex(
+                    model,
+                    tokenizer,
+                    device,
+                    text_sample_count=8 if args.tiny_smoke else 24,
+                    shape_sample_count=8 if args.tiny_smoke else 24,
+                    seed=args.seed + step,
+                    max_decode_bytes=12,
+                    decode_limit=4,
+                )
+                visual_summary = {
+                    "sighted_bpb": visual_report["sighted_bpb"],
+                    "blind_vs_sighted_bpb_gain": visual_report["blind_vs_sighted_bpb_gain"],
+                    "occlusion_abstain_auroc": visual_report["occlusion_abstain_auroc"],
+                }
+            record = {
+                "step": step + 1,
+                "elapsed_sec": round(elapsed, 1),
+                "megabytes_seen": round(megabytes_seen, 2),
+                "mean_loss": round(running_loss / max(1, step + 1), 4),
+                "learning_rate": current_learning_rate,
+                "ambient_heldout_bpb": round(current_bpb, 4),
+                "canary": current_canary,
+                "visual": visual_summary,
+            }
+            eval_history.append(record)
+            print(f"[eval step={step + 1}] {json.dumps(record, ensure_ascii=False)}", flush=True)
+            _save_run_checkpoint(model, exit_gate, output_directory / "latest", metadata=record)
+            if current_bpb > 0.0 and current_bpb < best_bpb:
+                best_bpb = current_bpb
+                _save_run_checkpoint(model, exit_gate, output_directory / "best_fluency", metadata=record)
+            model.train()
+
+    total_elapsed = time.perf_counter() - start_time
+    bytes_per_second = bytes_seen / max(1e-6, total_elapsed)
+    hours_per_gigabyte = (1024.0 * 1024.0 * 1024.0) / max(1.0, bytes_per_second) / 3600.0
+    peak_vram_gb = (
+        torch.cuda.max_memory_allocated(device) / (1024.0**3) if device.type == "cuda" else 0.0
+    )
+    summary = {
+        "total_steps": total_micro_steps,
+        "total_elapsed_sec": round(total_elapsed, 2),
+        "megabytes_seen": round(bytes_seen / (1024.0 * 1024.0), 3),
+        "bytes_per_second": round(bytes_per_second, 1),
+        "estimated_hours_per_gb": round(hours_per_gigabyte, 2),
+        "peak_vram_gb": round(peak_vram_gb, 3),
+        "baseline_bpb": round(baseline_bpb, 4),
+        "best_bpb": round(best_bpb, 4) if best_bpb < float("inf") else 0.0,
+        "eval_history": eval_history,
+    }
+    (output_directory / "strategy_b_summary.json").write_text(
+        json.dumps(summary, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+    print(f"[strategy-b done] {json.dumps({k: v for k, v in summary.items() if k != 'eval_history'})}", flush=True)
+    return summary
+
+
+def _parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="Strategy B 3-pillar fluency + visual grounding trainer.")
+    parser.add_argument("--init-checkpoint-dir", default="")
+    parser.add_argument("--output-dir", required=True)
+    parser.add_argument("--ambient-heldout", default="")
+    parser.add_argument("--dialogue-train", default="")
+    parser.add_argument("--masked-sources", default="")
+    parser.add_argument("--enable-hf-stream", action="store_true")
+    parser.add_argument("--ko-stream-dataset", default="minpeter/fineweb-2-edu-korean")
+    parser.add_argument("--ko-stream-config", default="")
+    parser.add_argument("--en-stream-dataset", default="HuggingFaceFW/fineweb-edu")
+    parser.add_argument("--en-stream-config", default="sample-10BT")
+    parser.add_argument("--decision-train", default="")
+    parser.add_argument("--pw-train", default="")
+    parser.add_argument("--empty-train", default="")
+    parser.add_argument("--decision-ood", default="")
+    parser.add_argument("--empty-ood", default="")
+    parser.add_argument("--pw-eval", default="")
+    parser.add_argument("--pw-eval-limit", type=int, default=180)
+    parser.add_argument("--rc-eval-count", type=int, default=32)
+    parser.add_argument("--dimension", type=int, default=768)
+    parser.add_argument("--hirpa-layers", type=int, default=12)
+    parser.add_argument("--max-passes", type=int, default=4)
+    parser.add_argument("--target-megabytes", type=float, default=600.0)
+    parser.add_argument("--bench-steps", type=int, default=0)
+    parser.add_argument("--batch-size", type=int, default=8)
+    parser.add_argument("--sequence-length", type=int, default=1024)
+    parser.add_argument("--grad-accum", type=int, default=4)
+    parser.add_argument("--learning-rate", type=float, default=6e-5)
+    parser.add_argument("--min-learning-rate", type=float, default=1e-5)
+    parser.add_argument("--visual-lr-multiplier", type=float, default=10.0)
+    parser.add_argument("--warmup-steps", type=int, default=200)
+    parser.add_argument("--anchor-mix", type=float, default=0.15)
+    parser.add_argument("--anchor-kl-beta", type=float, default=0.03)
+    parser.add_argument("--masked-share", type=float, default=0.45)
+    parser.add_argument("--enable-vision", action="store_true")
+    parser.add_argument("--visual-mix", type=float, default=0.12)
+    parser.add_argument("--visual-photo-dir", default="")
+    parser.add_argument("--visual-phrases-json", default="")
+    parser.add_argument("--eval-every", type=int, default=4000)
+    parser.add_argument("--device", default="cuda")
+    parser.add_argument("--amp-dtype", default="bf16")
+    parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--tiny-smoke", action="store_true")
+    return parser.parse_args()
+
+
+def main() -> None:
+    run_strategy_b(_parse_args())
+
+
+if __name__ == "__main__":
+    main()
