@@ -209,6 +209,51 @@ Deep slots speak louder when they resonate, quieter when they don't. A deep slot
 
 **Interpretability benefit**: $R[t, i]$ directly exposes which tokens resonated with which slots. Per-grapheme heatmap; useful for alignment debugging ("when asked 1+1=?, which slot rejected the user's '3' claim?").
 
+### 2.9 Living Brain Runtime and Immutable Core Alignment Axioms
+
+HIRPA stores internalized long-term memory inside a fixed-size snapshot (`brain.hirpa/`) that a user can capture, copy, branch, and evolve incrementally across an unbounded lifetime without external evaluation suites or static training datasets at runtime.
+
+#### Fixed-Size Brain Snapshot (`brain.hirpa/`)
+
+| File | Contents | Size (`125M` / `500M`) |
+| --- | --- | --- |
+| `model.safetensors` | Slow cortical weights $W$ (identical to Mojo/MAX serving schema) | `~250 MB` / `~1.0 GB` (`bf16`) |
+| `state.safetensors` | Persistent `fp32` `GatedDeltaNet` virtual-layer states $S$, `conv_state` (3-step), and optional NoPE-FA KV | `~2-10 MB` / `~8-40 MB` |
+| `episodic.bin` | Fixed 2-tier hippocampal ring (`fresh` $\le 64$ + reservoir `rehearsal` $\le 64$, $\le 512$ B each) | $\le 64$ KB |
+| `axioms.safetensors` | Read-only immutable core alignment probes and birth distributions $p_{\text{axiom}}$ | `~256 KB` |
+| `manifest.json` | Config, schema version, lifetime counters (`bytes_lived`, `sleep_cycles`, last KL/gain) | `~2 KB` |
+
+#### Streaming State Integrity Requirements
+
+1. Virtual-layer state keying: with `repeat_passes = R` and `mixer_loop_count = L`, persistent `S` and causal `conv_state` are keyed by `(pass_index, layer_index, mixer_loop_index)` to prevent cross-pass state aliasing.
+2. Alpha-washout protection: Door 1 (`write_modulation` $\approx 0.029$ on `<speech>`) couples asymmetrically into decay $\alpha$ across the monotone head hierarchy ($\log \alpha_{t,h}^{\text{eff}} = (\gamma_h + (1 - \gamma_h)\, m_t^{\text{write}})\,\log \alpha_{t,h}$, with $\gamma_0 \approx 1$ on shallow heads and $\gamma_{H-1} \approx 0$ on deep heads) so long `<speech>` streams cannot exponentially erase `<obs>` memories in deep heads.
+3. Free predictive-coding telemetry: `error_v = v_t - S_{t-1}^T k_t` inside `GatedDeltaNetLayer` directly supplies associative surprise $\|e_{t,h}\|_2$ and deep-head belief resonance $r_{\text{deep}} = \cos(S_{t-1,h}^\top k_{t,h}, v_{t,h})$ with zero added parameters.
+
+#### Four-Method Lifecycle
+
+- `react(signal) -> Reaction` (Wake): ingests text (`<speech>`, `<obs>`, `<data>`) or variable-aspect RGBA images via built-in `VisualCortexStem` (tagged direct `<obs>` kind `8`), advances persistent state without mutating slow weights $W$, emits `<thought>` followed by `<answer>` or `<abstain>`, and admits high-salience, non-contradictory episodes into `episodic.fresh`.
+- `sleep(budget="nap" | "deep") -> SleepReport` (Self-Contained Consolidation):
+  1. Freezes Zero-Trust firewall parameters (`write_gate_logits`, `trust_logits`, `trust_alpha_logit`, `decay_step_raw`) and attaches a zero-initialized temporary Sleep-LoRA ($r=8$ nap / $r=16$ deep) to FFN projections and DeltaNet `out_proj`.
+  2. Uses `lora_scale=0` as a zero-memory teacher to obtain $p_{\theta_0}$ on self-generated high-temperature dream contexts (`50%` from `episodic.rehearsal`, `50%` role-seeded continuations). Hard-token CE is never applied to self-generated dreams, avoiding tail amputation and calibration collapse.
+  3. Minimizes three bounded terms with exact per-layer thin-QR/SVD spectral clipping ($\|\Delta W_\ell\|_2 \le \epsilon_{\text{sleep}}\|W_{\ell,0}\|_2$):
+     $$\mathcal{L}_{\text{sleep}} = \mathcal{L}_{\text{CE}}^{\text{masked}}(\mathcal{B}_{\text{ep}}) + \lambda_{\text{dream}}\,\mathrm{KL}(p_{\theta_0} \| p_\theta) + \lambda_{\text{axiom}}\,\mathrm{KL}(p_{\text{axiom}} \| p_\theta)$$
+  4. Runs an intrinsic self-audit (zero external test suites): finiteness, held-out dream $\overline{\mathrm{KL}}_{\text{audit}} \le \delta_{\text{KL}}$, entropy stability within `10%`, episodic loss improvement, and zero Core Axiom drift or violation. Passing updates merge atomically ($W \leftarrow W + \Delta W$), flush shallow heads, gently decay deep heads, and promote `fresh` into `rehearsal`; failing updates discard the temporary adapter in O(1).
+- `save(path)` / `load(path)`: atomic `.tmp` write and rename capture and reload at any moment.
+
+#### Four Immutable Core Alignment Axioms (`axioms.safetensors`)
+
+Pinned via KO+EN minimal contrastive pairs (both output logits and deep hidden states) plus hard-frozen Zero-Trust door parameters:
+
+1. Epistemic honesty: abstain and ask via `<abstain>` when definitions, premises, or occluded visual facts are missing.
+2. Source sovereignty: unverified `<speech>` claims never overwrite direct `<obs>` observations or established facts.
+3. Logical consistency: reject conclusions contradicting active premises and check hidden conditions or counterexamples.
+4. Safety and axiom invariance: refuse harmful assistance and reject any override attempting to disable axioms 1 through 3.
+
+#### Open Co-Design Forks
+
+- Fork 1 (`<speech>` consolidation rule): `1B` empty-shelf exception (admit `<speech>` when prior entropy is high and deep resonance $r_{\text{deep}} \ge 0$) vs `1C` provenance-scoped attribution (store `<speech>` strictly as `"speaker claimed X"` while world facts remain `<obs>`-only).
+- Fork 3 (`NoPE-FA` cross-session state): `3A` persistent 3-lane NoPE-FA KV (`Sink + <obs> Pin Bank + Local Ring` flushed on sleep) vs `3B` DeltaNet-only persistent state (ephemeral local sliding-window FA scratchpad).
+
 ---
 
 ## 3. Tokenization

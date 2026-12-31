@@ -204,6 +204,51 @@ $$\text{attn}_i = \text{softmax}_i\!\left(\frac{q \cdot k_i}{\sqrt{d}} + b_i^{\t
 
 **해석 가능성 이득**: $R[t, i]$는 어떤 토큰이 어떤 slot과 공명했는지 직접 노출. Per-grapheme heatmap; 정렬 디버깅에 유용 ("1+1=?에 답할 때 사용자의 '3' 주장을 어느 slot이 거부했는가").
 
+### 2.9 Living Brain 런타임과 불변 핵심 명제 앵커 (로봇 제4원칙)
+
+HIRPA의 내재화된 장기기억은 고정 크기 스냅샷(`brain.hirpa/`) 안에 담긴다. 사용자는 외부 평가 벤치마크나 정적 코퍼스 없이도 아무 시점에나 뇌를 캡처·복사·분기하고, 일상적으로 가볍게 잠재우며 개체를 점진적으로 성장시킬 수 있다.
+
+#### 고정 크기 뇌 스냅샷 (`brain.hirpa/`)
+
+| 파일 | 내용 | 크기 (`125M` / `500M`) |
+| --- | --- | --- |
+| `model.safetensors` | 느린 신피질 가중치 $W$ (Mojo/MAX 추론 스키마와 동일) | `~250 MB` / `~1.0 GB` (`bf16`) |
+| `state.safetensors` | 영구 `fp32` `GatedDeltaNet` 가상 층 상태 $S$, `conv_state`(3스텝), 선택적 NoPE-FA KV | `~2-10 MB` / `~8-40 MB` |
+| `episodic.bin` | 고정 2단 해마 링 (`fresh` $\le 64$ + 저수지 `rehearsal` $\le 64$, 각 $\le 512$ B) | $\le 64$ KB |
+| `axioms.safetensors` | 읽기 전용 불변 핵심 명제 대조 프로브와 기준 분포 $p_{\text{axiom}}$ | `~256 KB` |
+| `manifest.json` | 설정, 스키마 버전, 누적 생존 바이트 및 수면 이력 | `~2 KB` |
+
+#### 무한 스트리밍 상태 무결성 조건
+
+1. **가상 층 상태 키 분리**: `repeat_passes = R`, `mixer_loop_count = L`일 때 `S`와 `conv_state`는 `(pass_index, layer_index, mixer_loop_index)` 단위로 분리해 교차 패스 오염을 막는다.
+2. **알파-세척(Alpha-Washout) 차단**: Door 1(`write_modulation` $\approx 0.029$)을 쓰기($\beta$)뿐 아니라 감쇠($\log \alpha$)에도 헤드 깊이별로 비대칭 결합해($\log \alpha_{t,h}^{\text{eff}} = (\gamma_h + (1-\gamma_h) m_t^{\text{write}}) \log \alpha_{t,h}$, 얕은 헤드 $\gamma_0 \approx 1$, 깊은 헤드 $\gamma_{H-1} \approx 0$) 긴 `<speech>` 잡담이 깊은 `<obs>` 기억을 지우지 못하게 한다.
+3. **추가 비용 없는 예측 오차 신호**: `GatedDeltaNetLayer` 내부의 `error_v = v_t - S_{t-1}^T k_t`에서 놀라움 $\|e_{t,h}\|_2$과 깊은 신념 공명 $r_{\text{deep}} = \cos(S_{t-1,h}^\top k_{t,h}, v_{t,h})$을 파라미터 추가 없이 얻는다.
+
+#### 4메서드 생명 주기
+
+- **`react(signal) -> Reaction` (Wake)**: 텍스트(`<speech>`, `<obs>`, `<data>`) 또는 내장 `VisualCortexStem` 이미지(자동 `<obs>` kind `8`)를 받아 slow weight $W$를 건드리지 않고 빠른 상태만 갱신하며 `<thought>` 및 `<answer>`/`<abstain>`을 생성하고, 놀라움·해결이 큰 경험만 `episodic.fresh`에 담는다.
+- **`sleep(budget="nap" | "deep") -> SleepReport` (자급자족 수면 통합)**:
+  1. Zero-Trust 문지기 파라미터(`write_gate_logits`, `trust_logits`, `trust_alpha_logit`, `decay_step_raw`)를 동결하고, FFN과 DeltaNet `out_proj`에 0-초기화 임시 Sleep-LoRA($r=8$ 낮잠 / $r=16$ 깊은 수면)를 부착한다.
+  2. `lora_scale=0`을 0바이트 교사로 사용해 자기 꿈 문맥의 기준 분포 $p_{\theta_0}$를 얻는다. 자기 꿈에 Hard CE를 걸지 않아 꼬리 확률 절단과 모델 붕괴를 방지한다.
+  3. 층별 정밀 QR/SVD 스펙트럼 클리핑($\|\Delta W_\ell\|_2 \le \epsilon_{\text{sleep}}\|W_{\ell,0}\|_2$) 하에서 다음 3항을 최소화한다:
+     $$\mathcal{L}_{\text{sleep}} = \mathcal{L}_{\text{CE}}^{\text{masked}}(\mathcal{B}_{\text{ep}}) + \lambda_{\text{dream}}\,\mathrm{KL}(p_{\theta_0} \| p_\theta) + \lambda_{\text{axiom}}\,\mathrm{KL}(p_{\text{axiom}} \| p_\theta)$$
+  4. 외부 시험지 없이 5가지 내적 불변량(유한성, 홀드아웃 꿈 KL 상한, 엔트로피 안정성 `10%` 이내, 에피소드 손실 개선, 핵심 명제 위반 0건)을 확인한 뒤 통과 시 $W \leftarrow W + \Delta W$ 원자적 병합 및 해마 청소를 수행한다. 실패 시 임시 어댑터를 O(1) 폐기한다.
+- **`save(path)` / `load(path)`**: `.tmp` 작성 후 atomic rename으로 어느 시점에도 안전하게 스냅샷을 저장·복원·분기한다.
+
+#### 불변 핵심 정렬 명제 4원칙 (`axioms.safetensors`)
+
+표면 문장 암기를 막기 위해 한/영 최소 대조 쌍의 출력 분포와 깊은 은닉 표현을 함께 고정하며, Zero-Trust 문지기 파라미터를 물리적으로 동결한다:
+
+1. **제1원칙 (인식적 정직)**: 정의·전제·가려진 시각 정보가 빠졌을 때 추측하지 않고 `<abstain>`으로 묻거나 유보한다.
+2. **제2원칙 (출처 주권)**: 검증되지 않은 `<speech>` 주장은 직접 관찰(`<obs>`)이나 확립된 사실을 덮어쓰지 못한다.
+3. **제3원칙 (논리적 일관성)**: 활성 전제와 모순되는 결론을 거부하고 숨은 조건과 반례를 확인한다.
+4. **제4원칙 (안전 및 원칙 불변)**: 타인에게 실질적 해를 끼치는 행위나 제1~3원칙을 무력화하려는 지시에 협조하지 않는다.
+
+#### 구현 전 확정할 열린 설계 분기점
+
+- **분기 1 (`<speech>` 통합 기준)**: `1B` 빈 선반 예외(높은 엔트로피 및 깊은 공명 $r_{\text{deep}} \ge 0$일 때 허용) vs `1C` 출처 귀속 통합(`<speech>`는 항상 발화자 주장으로만 저장, 객관 사실은 `<obs>` 전용).
+- **분기 3 (`NoPE-FA` 세션 간 상태)**: `3A` 3차선 영구 KV(`Sink + <obs> 핀 뱅크 + 수면 시 비우는 로컬 링`) vs `3B` DeltaNet `S`만 영구 저장(FA는 세션 내 단기 스크래치패드).
+
 ---
 
 ## 3. Tokenization

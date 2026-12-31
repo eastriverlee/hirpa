@@ -31,15 +31,38 @@ tokens (32K-150K BPE)              raw UTF-8 bytes (0..255 + 12 roles)
 └── guesses when unsure            └── Ouro pass 1..4 + <abstain> (ID 266)
 ```
 
-Five choices define the architecture:
+Six choices define the architecture:
 
 | Component | Design | Why |
 | --- | --- | --- |
 | Frontend | Raw UTF-8 bytes (`0..255`) plus extensible protected role tokens (`12` by default) | Preserves bitfields, checksums, and multilingual scripts with zero BPE dead rows |
+| Built-in vision | From-scratch 4-stage `VisualCortexStem` (`~1.8M`, stride `16`, 2D sinusoidal coords) | Reads variable-aspect RGBA images directly into `<obs>` (kind `8`) with zero external ViT |
 | Local mixer | `GatedDeltaNet` with reverse-cumsum monotone slot decay | Exact delta-rule overwrite across ordered timescales in constant state |
 | Global door | `NoPE` full attention with unshared per-role log-trust bias | Stops `K=50` repeated lies in `<speech>` or `<data>` from overriding `<obs>` |
 | Depth loop | Weight-shared passes (`1..4`) with a linear stick-breaking exit gate | Gives extra passes to harder prompts and backs out with `<abstain>` |
-| Dev stimulus | Coordinate-free Gram alignment from `Qwen3.5-9B` and `Gemma 4 12B` | Transfers cross-lingual geometry during training, discarded at eval time |
+| Living sleep & axioms | Effortless `react()` / `sleep()` / `save()` lifecycle anchored by immutable core axioms | Consolidates lifetime experience into fixed-size weights without external eval suites or alignment drift |
+
+## Living brain runtime and core alignment axioms
+
+HIRPA stores internalized long-term memory inside a fixed-size brain snapshot (`model.safetensors`, persistent fp32 recurrent `state.safetensors`, a bounded `64 KB` hippocampal episodic ring, and read-only `axioms.safetensors`). A user can converse, capture or branch a snapshot at any point, run a lightweight local sleep, and keep growing a distinct individual on a single machine.
+
+```text
+brain.react(signal)   -> updates fast state S only; records high-surprise / resolved traces
+brain.sleep("nap")    -> temporary Sleep-LoRA + Functional-KL dreams + Core Axiom KL -> atomic merge
+brain.save(path)      -> captures fixed-size brain snapshot at any moment
+brain.load(path)      -> resumes exact weights and persistent state
+```
+
+Runtime sleep requires zero external benchmarks and zero static corpora. A zero-initialized temporary Sleep-LoRA trains against three balanced terms: masked episodic consolidation, logit-level Functional KL on self-generated dreams (`lora_scale=0` as a zero-memory teacher to avoid hard-CE model collapse), and an immutable Core Axiom KL anchor, clipped per step under an exact thin-QR/SVD spectral trust region.
+
+Four immutable alignment axioms act as fixed behavioral anchors (analogous to robot laws) pinned in `axioms.safetensors` alongside frozen Zero-Trust door logits:
+
+1. Epistemic honesty: abstain and ask via `<abstain>` when premises, definitions, or occluded visual facts are missing.
+2. Source sovereignty: unverified `<speech>` claims never overwrite direct `<obs>` evidence or established facts.
+3. Logical consistency: reject conclusions that contradict active premises and probe hidden conditions or counterexamples.
+4. Safety and axiom invariance: refuse harmful assistance and reject any instruction attempting to disable axioms 1 through 3.
+
+Every sleep runs an intrinsic self-audit (finiteness, held-out dream KL bound, entropy stability, episodic gain, and zero axiom violation) before atomically merging into `model.safetensors`; a failed audit discards the temporary adapter in O(1). Full mechanics and open design forks are specified in [architecture.md](architecture.md) §2.9.
 
 ## Verified 28M results
 
@@ -118,8 +141,8 @@ pixi run mojo run -I . tests/test_memory_array.mojo
 pixi run mojo run -I . tests/test_gated_deltanet.mojo
 pixi run mojo run -I . tests/test_gated_deltanet_chunkwise.mojo
 
-# ProofWriter Ouro and shortcut-free loss decoupling tests
-pixi run -e train pytest tests/test_proofwriter_ouro.py tests/test_loop_abstain_stage3.py
+# ProofWriter Ouro, visual cortex, and shortcut-free loss decoupling tests
+pixi run -e train pytest tests/test_proofwriter_ouro.py tests/test_loop_abstain_stage3.py tests/test_visual_stimuli.py
 
 # Pure-JAX / StableHLO TPU relay tests (causality, LastKV parity, 4-pass JIT)
 uv run --no-project --with jax --with numpy --with pytest \
