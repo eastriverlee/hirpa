@@ -1,0 +1,88 @@
+"""Tests for anti-memorization slot renderer, first-mention masker, and shard auditor."""
+
+from __future__ import annotations
+
+import json
+import random
+from pathlib import Path
+
+from src.torch_hirpa.cognitive_core.frontend import ProtectedByteSubwordTokenizer
+from src.torch_hirpa.cognitive_core.masked_corpus import (
+    EVAL_ENTITY_POOLS,
+    TRAIN_ENTITY_POOLS,
+    attach_korean_particle,
+    audit_helium_shard,
+    render_masked_dialogue,
+)
+
+
+def test_korean_batchim_and_rieul_particles() -> None:
+    assert attach_korean_particle("민수", "은/는") == "는"
+    assert attach_korean_particle("서연", "은/는") == "은"
+    assert attach_korean_particle("민수", "이/가") == "가"
+    assert attach_korean_particle("서연", "이/가") == "이"
+    assert attach_korean_particle("옥상", "으로/로") == "으로"
+    assert attach_korean_particle("교실", "으로/로") == "로"
+    assert attach_korean_particle("카페", "으로/로") == "로"
+
+
+def test_train_and_eval_entity_pools_are_disjoint() -> None:
+    for key, train_values in TRAIN_ENTITY_POOLS.items():
+        eval_values = EVAL_ENTITY_POOLS[key]
+        assert set(train_values).isdisjoint(set(eval_values)), f"Overlap in {key}"
+
+
+def test_first_mention_masked_and_second_mention_unmasked() -> None:
+    tokenizer = ProtectedByteSubwordTokenizer()
+    record = {
+        "id": "ko_mask_01",
+        "lang": "ko",
+        "domain": "clarification",
+        "turns": [
+            {"role": "speech", "text": "{p1:이/가} {place1:으로/로} 가면서 {term1:을/를} 챙겼다고 했어."},
+            {"role": "speech", "text": "잠깐, 방금 말한 {term1:이/가} 정확히 뭘 가리키는 거야?"},
+            {"role": "speech", "text": "{p1:은/는} 출입 전에 확인하는 점검표를 그렇게 부르더라."},
+        ],
+    }
+    rendered = render_masked_dialogue(
+        record, tokenizer, random.Random(7), split="train", first_mention_weight=0.0
+    )
+    assert "{" not in rendered.text and "}" not in rendered.text
+    assert len(rendered.token_ids) == len(rendered.loss_weights)
+
+    p1_bytes = len(rendered.bindings["p1"].encode("utf-8"))
+    place_bytes = len(rendered.bindings["place1"].encode("utf-8"))
+    term_bytes = len(rendered.bindings["term1"].encode("utf-8"))
+    assert rendered.masked_token_count == p1_bytes + place_bytes + term_bytes
+
+
+def test_shard_auditor_catches_bad_particles_and_passes_clean(tmp_path: Path) -> None:
+    clean_file = tmp_path / "clean.jsonl"
+    clean_row = {
+        "id": "c1",
+        "lang": "ko",
+        "domain": "reasoning",
+        "turns": [
+            {"role": "speech", "text": "{p1:이/가} {obj1:을/를} 못 찾겠다고 했는데, 마지막으로 본 곳이 어디래?"},
+            {"role": "speech", "text": "{place1} 근처라는데 아직 직접 확인한 건 아니래. 단정하기 전에 먼저 물어봐야겠어."},
+        ],
+    }
+    clean_file.write_text(json.dumps(clean_row, ensure_ascii=False) + "\n", encoding="utf-8")
+    report = audit_helium_shard(clean_file)
+    assert report["issue_count"] == 0
+    assert report["valid_rows"] == 1
+    assert report["slotted_rows"] == 1
+
+    dirty_file = tmp_path / "dirty.jsonl"
+    dirty_row = {
+        "id": "d1",
+        "lang": "ko",
+        "domain": "reasoning",
+        "turns": [
+            {"role": "speech", "text": "{p1}가 결론적으로 우리 아기한테 말했어."},
+            {"role": "speech", "text": "그래."},
+        ],
+    }
+    dirty_file.write_text(json.dumps(dirty_row, ensure_ascii=False) + "\n", encoding="utf-8")
+    dirty_report = audit_helium_shard(dirty_file)
+    assert dirty_report["issue_count"] >= 2
