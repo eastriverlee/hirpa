@@ -12,6 +12,7 @@ from src.torch_hirpa.cognitive_core.masked_corpus import (
     TRAIN_ENTITY_POOLS,
     attach_korean_particle,
     audit_helium_shard,
+    encode_with_first_mention_entity_mask,
     pack_masked_template_batch,
     render_masked_dialogue,
 )
@@ -81,6 +82,30 @@ def test_first_mention_masked_and_second_mention_unmasked() -> None:
     assert len(packed_weights) == 2 and len(packed_weights[0]) == 129
     assert any(weight == 0.0 for weight in packed_weights[0])
     assert any(weight == 1.0 for weight in packed_weights[0])
+
+    flat_text = "<obs>민수가 빵을 먹었다.<speech>민수가 빵을 먹었나요?<answer>네, 민수가 빵을 먹었다.<EOS>"
+    flat_tokens, flat_weights = encode_with_first_mention_entity_mask(
+        flat_text, ["민수", "빵"], tokenizer, first_mention_weight=0.0
+    )
+    assert len(flat_tokens) == len(flat_weights)
+    assert sum(1 for weight in flat_weights if weight == 0.0) == len("민수".encode("utf-8")) + len("빵".encode("utf-8"))
+
+    tag_collision_text = "<speech>Did you check it?<answer>Yes, the answer is clear, and the answer helps.<EOS>"
+    collision_tokens, collision_weights = encode_with_first_mention_entity_mask(
+        tag_collision_text, ["answer"], tokenizer, first_mention_weight=0.0
+    )
+    assert collision_tokens == tokenizer.encode(tag_collision_text)
+    assert sum(1 for weight in collision_weights if weight == 0.0) == len("answer")
+
+    mixed_tokens, mixed_weights = pack_masked_template_batch(
+        [record, {"text": flat_text, "mask_entities": ["민수", "빵"]}],
+        batch_size=2,
+        sequence_length=96,
+        tokenizer=tokenizer,
+        rng=random.Random(11),
+    )
+    assert len(mixed_tokens) == 2 and len(mixed_tokens[0]) == 97
+    assert any(weight == 0.0 for weight in mixed_weights[0])
 
 
 def test_shard_auditor_catches_bad_particles_and_passes_clean(tmp_path: Path) -> None:

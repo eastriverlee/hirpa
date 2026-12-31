@@ -275,6 +275,87 @@ def render_masked_dialogue(
     )
 
 
+ROLE_TAG_SPLIT_PATTERN = re.compile(r"(<(?:obs|speech|thought|answer|abstain|data|act|EOS|BOS|PAD|UNK|SEP|CLS)>)")
+
+
+def encode_with_first_mention_entity_mask(
+    text: str,
+    mask_entities: list[str],
+    tokenizer: ProtectedByteSubwordTokenizer,
+    first_mention_weight: float = 0.0,
+) -> tuple[list[int], list[float]]:
+    cleaned_entities: list[str] = []
+    for entity in mask_entities:
+        cleaned = entity.strip()
+        if not cleaned or (cleaned.isascii() and len(cleaned) < 2):
+            continue
+        if cleaned not in cleaned_entities:
+            cleaned_entities.append(cleaned)
+    if not cleaned_entities:
+        tokens = tokenizer.encode(text)
+        return tokens, [1.0] * len(tokens)
+
+    remaining = list(cleaned_entities)
+    token_ids: list[int] = []
+    loss_weights: list[float] = []
+
+    for segment in ROLE_TAG_SPLIT_PATTERN.split(text):
+        if not segment:
+            continue
+        if ROLE_TAG_SPLIT_PATTERN.fullmatch(segment):
+            tag_tokens = tokenizer.encode(segment)
+            token_ids.extend(tag_tokens)
+            loss_weights.extend([1.0] * len(tag_tokens))
+            continue
+
+        segment_spans: list[tuple[int, int]] = []
+        still_remaining: list[str] = []
+        for entity in remaining:
+            if entity.isascii():
+                match = re.search(rf"\b{re.escape(entity)}\b", segment, flags=re.IGNORECASE)
+                if match is not None:
+                    segment_spans.append((match.start(), match.end()))
+                    continue
+            else:
+                start = segment.find(entity)
+                if start >= 0:
+                    segment_spans.append((start, start + len(entity)))
+                    continue
+            still_remaining.append(entity)
+        remaining = still_remaining
+
+        if not segment_spans:
+            plain_tokens = tokenizer.encode(segment)
+            token_ids.extend(plain_tokens)
+            loss_weights.extend([1.0] * len(plain_tokens))
+            continue
+
+        segment_spans.sort()
+        merged: list[tuple[int, int]] = []
+        for start, end in segment_spans:
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+
+        cursor = 0
+        for start, end in merged:
+            if start > cursor:
+                plain_tokens = tokenizer.encode(segment[cursor:start])
+                token_ids.extend(plain_tokens)
+                loss_weights.extend([1.0] * len(plain_tokens))
+            entity_tokens = tokenizer.encode(segment[start:end])
+            token_ids.extend(entity_tokens)
+            loss_weights.extend([first_mention_weight] * len(entity_tokens))
+            cursor = end
+        if cursor < len(segment):
+            tail_tokens = tokenizer.encode(segment[cursor:])
+            token_ids.extend(tail_tokens)
+            loss_weights.extend([1.0] * len(tail_tokens))
+
+    return token_ids, loss_weights
+
+
 def pack_masked_template_batch(
     template_rows: list[dict[str, Any]],
     batch_size: int,
@@ -292,15 +373,25 @@ def pack_masked_template_batch(
         row_weights: list[float] = []
         while len(row_tokens) < target_length:
             record = rng.choice(template_rows)
-            rendered = render_masked_dialogue(
-                record,
-                tokenizer,
-                rng,
-                split=split,
-                first_mention_weight=first_mention_weight,
-            )
-            row_tokens.extend(rendered.token_ids)
-            row_weights.extend(rendered.loss_weights)
+            if "turns" in record:
+                rendered = render_masked_dialogue(
+                    record,
+                    tokenizer,
+                    rng,
+                    split=split,
+                    first_mention_weight=first_mention_weight,
+                )
+                row_tokens.extend(rendered.token_ids)
+                row_weights.extend(rendered.loss_weights)
+            else:
+                flat_tokens, flat_weights = encode_with_first_mention_entity_mask(
+                    str(record.get("text", "")),
+                    list(record.get("mask_entities") or []),
+                    tokenizer,
+                    first_mention_weight=first_mention_weight,
+                )
+                row_tokens.extend(flat_tokens)
+                row_weights.extend(flat_weights)
         token_batch.append(row_tokens[:target_length])
         weight_batch.append(row_weights[:target_length])
     return token_batch, weight_batch
