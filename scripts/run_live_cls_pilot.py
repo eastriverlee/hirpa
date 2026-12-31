@@ -1708,11 +1708,18 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                 else:
                     anchor_sequences: list[list[int]] = []
                     anchor_weights: list[list[float]] = []
+                    max_anchor_tokens = ambient_batch_size * ambient_sequence_length
+                    longest_sequence = 0
                     for _ in range(ambient_batch_size):
                         example = _sample_anchor_example(
                             decision_train_items, pw_train_items, empty_train_items, rng, tokenizer
                         )
-                        anchor_sequences.append(list(example.prompt_ids) + list(example.target_ids))
+                        sequence = list(example.prompt_ids) + list(example.target_ids)
+                        candidate_longest = max(longest_sequence, len(sequence))
+                        if anchor_sequences and candidate_longest * (len(anchor_sequences) + 1) > max_anchor_tokens:
+                            break
+                        longest_sequence = candidate_longest
+                        anchor_sequences.append(sequence)
                         anchor_weights.append(
                             [0.0] * len(example.prompt_ids)
                             + [ANCHOR_LOSS_WEIGHT] * len(example.target_ids)
