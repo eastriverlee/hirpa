@@ -27,7 +27,7 @@ from src.torch_hirpa.cognitive_core.layers import (
     HybridBlock,
     RMSNorm,
 )
-from src.torch_hirpa.cognitive_core.vision import VisualCortexStem
+from src.torch_hirpa.cognitive_core.vision import build_visual_cortex
 
 
 def _softcap(logits: torch.Tensor, cap: float) -> torch.Tensor:
@@ -45,6 +45,7 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         anchored_floor: bool = False,
         anchored_delta_init: float = -3.0,
         enable_vision: bool = False,
+        visual_stem_kind: str = "clifford",
     ):
         super().__init__()
         self.config = config
@@ -52,11 +53,13 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         self.gate_bias_init = float(gate_bias_init)
         self.anchored_floor = bool(anchored_floor)
         self.enable_vision = bool(enable_vision)
+        self.visual_stem_kind = visual_stem_kind
 
         self.embedding = nn.Embedding(config.vocab_size, config.model_dimension)
-        self.visual_cortex: VisualCortexStem | None = (
-            VisualCortexStem(
+        self.visual_cortex: nn.Module | None = (
+            build_visual_cortex(
                 config.model_dimension,
+                stem_kind=self.visual_stem_kind,
                 input_channels=4,
                 rms_norm_epsilon=config.rms_norm_epsilon,
             )
@@ -184,12 +187,15 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
             return logits
         return logits, aux
 
-    def attach_visual_cortex(self) -> VisualCortexStem:
-        if self.visual_cortex is None:
+    def attach_visual_cortex(self, stem_kind: str | None = None) -> nn.Module:
+        resolved_kind = stem_kind or self.visual_stem_kind
+        if self.visual_cortex is None or (stem_kind is not None and resolved_kind != self.visual_stem_kind):
             device = self.embedding.weight.device
             dtype = self.embedding.weight.dtype
-            self.visual_cortex = VisualCortexStem(
+            self.visual_stem_kind = resolved_kind
+            self.visual_cortex = build_visual_cortex(
                 self.config.model_dimension,
+                stem_kind=resolved_kind,
                 input_channels=4,
                 rms_norm_epsilon=self.config.rms_norm_epsilon,
             ).to(device=device, dtype=dtype)

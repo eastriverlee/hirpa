@@ -13,6 +13,11 @@ from src.torch_hirpa.cognitive_core.frontend import (
     ProtectedByteSubwordTokenizer,
     RoleTokenIDs,
 )
+from src.torch_hirpa.cognitive_core.vision import (
+    CliffordVisualStem,
+    detect_visual_stem_kind,
+    load_state_dict_preserving_core,
+)
 from src.torch_hirpa.cognitive_core.visual_losses import (
     abstain_log_odds,
     build_abstain_speech_tokens,
@@ -151,3 +156,29 @@ def test_paired_loss_eliminates_abstain_shortcut_and_opens_vision() -> None:
     assert min(final_nll_gains) > 0.4
     assert max(sighted_margins) < -2.0
     assert min(occluded_margins) > 1.5
+
+
+def test_stem_swap_preserves_core_weights_strictly() -> None:
+    torch.manual_seed(9)
+    tokenizer = ProtectedByteSubwordTokenizer()
+    config = local_probe_config(
+        vocab_size=tokenizer.vocab_size,
+        model_dimension=64,
+        physical_layer_count=4,
+        repeat_passes=1,
+        full_attention_interval=4,
+    )
+    legacy_model = ZeroTrustDualDoorHIRPA(config, enable_vision=True, visual_stem_kind="conv")
+    legacy_state = legacy_model.state_dict()
+    assert detect_visual_stem_kind(legacy_state) == "conv"
+
+    upgraded_model = ZeroTrustDualDoorHIRPA(config, enable_vision=True, visual_stem_kind="clifford")
+    assert isinstance(upgraded_model.visual_cortex, CliffordVisualStem)
+    swapped, previous_stem = load_state_dict_preserving_core(upgraded_model, legacy_state)
+    assert swapped is True
+    assert previous_stem == "conv"
+    assert detect_visual_stem_kind(upgraded_model.state_dict()) == "clifford"
+
+    sample_tokens = torch.tensor([tokenizer.encode("<obs>hello<speech>hi<answer>")], dtype=torch.long)
+    with torch.no_grad():
+        assert torch.equal(legacy_model(sample_tokens), upgraded_model(sample_tokens))

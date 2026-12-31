@@ -19,6 +19,7 @@ from src.torch_hirpa.cognitive_core.frontend import (
     ProtectedByteSubwordTokenizer,
     RoleTokenIDs,
 )
+from src.torch_hirpa.cognitive_core.vision import detect_visual_stem_kind
 from src.torch_hirpa.cognitive_core.visual_stimuli import (
     FontPool,
     VisualStimulus,
@@ -303,7 +304,7 @@ def load_visual_checkpoint(
     checkpoint_directory: Path,
     device: torch.device,
     fallback_dimension: int = 768,
-    fallback_layers: int = 12,
+    fallback_layers: int = 16,
 ) -> tuple[nn.Module, ProtectedByteSubwordTokenizer]:
     tokenizer = ProtectedByteSubwordTokenizer()
     config_path = checkpoint_directory / "config.json"
@@ -317,9 +318,10 @@ def load_visual_checkpoint(
 
     model, _kind = _build_scaled_arm("slot_delta_3to1", tokenizer.vocab_size, dimension, layers, device)
     state_dict = load_file(str(checkpoint_directory / "model.safetensors"), device=str(device))
-    if not any(key.startswith("visual_cortex.") for key in state_dict):
+    stem_kind = detect_visual_stem_kind(state_dict)
+    if stem_kind is None:
         raise RuntimeError(f"Checkpoint {checkpoint_directory} has no visual_cortex.* weights.")
-    model.attach_visual_cortex()
+    model.attach_visual_cortex(stem_kind=stem_kind)
     model.load_state_dict(state_dict, strict=True)
     return model, tokenizer
 

@@ -43,6 +43,10 @@ from src.torch_hirpa.cognitive_core.frontend import (
 )
 from src.torch_hirpa.cognitive_core.masked_corpus import pack_masked_template_batch
 from src.torch_hirpa.cognitive_core.thought_tasks import sample_rc_thought_train_example
+from src.torch_hirpa.cognitive_core.vision import (
+    detect_visual_stem_kind,
+    load_state_dict_preserving_core,
+)
 from src.torch_hirpa.cognitive_core.visual_losses import compute_paired_visual_loss
 from src.torch_hirpa.cognitive_core.visual_stimuli import (
     FontPool,
@@ -1572,13 +1576,21 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     model, kind = _build_scaled_arm("slot_delta_3to1", tokenizer.vocab_size, dimension, layers, device)
     exit_gate = nn.Linear(dimension, 1).to(device)
 
+    requested_stem_kind = str(getattr(args, "visual_stem", "clifford"))
     if args.init_checkpoint_dir and not args.tiny_smoke:
         init_dir = Path(args.init_checkpoint_dir)
         state_dict = load_file(str(init_dir / "model.safetensors"), device=str(device))
-        has_visual = any(key.startswith("visual_cortex.") for key in state_dict)
-        if has_visual or getattr(args, "enable_vision", False):
-            model.attach_visual_cortex()
-        model.load_state_dict(state_dict, strict=not (getattr(args, "enable_vision", False) and not has_visual))
+        checkpoint_stem = detect_visual_stem_kind(state_dict)
+        if getattr(args, "enable_vision", False):
+            model.attach_visual_cortex(stem_kind=requested_stem_kind)
+        elif checkpoint_stem is not None:
+            model.attach_visual_cortex(stem_kind=checkpoint_stem)
+        swapped, previous_stem = load_state_dict_preserving_core(model, state_dict)
+        if swapped:
+            print(
+                f"[vision] swapped visual stem ({previous_stem} -> {requested_stem_kind}) while strictly preserving core weights",
+                flush=True,
+            )
         gate_path = init_dir / "exit_gate.safetensors"
         if gate_path.exists():
             gate_state = load_file(str(gate_path), device=str(device))
@@ -1586,7 +1598,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             exit_gate.bias.data.copy_(gate_state["bias"])
     else:
         if getattr(args, "enable_vision", False):
-            model.attach_visual_cortex()
+            model.attach_visual_cortex(stem_kind=requested_stem_kind)
         nn.init.zeros_(exit_gate.weight)
         nn.init.constant_(exit_gate.bias, -1.1)
 
@@ -2367,6 +2379,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--parent-dtype", default="auto", choices=["auto", "bf16", "fp16", "fp32"])
     parser.add_argument("--keep-only-latest-checkpoint", action="store_true")
     parser.add_argument("--enable-vision", action="store_true")
+    parser.add_argument("--visual-stem", choices=("clifford", "conv"), default="clifford")
     parser.add_argument("--visual-mix", type=float, default=0.0)
     parser.add_argument("--visual-photo-dir", default="")
     parser.add_argument("--visual-phrases-json", default="")

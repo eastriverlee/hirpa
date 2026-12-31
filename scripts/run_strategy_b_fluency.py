@@ -35,6 +35,10 @@ from src.torch_hirpa.cognitive_core.checkpoint import save_cognitive_checkpoint
 from scripts.eval_decision_suite import load_decision_jsonl
 from src.torch_hirpa.cognitive_core.frontend import ProtectedByteSubwordTokenizer
 from src.torch_hirpa.cognitive_core.masked_corpus import pack_masked_template_batch
+from src.torch_hirpa.cognitive_core.vision import (
+    detect_visual_stem_kind,
+    load_state_dict_preserving_core,
+)
 from src.torch_hirpa.cognitive_core.visual_losses import compute_paired_visual_loss
 from src.torch_hirpa.cognitive_core.visual_stimuli import (
     FontPool,
@@ -190,10 +194,17 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
     if args.init_checkpoint_dir and not args.tiny_smoke:
         init_directory = Path(args.init_checkpoint_dir)
         state_dict = load_file(str(init_directory / "model.safetensors"), device=str(device))
-        has_visual = any(key.startswith("visual_cortex.") for key in state_dict)
-        if has_visual or args.enable_vision:
-            model.attach_visual_cortex()
-        model.load_state_dict(state_dict, strict=not (args.enable_vision and not has_visual))
+        checkpoint_stem = detect_visual_stem_kind(state_dict)
+        if args.enable_vision:
+            model.attach_visual_cortex(stem_kind=args.visual_stem)
+        elif checkpoint_stem is not None:
+            model.attach_visual_cortex(stem_kind=checkpoint_stem)
+        swapped, previous_stem = load_state_dict_preserving_core(model, state_dict)
+        if swapped:
+            print(
+                f"[vision] swapped visual stem ({previous_stem} -> {args.visual_stem}) while strictly preserving core weights",
+                flush=True,
+            )
         gate_path = init_directory / "exit_gate.safetensors"
         if gate_path.exists():
             gate_state = load_file(str(gate_path), device=str(device))
@@ -201,7 +212,7 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
             exit_gate.bias.data.copy_(gate_state["bias"])
     else:
         if args.enable_vision:
-            model.attach_visual_cortex()
+            model.attach_visual_cortex(stem_kind=args.visual_stem)
         nn.init.zeros_(exit_gate.weight)
         nn.init.constant_(exit_gate.bias, -1.1)
 
@@ -498,7 +509,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--pw-eval-limit", type=int, default=180)
     parser.add_argument("--rc-eval-count", type=int, default=32)
     parser.add_argument("--dimension", type=int, default=768)
-    parser.add_argument("--hirpa-layers", type=int, default=12)
+    parser.add_argument("--hirpa-layers", type=int, default=16)
     parser.add_argument("--max-passes", type=int, default=4)
     parser.add_argument("--target-megabytes", type=float, default=600.0)
     parser.add_argument("--bench-steps", type=int, default=0)
@@ -513,6 +524,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--anchor-kl-beta", type=float, default=0.03)
     parser.add_argument("--masked-share", type=float, default=0.45)
     parser.add_argument("--enable-vision", action="store_true")
+    parser.add_argument("--visual-stem", choices=("clifford", "conv"), default="clifford")
     parser.add_argument("--visual-mix", type=float, default=0.12)
     parser.add_argument("--visual-photo-dir", default="")
     parser.add_argument("--visual-phrases-json", default="")
