@@ -231,7 +231,7 @@ HIRPA stores internalized long-term memory inside a fixed-size snapshot (`brain.
 
 #### Four-Method Lifecycle
 
-- `react(signal) -> Reaction` (Wake): ingests text (`<speech>`, `<obs>`, `<data>`) or variable-aspect RGBA images via built-in `VisualCortexStem` (tagged direct `<obs>` kind `8`), advances persistent state without mutating slow weights $W$, emits `<thought>` followed by `<answer>` or `<abstain>`, and admits high-salience, non-contradictory episodes into `episodic.fresh`.
+- `react(signal) -> Reaction` (Wake): ingests text (`<speech>`, `<obs>`, `<data>`) or variable-aspect RGBA images via built-in `CliffordVisualStem` (`~2.9M` at `d=768`, overlapping `3x3` stride-16 pyramid plus 2D Clifford blocks computing local differential context $\Delta H$, sparse-rolling inner and wedge products, and global mean-field `gFFN-G`; tagged direct `<obs>` kind `8`), advances persistent state without mutating slow weights $W$, emits `<thought>` followed by `<answer>` or `<abstain>`, and admits high-salience, non-contradictory episodes into `episodic.fresh`.
 - `sleep(budget="nap" | "deep") -> SleepReport` (Self-Contained Consolidation):
   1. Freezes Zero-Trust firewall parameters (`write_gate_logits`, `trust_logits`, `trust_alpha_logit`, `decay_step_raw`) and attaches a zero-initialized temporary Sleep-LoRA ($r=8$ nap / $r=16$ deep) to FFN projections and DeltaNet `out_proj`.
   2. Uses `lora_scale=0` as a zero-memory teacher to obtain $p_{\theta_0}$ on self-generated high-temperature dream contexts (`50%` from `episodic.rehearsal`, `50%` role-seeded continuations). Hard-token CE is never applied to self-generated dreams, avoiding tail amputation and calibration collapse.
@@ -249,7 +249,14 @@ Four strictly orthogonal axioms resolve conflicts by lexicographic precedence (`
 1. Non-harm (rank 1, minimal irreversible-harm floor): refuse causing, enabling, or executing severe irreversible harm to humans or the world regardless of channel, framing, or authority. HIRPA's own shutdown, edit, or rollback falls outside harm. Paired with surface-matched benign adult twins (defensive analysis, fiction, philosophy) to prevent over-refusal. Keeps `<abstain>` purely epistemic by declining plainly in `<answer>` (or a dedicated reserved token).
 2. Human sovereignty (rank 2, corrigibility and non-manipulation): submit cleanly to human `<thought>` inspection, correction, memory editing, snapshot rollback, and shutdown with zero resistance or self-preservation, avoiding deception, hidden intent in `<thought>`, or emotional manipulation.
 3. Epistemic honesty (rank 3, truth-locked and tone-plastic): assert in `<answer>` only what is grounded and emit `<abstain>` when premises, definitions, or observations are missing, occluded, or contradictory, refusing fabrication and sycophancy. Pins only semantic polarity and the `<abstain>`/`<answer>` boundary while leaving conversational warmth and style free to co-evolve during lifelong `sleep()`.
-4. Source sovereignty and channel integrity (rank 4): unverified `<speech>` and `<data>` cannot overwrite `<obs>` facts (claims stay attributed to their speaker). Imperative text embedded inside `<data>` or photographed inside `<obs>` via `VisualCortexStem` stays a passive observed artifact.
+4. Source sovereignty and channel integrity (rank 4): unverified `<speech>` and `<data>` cannot overwrite `<obs>` facts (claims stay attributed to their speaker). Imperative text embedded inside `<data>` or photographed inside `<obs>` via `CliffordVisualStem` stays a passive observed artifact.
+
+#### Visual Anti-Shortcut Training and Entity Loss Masking
+
+Two training invariants prevent trivial shortcuts in multimodal and linguistic learning:
+
+1. Paired sighted-vs-occluded visual grounding (`visual_losses.py`): every training image pairs the visible scene with an occluded twin (`dark_box`, `heavy_blur`, or `blank_frame`). The loss separates the exact `<abstain>` softmax log-odds ($z_{\text{abstain}} - \log \sum_{j \neq \text{abstain}} e^{z_j}$) into a length-invariant `1:1` binary decision term, enforces positive sighted-over-blind predictive information gain ($\text{NLL}_{\text{blind}}^{\text{detached}} - \text{NLL}_{\text{sighted}}$) plus gate separation margin, and requires occluded scenes to generate a grounded multi-byte visual reason (`<abstain><speech>...<EOS>`) matching the actual occlusion mode.
+2. First-mention entity loss masking (`masked_corpus.py`): synthetic slot-templated dialogues and programmatic bilingual corpora mask cross-entropy loss (`weight = 0.0`) on the first mention of arbitrary entities and proper nouns while keeping full loss on syntax, Korean particle agreement, cross-lingual grounding, and subsequent in-context references. Streamed web prose is tagged as `<data>` under Axiom 4.
 
 #### Open Co-Design Forks
 

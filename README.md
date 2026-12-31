@@ -36,11 +36,12 @@ Six choices define the architecture:
 | Component | Design | Why |
 | --- | --- | --- |
 | Frontend | Raw UTF-8 bytes (`0..255`) plus extensible protected role tokens (`12` by default) | Preserves bitfields, checksums, and multilingual scripts with zero BPE dead rows |
-| Built-in vision | From-scratch 4-stage `VisualCortexStem` (`~1.8M`, stride `16`, 2D sinusoidal coords) | Reads variable-aspect RGBA images directly into `<obs>` (kind `8`) with zero external ViT |
+| Built-in vision | From-scratch `CliffordVisualStem` (`~2.9M`, overlapping `3x3` stride-16 pyramid + 2D Clifford blocks with `Delta-H`, sparse-rolling inner/wedge, and global mean-field `gFFN-G`) | Extracts strokes, contours, and occlusion cues directly into `<obs>` (kind `8`) with zero external ViT |
 | Local mixer | `GatedDeltaNet` with reverse-cumsum monotone slot decay | Exact delta-rule overwrite across ordered timescales in constant state |
 | Global door | `NoPE` full attention with unshared per-role log-trust bias | Stops `K=50` repeated lies in `<speech>` or `<data>` from overriding `<obs>` |
 | Depth loop | Weight-shared passes (`1..4`) with a linear stick-breaking exit gate | Gives extra passes to harder prompts and backs out with `<abstain>` |
 | Living sleep & axioms | Effortless `react()` / `sleep()` / `save()` lifecycle anchored by immutable core axioms | Consolidates lifetime experience into fixed-size weights without external eval suites or alignment drift |
+| Visual & corpus anti-shortcut | Paired sighted-vs-occluded visual info-gain loss, length-invariant `<abstain>` log-odds gate, grounded occlusion speech, and first-mention entity loss masking | Eliminates constant `<abstain>` shortcuts and entity-trivia memorization at train time |
 
 ## Living brain runtime and core alignment axioms
 
@@ -141,8 +142,8 @@ pixi run mojo run -I . tests/test_memory_array.mojo
 pixi run mojo run -I . tests/test_gated_deltanet.mojo
 pixi run mojo run -I . tests/test_gated_deltanet_chunkwise.mojo
 
-# ProofWriter Ouro, visual cortex, and shortcut-free loss decoupling tests
-pixi run -e train pytest tests/test_proofwriter_ouro.py tests/test_loop_abstain_stage3.py tests/test_visual_stimuli.py
+# ProofWriter Ouro, Clifford visual cortex, anti-shortcut visual losses, and masked corpus tests
+pixi run -e train pytest tests/test_proofwriter_ouro.py tests/test_loop_abstain_stage3.py tests/test_visual_stimuli.py tests/test_visual_losses.py tests/test_masked_corpus.py
 
 # Pure-JAX / StableHLO TPU relay tests (causality, LastKV parity, 4-pass JIT)
 uv run --no-project --with jax --with numpy --with pytest \
@@ -165,10 +166,12 @@ hirpa/
 │   ├── tensor.mojo                     # Mojo 1.3 TileTensor and RAII FloatStorage
 │   ├── model/                          # Memory array, brain plasticity, chunkwise GatedDeltaNet
 │   ├── data/                           # Multilingual Mojo seed bank and verifiable generators
-│   └── torch_hirpa/cognitive_core/     # ZeroTrustDualDoorHIRPA, layers, frontend
+│   └── torch_hirpa/cognitive_core/     # ZeroTrustDualDoorHIRPA, CliffordVisualStem, visual_losses, masked_corpus
 ├── scripts/
 │   ├── audit_decision_shortcuts.py     # Shortcut audit gate for decision splits
 │   ├── run_proofwriter_ouro.py         # Ouro 1..4 trainer with decoupled answer/thought loss
+│   ├── run_live_cls_pilot.py           # Live two-parent CLS + multimodal Option A loop
+│   ├── run_strategy_b_fluency.py       # 3-pillar anti-memorization fluency + visual grounding trainer
 │   └── kaggle_tpu_relay/               # Pure-JAX model, pmap relay trainer, NPZ packer
 ├── docs/                               # Scale-up, Mojo 1.3/Kaggle blueprint, TRC proposal
 ├── ideas/                              # Experiment log and architecture notes
