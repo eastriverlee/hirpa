@@ -92,6 +92,8 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         )
 
         self.apply(self._init_weights)
+        if self.visual_cortex is not None:
+            self.visual_cortex.reset_projection_scale()
 
     def _init_weights(self, module: nn.Module) -> None:
         if isinstance(module, (nn.Linear, nn.Embedding)):

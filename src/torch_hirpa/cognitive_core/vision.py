@@ -72,6 +72,10 @@ class VisualCortexStem(nn.Module):
         self.to_model = nn.Linear(c4, model_dimension, bias=False)
         self.size_token_proj = nn.Linear(2, model_dimension, bias=True)
         self.output_norm = RMSNorm(model_dimension, epsilon=rms_norm_epsilon)
+        self.reset_projection_scale()
+
+    def reset_projection_scale(self) -> None:
+        nn.init.kaiming_normal_(self.to_model.weight, nonlinearity="linear")
 
     def forward(self, images: torch.Tensor) -> torch.Tensor:
         """Encode `[B, C, H, W]` (`C=3` or `4`, `[0,1]`) into `[B, 1 + Gh*Gw, d]`."""
@@ -84,7 +88,8 @@ class VisualCortexStem(nn.Module):
             )
             images = torch.cat([images, alpha], dim=1)
 
-        features = F.silu(self.conv_stage1(images))
+        centered = images * 2.0 - 1.0
+        features = F.silu(self.conv_stage1(centered))
         features = F.silu(self.conv_stage2(features))
         features = F.silu(self.conv_stage3(features))
         features = F.silu(self.conv_stage4(features))
@@ -97,7 +102,7 @@ class VisualCortexStem(nn.Module):
         positions = build_2d_sinusoidal_positions(
             grid_height, grid_width, self.model_dimension, images.device, patch_tokens.dtype
         )
-        patch_tokens = patch_tokens + positions.unsqueeze(0)
+        patch_tokens = patch_tokens + 0.25 * positions.unsqueeze(0)
 
         size_vector = torch.tensor(
             [[float(height) / 1024.0, float(width) / 1024.0]],
