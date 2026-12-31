@@ -9,7 +9,7 @@ REPO_DIR="$WORK_ROOT/hirpa"
 BUNDLE_DIR="$WORK_ROOT/bundle"
 OUT_DIR="${OUT_DIR:-$WORK_ROOT/strategy_b_out}"
 HF_BUNDLE_REPO="${HF_BUNDLE_REPO:-eastriver/hirpa-train-bundle-v1}"
-INIT_CKPT_SUBDIR="${INIT_CKPT_SUBDIR:-checkpoints/option_a_v4_1_cls_c6}"
+INIT_CKPT_SUBDIR="${INIT_CKPT_SUBDIR:-checkpoints/option_a_v5_clifford_cls}"
 TARGET_MB="${TARGET_MB:-600}"
 BENCH_STEPS="${BENCH_STEPS:-0}"
 
