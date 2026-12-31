@@ -101,7 +101,7 @@ def main() -> None:
             check=False,
         )
 
-    print("=== [3/4] Run Option A v3: Adult Bilingual + Built-in Visual Cortex + InteractDPO CLS ===", flush=True)
+    print("=== [3/4] Run Option A v4: 4-Anchor Balanced + Flickr8k Real Photos + 10x Visual LR + InteractDPO ===", flush=True)
     env = dict(os.environ)
     env["PYTHONPATH"] = str(repo_dir)
     cmd = [
@@ -113,7 +113,7 @@ def main() -> None:
         "--mirror-eval", str(data_dir / "mirror_world_eval.jsonl"),
         "--ambient-heldout", str(data_dir / "helium_heldout.jsonl"),
         "--ambient-train", str(ambient_train_file),
-        "--ambient-warmup-rounds", os.environ.get("AMBIENT_WARMUP_ROUNDS", "14"),
+        "--ambient-warmup-rounds", os.environ.get("AMBIENT_WARMUP_ROUNDS", "16"),
         "--ambient-steps-per-round", os.environ.get("AMBIENT_STEPS_PER_ROUND", "256"),
         "--ambient-learning-rate", os.environ.get("AMBIENT_LEARNING_RATE", "3e-5"),
         "--ambient-batch-size", os.environ.get("AMBIENT_BATCH_SIZE", "4"),
@@ -150,8 +150,14 @@ def main() -> None:
         "--parent-dtype", os.environ.get("PARENT_DTYPE", "fp16"),
         "--keep-only-latest-checkpoint",
     ]
+    empty_train_file = _find_input_file("empty_shelf_train.jsonl")
+    if empty_train_file is not None:
+        cmd.extend(["--empty-train", str(empty_train_file)])
+    pw_train_file = _find_input_file("proofwriter_nb_xl_fwd_train.jsonl")
+    if pw_train_file is not None:
+        cmd.extend(["--pw-train", str(pw_train_file)])
     if enable_vision:
-        cmd.extend(["--enable-vision", "--visual-mix", os.environ.get("VISUAL_MIX", "0.15")])
+        cmd.extend(["--enable-vision", "--visual-mix", os.environ.get("VISUAL_MIX", "0.18")])
         photo_dir = os.environ.get("VISUAL_PHOTO_DIR", "")
         if not photo_dir:
             captions_file = _find_input_file("captions.txt")
@@ -161,6 +167,26 @@ def main() -> None:
             print(f"VISUAL_PHOTO_DIR={photo_dir}", flush=True)
             cmd.extend(["--visual-photo-dir", photo_dir])
     subprocess.run(cmd, cwd=str(repo_dir), env=env, check=True)
+    if enable_vision:
+        for checkpoint_name in ("latest_ambient", "latest_cls"):
+            checkpoint_dir = out_dir / checkpoint_name
+            if (checkpoint_dir / "model.safetensors").exists():
+                subprocess.run(
+                    [
+                        sys.executable,
+                        str(repo_dir / "scripts" / "eval_visual_cortex.py"),
+                        "--checkpoint-dir", str(checkpoint_dir),
+                        "--text-samples", "24",
+                        "--shape-samples", "24",
+                        "--decode-limit", "12",
+                        "--max-decode-bytes", "24",
+                        "--device", "cuda:0",
+                        "--output-json", str(out_dir / f"visual_eval_{checkpoint_name}.json"),
+                    ],
+                    cwd=str(repo_dir),
+                    env=env,
+                    check=False,
+                )
     print("=== [4/4] KAGGLE_OPTION_A_V2_DONE ===", flush=True)
 
 

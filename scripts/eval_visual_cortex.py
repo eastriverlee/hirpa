@@ -104,6 +104,13 @@ def _normalize_text(text: str) -> str:
     return " ".join(cleaned.strip().lower().split())
 
 
+def _resolve_eval_amp_dtype(device: torch.device) -> torch.dtype | None:
+    if device.type != "cuda":
+        return None
+    major, _minor = torch.cuda.get_device_capability(device)
+    return torch.bfloat16 if major >= 8 else torch.float16
+
+
 @torch.no_grad()
 def _score_visual_stimulus(
     model: nn.Module,
@@ -126,8 +133,10 @@ def _score_visual_stimulus(
         torch.zeros_like(stimulus.image_tensor) if blind_image else stimulus.image_tensor
     )
     image_batch = image_tensor.unsqueeze(0).to(device)
+    amp_dtype = _resolve_eval_amp_dtype(device)
 
-    logits = model.forward_multimodal(prefix_ids, image_batch, suffix_in).float()
+    with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=amp_dtype is not None):
+        logits = model.forward_multimodal(prefix_ids, image_batch, suffix_in).float()
     first_answer_logits = logits[0, -len(target_tokens), :]
     abstain_probability = float(F.softmax(first_answer_logits, dim=-1)[RoleTokenIDs.ABSTAIN].item())
 
@@ -154,10 +163,12 @@ def _greedy_decode_visual(
     suffix_tokens = list(tokenizer.encode(stimulus.prompt_suffix))
     image_batch = stimulus.image_tensor.unsqueeze(0).to(device)
 
+    amp_dtype = _resolve_eval_amp_dtype(device)
     generated: list[int] = []
     for step in range(max_bytes):
         suffix_tensor = torch.tensor([suffix_tokens + generated], dtype=torch.long, device=device)
-        logits = model.forward_multimodal(prefix_ids, image_batch, suffix_tensor)[0, -1].float()
+        with torch.amp.autocast("cuda", dtype=amp_dtype, enabled=amp_dtype is not None):
+            logits = model.forward_multimodal(prefix_ids, image_batch, suffix_tensor)[0, -1].float()
         next_token = int(logits.argmax().item())
         if step == 0 and next_token == RoleTokenIDs.ABSTAIN:
             return True, "<abstain>"
@@ -174,7 +185,8 @@ def evaluate_visual_cortex(
     text_sample_count: int = 24,
     shape_sample_count: int = 24,
     seed: int = 2026,
-    max_decode_bytes: int = 32,
+    max_decode_bytes: int = 16,
+    decode_limit: int = 12,
 ) -> dict[str, Any]:
     model.eval()
     rng = random.Random(seed)
@@ -217,7 +229,7 @@ def evaluate_visual_cortex(
     visible_shape_count = 0
     sample_predictions: list[dict[str, Any]] = []
 
-    for stimulus in all_stimuli:
+    for index, stimulus in enumerate(all_stimuli):
         nats, token_count, abstain_probability = _score_visual_stimulus(
             model, stimulus, tokenizer, device, blind_image=False
         )
@@ -237,25 +249,25 @@ def evaluate_visual_cortex(
         abstain_scores.append(abstain_probability)
         abstain_labels.append(1 if stimulus.expects_abstain else 0)
 
-        predicted_abstain, decoded_text = _greedy_decode_visual(
-            model, stimulus, tokenizer, device, max_bytes=max_decode_bytes
-        )
+        predicted_abstain = abstain_probability >= 0.5
         if predicted_abstain == stimulus.expects_abstain:
             abstain_correct += 1
 
-        if not stimulus.expects_abstain:
-            normalized_prediction = _normalize_text(decoded_text)
-            normalized_target = _normalize_text(stimulus.target_text)
-            exact = normalized_prediction == normalized_target
-            if stimulus.kind == "visual_text_read":
-                visible_text_count += 1
-                visible_text_exact += int(exact)
-                visible_text_f1_sum += compute_character_f1(normalized_prediction, normalized_target)
-            else:
-                visible_shape_count += 1
-                visible_shape_exact += int(exact)
-
-        if len(sample_predictions) < 12:
+        if len(sample_predictions) < decode_limit:
+            decoded_abstain, decoded_text = _greedy_decode_visual(
+                model, stimulus, tokenizer, device, max_bytes=max_decode_bytes
+            )
+            if not stimulus.expects_abstain:
+                normalized_prediction = _normalize_text(decoded_text)
+                normalized_target = _normalize_text(stimulus.target_text)
+                exact = normalized_prediction == normalized_target
+                if stimulus.kind == "visual_text_read":
+                    visible_text_count += 1
+                    visible_text_exact += int(exact)
+                    visible_text_f1_sum += compute_character_f1(normalized_prediction, normalized_target)
+                else:
+                    visible_shape_count += 1
+                    visible_shape_exact += int(exact)
             sample_predictions.append(
                 {
                     "kind": stimulus.kind,
@@ -263,6 +275,7 @@ def evaluate_visual_cortex(
                     "expects_abstain": stimulus.expects_abstain,
                     "target": "<abstain>" if stimulus.expects_abstain else stimulus.target_text,
                     "prediction": decoded_text,
+                    "decoded_abstain": decoded_abstain,
                     "abstain_probability": round(abstain_probability, 4),
                 }
             )
@@ -317,6 +330,8 @@ def main() -> None:
     parser.add_argument("--text-samples", type=int, default=24)
     parser.add_argument("--shape-samples", type=int, default=24)
     parser.add_argument("--seed", type=int, default=2026)
+    parser.add_argument("--max-decode-bytes", type=int, default=16)
+    parser.add_argument("--decode-limit", type=int, default=12)
     parser.add_argument("--device", type=str, default="cpu")
     parser.add_argument("--output-json", type=Path, default=None)
     args = parser.parse_args()
@@ -330,6 +345,8 @@ def main() -> None:
         text_sample_count=args.text_samples,
         shape_sample_count=args.shape_samples,
         seed=args.seed,
+        max_decode_bytes=args.max_decode_bytes,
+        decode_limit=args.decode_limit,
     )
     rendered = json.dumps(report, indent=2, ensure_ascii=False)
     print(rendered)

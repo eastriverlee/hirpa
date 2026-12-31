@@ -142,6 +142,8 @@ def _clean_generated_speech(raw_text: str) -> str:
     cleaned = re.sub(r"</?parent>", "", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"^(CLEAR|UNCLEAR)\s*:\s*", "", cleaned.strip(), flags=re.IGNORECASE)
     cleaned = re.sub(r"^(?:상대방|화자|Partner|Speaker)\s*:\s*", "", cleaned.strip(), flags=re.IGNORECASE)
+    cleaned = re.sub(r"\*\*(?:Question|Answer|질문|답변)\s*:\*\*\s*", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"^(?:Question|Answer)\s*:\s*", "", cleaned.strip(), flags=re.IGNORECASE)
     cleaned = " ".join(cleaned.strip().split())
     lowered = cleaned.lower()
     if lowered.startswith("thought ") or lowered == "thought":
@@ -197,7 +199,8 @@ def build_two_parent_prompt(
     if lang == "ko":
         system = (
             "당신은 학습 중인 파트너(HIRPA)와 내용 자체에 집중해 대화를 이어가는 지적 멘토입니다. "
-            "문장 자연스러움·문법·표현 다양성을 평가하거나 질문을 대신 고쳐 쓰지 마세요. "
+            "문장 자연스러움·문법·표현 다양성을 평가하거나 '상대 발화가 불완전하여', '기록에 명시되어' 같은 "
+            "메타 분석 문구 없이 상대에게 직접 말하듯 자연스럽게 답하세요. "
             f"대화 스타일: {register_hint}. {maturity_rule} "
             "상대가 빠진 정보나 모르는 개념을 알아들을 수 있게 물었으면 첫 단어를 CLEAR: 로 시작하고 "
             "바로 내용에 대한 한국어 1~2문장으로 답하며 사고를 한 걸음 더 자극하세요. "
@@ -211,11 +214,11 @@ def build_two_parent_prompt(
         )
         return system, user
     system = (
-        "You are an intellectual conversation partner talking with HIRPA, focusing solely on substance. "
-        "Do not judge grammar, fluency, or phrasing diversity, and do not rewrite their question. "
+        "You are an intellectual conversation partner talking directly with HIRPA, focusing solely on substance. "
+        "Do not write meta-commentary like 'The known fact states' or 'Question:/Answer:', and do not judge grammar. "
         f"Style: {register_hint}. {maturity_rule} "
         "If they clearly asked about the missing detail or undefined concept, start with CLEAR: "
-        "followed immediately by 1-2 substantive sentences that answer and nudge deeper reasoning. "
+        "followed immediately by 1-2 substantive conversational sentences that answer and nudge deeper reasoning. "
         "If their intent is unclear, start with UNCLEAR: followed immediately by 1-2 calm adult sentences "
         "highlighting the key premise or structure of the scene."
     )
@@ -1453,6 +1456,83 @@ def _build_grad_scaler(enabled: bool) -> Any:
     return torch.cuda.amp.GradScaler(enabled=True)
 
 
+def _build_pilot_optimizer(
+    model: nn.Module,
+    kind: str,
+    learning_rate: float,
+    visual_lr_multiplier: float = 10.0,
+) -> torch.optim.AdamW:
+    visual_cortex = getattr(model, "visual_cortex", None)
+    if visual_cortex is None:
+        optimizer, _ = _build_optimizer(model, kind, learning_rate)
+        return optimizer
+
+    visual_ids = {id(parameter) for parameter in visual_cortex.parameters()}
+    visual_parameters = list(visual_cortex.parameters())
+    gate_ids: set[int] = set()
+    gate_parameters: list[nn.Parameter] = []
+    if hasattr(model, "write_gate_logits") and hasattr(model, "trust_logits"):
+        gate_parameters = [model.write_gate_logits, model.trust_logits]
+        gate_ids = {id(parameter) for parameter in gate_parameters}
+
+    base_parameters = [
+        parameter
+        for parameter in model.parameters()
+        if id(parameter) not in visual_ids and id(parameter) not in gate_ids
+    ]
+    groups: list[dict[str, Any]] = [
+        {"params": base_parameters, "lr": learning_rate, "weight_decay": 0.01},
+        {
+            "params": visual_parameters,
+            "lr": learning_rate * visual_lr_multiplier,
+            "weight_decay": 0.01,
+        },
+    ]
+    if gate_parameters:
+        gate_multiplier = 6.0 if getattr(model, "anchored_floor", False) else 4.0
+        groups.append(
+            {
+                "params": gate_parameters,
+                "lr": learning_rate * gate_multiplier,
+                "weight_decay": 0.0,
+            }
+        )
+    return torch.optim.AdamW(groups)
+
+
+def _sample_anchor_example(
+    decision_items: list[dict[str, Any]],
+    proofwriter_items: list[dict[str, Any]],
+    empty_shelf_items: list[dict[str, Any]],
+    rng: random.Random,
+    tokenizer: ProtectedByteSubwordTokenizer,
+) -> Any:
+    pools: list[tuple[float, str]] = [(0.20, "rc")]
+    if decision_items:
+        pools.append((0.30, "decision"))
+    if proofwriter_items:
+        pools.append((0.30, "proofwriter"))
+    if empty_shelf_items:
+        pools.append((0.20, "empty_shelf"))
+
+    total_weight = sum(weight for weight, _ in pools)
+    cursor = rng.random() * total_weight
+    chosen = "rc"
+    for weight, pool_name in pools:
+        cursor -= weight
+        if cursor <= 0.0:
+            chosen = pool_name
+            break
+
+    if chosen == "decision":
+        return _decision_item_to_example(rng.choice(decision_items), tokenizer, use_thought=False)
+    if chosen == "proofwriter":
+        return _decision_item_to_example(rng.choice(proofwriter_items), tokenizer, use_thought=False)
+    if chosen == "empty_shelf":
+        return _decision_item_to_example(rng.choice(empty_shelf_items), tokenizer, use_thought=False)
+    return sample_rc_thought_train_example(rng, tokenizer)
+
+
 def _run_grad_step(
     loss: torch.Tensor,
     model: nn.Module,
@@ -1554,9 +1634,16 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     ambient_max_drop = float(getattr(args, "ambient_max_drop", max(args.max_drop, 0.035)))
 
     decision_train_items = load_decision_jsonl(Path(args.decision_train)) if args.decision_train else []
+    empty_train_items = load_decision_jsonl(Path(args.empty_train)) if getattr(args, "empty_train", "") else []
+    pw_train_items = load_decision_jsonl(Path(args.pw_train)) if getattr(args, "pw_train", "") else []
     decision_ood_items = load_decision_jsonl(Path(args.decision_ood)) if args.decision_ood else []
     empty_ood_items = load_decision_jsonl(Path(args.empty_ood)) if args.empty_ood else []
     pw_eval_items = load_decision_jsonl(Path(args.pw_eval))[: args.pw_eval_limit] if args.pw_eval else []
+    print(
+        f"[anchors] decision={len(decision_train_items)} pw={len(pw_train_items)} "
+        f"empty={len(empty_train_items)} ambient={len(ambient_train_rows)}",
+        flush=True,
+    )
 
     baseline_canary = evaluate_frozen_canaries(
         model, exit_gate, tokenizer, decision_ood_items, empty_ood_items, pw_eval_items,
@@ -1581,13 +1668,14 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     current_bpb = baseline_bpb
     latest_promoted_canary = dict(baseline_canary)
     ambient_history: list[dict[str, Any]] = []
-    if ambient_train_rows and ambient_warmup_rounds > 0:
-        ambient_cursor = 0
+    ambient_cursor = 0
+    if ambient_train_rows:
         rng.shuffle(ambient_train_rows)
+    if ambient_train_rows and ambient_warmup_rounds > 0:
         for round_index in range(1, ambient_warmup_rounds + 1):
             round_start = time.time()
             model_snap, gate_snap = _snapshot_state(model, exit_gate)
-            optimizer, _ = _build_optimizer(model, kind, ambient_lr)
+            optimizer = _build_pilot_optimizer(model, kind, ambient_lr, visual_lr_multiplier=10.0)
             scaler = _build_grad_scaler(use_grad_scaler)
             model.train()
             grad_accum = ambient_grad_accum
@@ -1621,11 +1709,9 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                     anchor_sequences: list[list[int]] = []
                     anchor_weights: list[list[float]] = []
                     for _ in range(ambient_batch_size):
-                        if decision_train_items and rng.random() < 0.65:
-                            item = rng.choice(decision_train_items)
-                            example = _decision_item_to_example(item, tokenizer, use_thought=False)
-                        else:
-                            example = sample_rc_thought_train_example(rng, tokenizer)
+                        example = _sample_anchor_example(
+                            decision_train_items, pw_train_items, empty_train_items, rng, tokenizer
+                        )
                         anchor_sequences.append(list(example.prompt_ids) + list(example.target_ids))
                         anchor_weights.append(
                             [0.0] * len(example.prompt_ids)
@@ -1875,8 +1961,13 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             if system1_scorer is not None and best_embedding:
                 system1_scorer.remember(best_embedding)
             advantage = best_dopamine - mean_dopamine
-            if best_utterance.strip() and advantage > 0.008 and best_dopamine >= 0.04:
-                reward_weight = min(0.75, max(0.08, advantage * 3.0))
+            if (
+                best_utterance.strip()
+                and advantage > 0.015
+                and best_dopamine >= 0.22
+                and best_novelty >= 0.45
+            ):
+                reward_weight = min(0.75, max(0.10, advantage * 3.0))
                 dopamine_self_pairs.append((str(scenario["prompt"]), best_utterance, reward_weight))
             if (
                 best_utterance.strip()
@@ -1950,7 +2041,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
 
         model_snap, gate_snap = _snapshot_state(model, exit_gate)
         selected_verified = buffer.select_farthest_point(max(1, int(args.sleep_steps * 0.15)))
-        optimizer, _ = _build_optimizer(model, kind, args.learning_rate)
+        optimizer = _build_pilot_optimizer(model, kind, args.learning_rate, visual_lr_multiplier=10.0)
         scaler = _build_grad_scaler(use_grad_scaler)
         model.train()
         sleep_losses: list[float] = []
@@ -1972,7 +2063,18 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                         photo_caption_pairs=visual_photo_caption_pairs or None,
                     )
                 loss = _compute_visual_stimulus_loss(model, stimulus, tokenizer, device, amp_dtype)
-            elif roll < 0.35 and (
+            elif ambient_train_rows and roll < (visual_mix * 0.5 + 0.15):
+                token_batch, weight_batch, ambient_cursor = _pack_ambient_batch(
+                    ambient_train_rows,
+                    ambient_cursor,
+                    1,
+                    ambient_sequence_length,
+                    tokenizer,
+                )
+                loss = _compute_batched_sleep_loss(
+                    model, ref_model, token_batch, weight_batch, ambient_kl_beta, device, amp_dtype
+                )
+            elif roll < 0.48 and (
                 selected_verified
                 or interact_dpo_pairs
                 or dopamine_self_pairs
@@ -2025,11 +2127,9 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                         model, ref_model, tokens, weights, args.kl_beta, device, amp_dtype
                     )
             else:
-                if decision_train_items and rng.random() < 0.65:
-                    item = rng.choice(decision_train_items)
-                    example = _decision_item_to_example(item, tokenizer, use_thought=False)
-                else:
-                    example = sample_rc_thought_train_example(rng, tokenizer)
+                example = _sample_anchor_example(
+                    decision_train_items, pw_train_items, empty_train_items, rng, tokenizer
+                )
                 tokens = list(example.prompt_ids) + list(example.target_ids)
                 weights = [0.0] * len(example.prompt_ids) + [ANCHOR_LOSS_WEIGHT] * len(example.target_ids)
                 loss = _compute_weighted_sleep_loss(
