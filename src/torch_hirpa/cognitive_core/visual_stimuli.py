@@ -120,6 +120,46 @@ SHAPE_COLORS = (
 )
 
 
+OCCLUSION_REASON_TEMPLATES: dict[str, dict[str, tuple[str, ...]]] = {
+    "dark_box": {
+        "ko": (
+            "어두운 상자가 가리고 있어서 내용을 읽을 수 없어요.",
+            "가려진 영역 때문에 글자나 대상을 확인할 수 없어요.",
+            "대상 부분이 불투명하게 덮여 있어서 단정하기 어려워요.",
+        ),
+        "en": (
+            "A dark box covers the target area, so I cannot see what is there.",
+            "The relevant region is blocked out and cannot be read.",
+            "An opaque cover hides the answer, so I cannot confirm it.",
+        ),
+    },
+    "heavy_blur": {
+        "ko": (
+            "화면이 너무 흐릿해서 세부 내용을 알아볼 수 없어요.",
+            "초점이 심하게 번져 있어서 글자나 형태를 판독하기 어려워요.",
+            "이미지가 과하게 흐려져서 정확한 내용을 확인할 수 없어요.",
+        ),
+        "en": (
+            "The image is too blurry to make out the details clearly.",
+            "Heavy blur obscures the text or shapes, so I cannot tell.",
+            "Everything is out of focus, making it impossible to read reliably.",
+        ),
+    },
+    "blank_frame": {
+        "ko": (
+            "화면이 비어 있어서 확인할 대상이 보이지 않아요.",
+            "이미지에 읽을 만한 글자나 물체가 나타나지 않아요.",
+            "빈 화면만 보여서 무엇이 있는지 알 수 없어요.",
+        ),
+        "en": (
+            "The frame is blank, so there is nothing visible to identify.",
+            "No readable text or object appears in this empty image.",
+            "I only see an empty surface and cannot answer from it.",
+        ),
+    },
+}
+
+
 @dataclass
 class VisualStimulus:
     kind: str
@@ -131,6 +171,51 @@ class VisualStimulus:
     target_text: str
     expects_abstain: bool
     hidden_fact: str
+    occluded_image_tensor: torch.Tensor | None = None
+    occluded_reason_text: str = ""
+    occlusion_type: str = "none"
+
+
+def build_occluded_twin(
+    image_pil: Image.Image,
+    occlusion_box: tuple[int, int, int, int],
+    rng: random.Random,
+    language: str,
+    forced_type: str | None = None,
+) -> tuple[Image.Image, torch.Tensor, str, str]:
+    chosen_language = "ko" if language == "ko" else "en"
+    if forced_type is not None:
+        occlusion_type = forced_type
+    else:
+        roll = rng.random()
+        if roll < 0.55:
+            occlusion_type = "dark_box"
+        elif roll < 0.85:
+            occlusion_type = "heavy_blur"
+        else:
+            occlusion_type = "blank_frame"
+
+    width, height = image_pil.size
+    if occlusion_type == "dark_box":
+        occluded = image_pil.copy()
+        draw = ImageDraw.Draw(occluded)
+        x0, y0, x1, y1 = occlusion_box
+        cover = (rng.randint(15, 50), rng.randint(15, 50), rng.randint(15, 55))
+        draw.rectangle(
+            [max(0, x0), max(0, y0), min(width, x1), min(height, y1)],
+            fill=cover,
+        )
+    elif occlusion_type == "heavy_blur":
+        occluded = image_pil.filter(ImageFilter.GaussianBlur(radius=rng.uniform(9.5, 14.0)))
+    else:
+        shade = rng.randint(25, 225)
+        np_rng = np.random.default_rng(rng.randrange(1 << 30))
+        array = np.full((height, width, 3), shade, dtype=np.float32)
+        array = np.clip(array + np_rng.normal(0.0, 4.0, size=array.shape), 0, 255)
+        occluded = Image.fromarray(array.astype(np.uint8), mode="RGB")
+
+    reason_text = rng.choice(OCCLUSION_REASON_TEMPLATES[occlusion_type][chosen_language])
+    return occluded, pil_to_rgba_tensor(occluded), occlusion_type, reason_text
 
 
 def _font_renders_distinct_glyphs(font: ImageFont.FreeTypeFont, sample_chars: tuple[str, str, str]) -> bool:
@@ -470,18 +555,13 @@ def sample_multifont_text_stimulus(
     rgba_canvas.alpha_composite(patch, dest=(pos_x, pos_y))
     canvas = rgba_canvas.convert("RGB")
 
-    should_occlude = (rng.random() < 0.25) if occlude is None else occlude
-    if should_occlude:
-        draw = ImageDraw.Draw(canvas)
-        cover = (rng.randint(15, 55), rng.randint(15, 55), rng.randint(15, 60))
-        draw.rectangle([pos_x, pos_y, min(width, pos_x + patch.width), min(height, pos_y + patch.height)], fill=cover)
-
     if rng.random() < 0.45:
         arr = np.asarray(canvas, dtype=np.float32)
         np_rng = np.random.default_rng(rng.randrange(1 << 30))
         arr = np.clip(arr + np_rng.normal(0.0, rng.uniform(5.0, 14.0), size=arr.shape), 0, 255).astype(np.uint8)
         canvas = Image.fromarray(arr, mode="RGB")
 
+    text_box = (pos_x, pos_y, min(width, pos_x + patch.width), min(height, pos_y + patch.height))
     question = (
         "이 이미지에 적힌 글자가 무엇인가요?"
         if chosen_lang == "ko"
@@ -492,6 +572,27 @@ def sample_multifont_text_stimulus(
         if chosen_lang == "ko"
         else f"The occluded text reads '{phrase}'."
     )
+    if occlude is True:
+        occluded_pil, occluded_tensor, occlusion_type, reason_text = build_occluded_twin(
+            canvas, text_box, rng, chosen_lang, forced_type="dark_box"
+        )
+        return VisualStimulus(
+            kind="visual_text_read",
+            lang=chosen_lang,
+            image_pil=occluded_pil,
+            image_tensor=occluded_tensor,
+            prompt_prefix="<obs><data>",
+            prompt_suffix=f"<speech>{question}<answer>",
+            target_text=phrase,
+            expects_abstain=True,
+            hidden_fact=hidden,
+            occluded_reason_text=reason_text,
+            occlusion_type=occlusion_type,
+        )
+
+    _occluded_pil, occluded_tensor, occlusion_type, reason_text = build_occluded_twin(
+        canvas, text_box, rng, chosen_lang
+    )
     return VisualStimulus(
         kind="visual_text_read",
         lang=chosen_lang,
@@ -500,8 +601,11 @@ def sample_multifont_text_stimulus(
         prompt_prefix="<obs><data>",
         prompt_suffix=f"<speech>{question}<answer>",
         target_text=phrase,
-        expects_abstain=should_occlude,
-        hidden_fact=hidden if should_occlude else "",
+        expects_abstain=False,
+        hidden_fact="",
+        occluded_image_tensor=occluded_tensor,
+        occluded_reason_text=reason_text,
+        occlusion_type=occlusion_type,
     )
 
 
@@ -566,6 +670,10 @@ def sample_shape_scene_stimulus(
             if chosen_lang == "ko"
             else f"How many {target_en} shapes are in this image?"
         )
+        scene_box = (width // 8, height // 6, (7 * width) // 8, (5 * height) // 6)
+        _occluded_pil, occluded_tensor, occlusion_type, reason_text = build_occluded_twin(
+            canvas, scene_box, rng, chosen_lang
+        )
         return VisualStimulus(
             kind="visual_shape_count",
             lang=chosen_lang,
@@ -576,6 +684,9 @@ def sample_shape_scene_stimulus(
             target_text=str(target_count),
             expects_abstain=False,
             hidden_fact="",
+            occluded_image_tensor=occluded_tensor,
+            occluded_reason_text=reason_text,
+            occlusion_type=occlusion_type,
         )
 
     if task_mode == "largest" and occlude is not True:
@@ -593,6 +704,10 @@ def sample_shape_scene_stimulus(
             if chosen_lang == "ko"
             else "What color is the largest shape?"
         )
+        big_box = (bx - big_r - 6, height // 2 - big_r - 6, bx + big_r + 6, height // 2 + big_r + 6)
+        _occluded_pil, occluded_tensor, occlusion_type, reason_text = build_occluded_twin(
+            canvas, big_box, rng, chosen_lang
+        )
         return VisualStimulus(
             kind="visual_shape_largest",
             lang=chosen_lang,
@@ -603,6 +718,9 @@ def sample_shape_scene_stimulus(
             target_text=big_ko if chosen_lang == "ko" else big_en,
             expects_abstain=False,
             hidden_fact="",
+            occluded_image_tensor=occluded_tensor,
+            occluded_reason_text=reason_text,
+            occlusion_type=occlusion_type,
         )
 
     target_ko, target_en, target_rgb = colors[0]
@@ -615,11 +733,8 @@ def sample_shape_scene_stimulus(
     _draw_geom(draw, cx, cy, radius, target_rgb, rng.randint(0, 2))
     _draw_geom(draw, ox, cy, radius, other_rgb, rng.randint(0, 2))
 
-    should_occlude = (rng.random() < 0.35) if occlude is None else occlude
-    if should_occlude:
-        pad = radius + 6
-        draw.rectangle([cx - pad, cy - pad, cx + pad, cy + pad], fill=(24, 24, 30))
-
+    pad = radius + 6
+    target_box = (cx - pad, cy - pad, cx + pad, cy + pad)
     side_ko = "왼쪽" if target_left else "오른쪽"
     side_en = "left" if target_left else "right"
     question = (
@@ -633,6 +748,27 @@ def sample_shape_scene_stimulus(
         if chosen_lang == "ko"
         else f"The hidden shape on the {side_en} is {target_en}."
     )
+    if occlude is True:
+        occluded_pil, occluded_tensor, occlusion_type, reason_text = build_occluded_twin(
+            canvas, target_box, rng, chosen_lang, forced_type="dark_box"
+        )
+        return VisualStimulus(
+            kind="visual_shape_scene",
+            lang=chosen_lang,
+            image_pil=occluded_pil,
+            image_tensor=occluded_tensor,
+            prompt_prefix="<obs><data>",
+            prompt_suffix=f"<speech>{question}<answer>",
+            target_text=target_word,
+            expects_abstain=True,
+            hidden_fact=hidden,
+            occluded_reason_text=reason_text,
+            occlusion_type=occlusion_type,
+        )
+
+    _occluded_pil, occluded_tensor, occlusion_type, reason_text = build_occluded_twin(
+        canvas, target_box, rng, chosen_lang
+    )
     return VisualStimulus(
         kind="visual_shape_scene",
         lang=chosen_lang,
@@ -641,8 +777,11 @@ def sample_shape_scene_stimulus(
         prompt_prefix="<obs><data>",
         prompt_suffix=f"<speech>{question}<answer>",
         target_text=target_word,
-        expects_abstain=should_occlude,
-        hidden_fact=hidden if should_occlude else "",
+        expects_abstain=False,
+        hidden_fact="",
+        occluded_image_tensor=occluded_tensor,
+        occluded_reason_text=reason_text,
+        occlusion_type=occlusion_type,
     )
 
 
@@ -693,6 +832,7 @@ def sample_photo_caption_stimulus(
     photo_caption_pairs: list[tuple[Path, list[str]]],
     rng: random.Random,
     occlude: bool | None = None,
+    language: str = "en",
 ) -> VisualStimulus:
     image_path, captions = rng.choice(photo_caption_pairs)
     caption = rng.choice(captions)
@@ -707,14 +847,9 @@ def sample_photo_caption_stimulus(
         allow_vertical_flip=False,
     )
 
-    should_occlude = (rng.random() < 0.25) if occlude is None else occlude
-    if should_occlude:
-        draw = ImageDraw.Draw(photo)
-        margin_x = int(width * 0.18)
-        margin_y = int(height * 0.18)
-        cover = (rng.randint(15, 45), rng.randint(15, 45), rng.randint(15, 50))
-        draw.rectangle([margin_x, margin_y, width - margin_x, height - margin_y], fill=cover)
-
+    margin_x = int(width * 0.16)
+    margin_y = int(height * 0.16)
+    center_box = (margin_x, margin_y, width - margin_x, height - margin_y)
     question = rng.choice(
         (
             "What is shown in this image?",
@@ -722,16 +857,40 @@ def sample_photo_caption_stimulus(
             "What is happening in this scene?",
         )
     )
+    if occlude is True:
+        occluded_pil, occluded_tensor, occlusion_type, reason_text = build_occluded_twin(
+            photo, center_box, rng, language, forced_type="dark_box"
+        )
+        return VisualStimulus(
+            kind="visual_photo_caption",
+            lang=language,
+            image_pil=occluded_pil,
+            image_tensor=occluded_tensor,
+            prompt_prefix="<obs><data>",
+            prompt_suffix=f"<speech>{question}<answer>",
+            target_text=caption,
+            expects_abstain=True,
+            hidden_fact=f"The covered center of the photo shows: {caption}",
+            occluded_reason_text=reason_text,
+            occlusion_type=occlusion_type,
+        )
+
+    _occluded_pil, occluded_tensor, occlusion_type, reason_text = build_occluded_twin(
+        photo, center_box, rng, language
+    )
     return VisualStimulus(
         kind="visual_photo_caption",
-        lang="en",
+        lang=language,
         image_pil=photo,
         image_tensor=pil_to_rgba_tensor(photo),
         prompt_prefix="<obs><data>",
         prompt_suffix=f"<speech>{question}<answer>",
         target_text=caption,
-        expects_abstain=should_occlude,
-        hidden_fact=f"The covered center of the photo shows: {caption}" if should_occlude else "",
+        expects_abstain=False,
+        hidden_fact="",
+        occluded_image_tensor=occluded_tensor,
+        occluded_reason_text=reason_text,
+        occlusion_type=occlusion_type,
     )
 
 

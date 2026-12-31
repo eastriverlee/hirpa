@@ -43,6 +43,7 @@ from src.torch_hirpa.cognitive_core.frontend import (
 )
 from src.torch_hirpa.cognitive_core.masked_corpus import pack_masked_template_batch
 from src.torch_hirpa.cognitive_core.thought_tasks import sample_rc_thought_train_example
+from src.torch_hirpa.cognitive_core.visual_losses import compute_paired_visual_loss
 from src.torch_hirpa.cognitive_core.visual_stimuli import (
     FontPool,
     VisualStimulus,
@@ -817,8 +818,9 @@ def generate_live_visual_parent_lessons(
     for index in range(lesson_count):
         lang = "ko" if (index % 2 == 0) else "en"
         image_path, captions = rng.choice(photo_caption_pairs)
-        stimulus = sample_photo_caption_stimulus([(image_path, captions)], rng)
-        stimulus.lang = lang
+        stimulus = sample_photo_caption_stimulus(
+            [(image_path, captions)], rng, occlude=False, language=lang
+        )
         question = (
             rng.choice(("이 사진에는 무엇이 보이나요?", "이 장면을 설명해 주세요.", "사진 속에서 어떤 일이 일어나고 있나요?"))
             if lang == "ko"
@@ -826,8 +828,6 @@ def generate_live_visual_parent_lessons(
         )
         stimulus.prompt_suffix = f"<speech>{question}<answer>"
         lessons.append(stimulus)
-        if stimulus.expects_abstain:
-            continue
 
         joined_captions = " / ".join(captions[:4])
         maturity_rule = _maturity_guidance(current_bpb, lang)
@@ -1264,25 +1264,15 @@ def _compute_visual_stimulus_loss(
     device: torch.device,
     amp_dtype: torch.dtype | None = None,
 ) -> torch.Tensor:
-    resolved_dtype = amp_dtype or _resolve_amp_dtype(device, "auto")
-    use_amp = device.type == "cuda" and resolved_dtype in (torch.bfloat16, torch.float16)
-    prefix_ids = torch.tensor([tokenizer.encode(stimulus.prompt_prefix)], dtype=torch.long, device=device)
-    target_tokens = (
-        [RoleTokenIDs.ABSTAIN]
-        if stimulus.expects_abstain
-        else tokenizer.encode(stimulus.target_text) + [RoleTokenIDs.EOS]
+    resolved_dtype = amp_dtype or torch.float32
+    loss, _metrics = compute_paired_visual_loss(
+        model,
+        stimulus,
+        tokenizer,
+        device,
+        amp_dtype=resolved_dtype,
     )
-    suffix_full = tokenizer.encode(stimulus.prompt_suffix) + target_tokens
-    suffix_in = torch.tensor([suffix_full[:-1]], dtype=torch.long, device=device)
-    target_tensor = torch.tensor([target_tokens], dtype=torch.long, device=device)
-    image_batch = stimulus.image_tensor.unsqueeze(0).to(device)
-    with torch.amp.autocast("cuda", dtype=resolved_dtype, enabled=use_amp):
-        logits = model.forward_multimodal(prefix_ids, image_batch, suffix_in).float()
-    answer_logits = logits[:, -len(target_tokens) :, :]
-    return F.cross_entropy(
-        answer_logits.reshape(-1, answer_logits.size(-1)),
-        target_tensor.reshape(-1),
-    )
+    return loss
 
 
 def _compute_interact_dpo_loss(
