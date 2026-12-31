@@ -1605,6 +1605,20 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     photo_dir_str = str(getattr(args, "visual_photo_dir", "") or "")
     visual_photo_paths: list[Path] = []
     visual_photo_caption_pairs: list[tuple[Path, list[str]]] = []
+    visual_phrases_path = str(getattr(args, "visual_phrases_json", "") or "")
+    visual_phrases_by_language: dict[str, list[str]] | None = None
+    if visual_phrases_path and Path(visual_phrases_path).exists():
+        loaded_phrases = json.loads(Path(visual_phrases_path).read_text(encoding="utf-8"))
+        if isinstance(loaded_phrases, dict):
+            visual_phrases_by_language = {
+                key: [str(item) for item in value]
+                for key, value in loaded_phrases.items()
+                if isinstance(value, list) and value
+            }
+            print(
+                f"[vision] extra_visual_phrases={ {key: len(value) for key, value in visual_phrases_by_language.items()} }",
+                flush=True,
+            )
     if photo_dir_str and Path(photo_dir_str).exists():
         photo_directory = Path(photo_dir_str)
         for ext in ("*.jpg", "*.jpeg", "*.png", "*.webp"):
@@ -1625,9 +1639,15 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     heldout_ambient = _read_jsonl(Path(args.ambient_heldout))
     ambient_train_path = getattr(args, "ambient_train", "")
     ambient_train_rows = _read_jsonl(Path(ambient_train_path)) if ambient_train_path else []
-    masked_templates_path = getattr(args, "masked_templates", "")
-    masked_template_rows = _read_jsonl(Path(masked_templates_path)) if masked_templates_path else []
-    masked_templates_mix = float(getattr(args, "masked_templates_mix", 0.35)) if masked_template_rows else 0.0
+    masked_templates_arg = str(getattr(args, "masked_templates", "") or "")
+    masked_template_sources: list[list[dict[str, Any]]] = []
+    for raw_path in masked_templates_arg.split(","):
+        cleaned_path = raw_path.strip()
+        if cleaned_path and Path(cleaned_path).exists():
+            loaded_rows = _read_jsonl(Path(cleaned_path))
+            if loaded_rows:
+                masked_template_sources.append(loaded_rows)
+    masked_templates_mix = float(getattr(args, "masked_templates_mix", 0.35)) if masked_template_sources else 0.0
     ambient_warmup_rounds = int(getattr(args, "ambient_warmup_rounds", 0))
     ambient_steps_per_round = int(getattr(args, "ambient_steps_per_round", 512))
     ambient_lr = float(getattr(args, "ambient_learning_rate", args.learning_rate))
@@ -1645,7 +1665,8 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     pw_eval_items = load_decision_jsonl(Path(args.pw_eval))[: args.pw_eval_limit] if args.pw_eval else []
     print(
         f"[anchors] decision={len(decision_train_items)} pw={len(pw_train_items)} "
-        f"empty={len(empty_train_items)} ambient={len(ambient_train_rows)}",
+        f"empty={len(empty_train_items)} ambient={len(ambient_train_rows)} "
+        f"masked_sources={[len(source) for source in masked_template_sources]}",
         flush=True,
     )
 
@@ -1696,12 +1717,14 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                         rng,
                         photo_paths=visual_photo_paths or None,
                         photo_caption_pairs=visual_photo_caption_pairs or None,
+                        extra_phrases_by_language=visual_phrases_by_language,
                     )
                     loss = _compute_visual_stimulus_loss(model, stimulus, tokenizer, device, amp_dtype)
                 elif step_roll < visual_mix + (1.0 - visual_mix) * 0.50:
-                    if masked_template_rows and rng.random() < masked_templates_mix:
+                    if masked_template_sources and rng.random() < masked_templates_mix:
+                        chosen_source = rng.choice(masked_template_sources)
                         token_batch, weight_batch = pack_masked_template_batch(
-                            masked_template_rows,
+                            chosen_source,
                             ambient_batch_size,
                             ambient_sequence_length,
                             tokenizer,
@@ -2083,16 +2106,26 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                         rng,
                         photo_paths=visual_photo_paths or None,
                         photo_caption_pairs=visual_photo_caption_pairs or None,
+                        extra_phrases_by_language=visual_phrases_by_language,
                     )
                 loss = _compute_visual_stimulus_loss(model, stimulus, tokenizer, device, amp_dtype)
-            elif ambient_train_rows and roll < (visual_mix * 0.5 + 0.15):
-                token_batch, weight_batch, ambient_cursor = _pack_ambient_batch(
-                    ambient_train_rows,
-                    ambient_cursor,
-                    1,
-                    ambient_sequence_length,
-                    tokenizer,
-                )
+            elif (ambient_train_rows or masked_template_sources) and roll < (visual_mix * 0.5 + 0.15):
+                if masked_template_sources and (not ambient_train_rows or rng.random() < masked_templates_mix):
+                    token_batch, weight_batch = pack_masked_template_batch(
+                        rng.choice(masked_template_sources),
+                        1,
+                        ambient_sequence_length,
+                        tokenizer,
+                        rng,
+                    )
+                else:
+                    token_batch, weight_batch, ambient_cursor = _pack_ambient_batch(
+                        ambient_train_rows,
+                        ambient_cursor,
+                        1,
+                        ambient_sequence_length,
+                        tokenizer,
+                    )
                 loss = _compute_batched_sleep_loss(
                     model, ref_model, token_batch, weight_batch, ambient_kl_beta, device, amp_dtype
                 )
@@ -2346,6 +2379,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--enable-vision", action="store_true")
     parser.add_argument("--visual-mix", type=float, default=0.0)
     parser.add_argument("--visual-photo-dir", default="")
+    parser.add_argument("--visual-phrases-json", default="")
     parser.add_argument("--tiny-smoke", action="store_true")
     return parser.parse_args()
 

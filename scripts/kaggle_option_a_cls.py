@@ -156,9 +156,17 @@ def main() -> None:
     pw_train_file = _find_input_file("proofwriter_nb_xl_fwd_train.jsonl")
     if pw_train_file is not None:
         cmd.extend(["--pw-train", str(pw_train_file)])
-    masked_templates_file = _find_input_file("helium_v2_train_templates.jsonl")
-    if masked_templates_file is not None:
-        cmd.extend(["--masked-templates", str(masked_templates_file)])
+    masked_files = [
+        str(path)
+        for filename in (
+            "helium_v2_train_templates.jsonl",
+            "omnlet_ambient_train.jsonl",
+            "omnlet_epistemic_train.jsonl",
+        )
+        if (path := _find_input_file(filename)) is not None
+    ]
+    if masked_files:
+        cmd.extend(["--masked-templates", ",".join(masked_files)])
     if enable_vision:
         cmd.extend(["--enable-vision", "--visual-mix", os.environ.get("VISUAL_MIX", "0.18")])
         photo_dir = os.environ.get("VISUAL_PHOTO_DIR", "")
@@ -169,6 +177,9 @@ def main() -> None:
         if photo_dir:
             print(f"VISUAL_PHOTO_DIR={photo_dir}", flush=True)
             cmd.extend(["--visual-photo-dir", photo_dir])
+        visual_phrases_file = _find_input_file("omnlet_visual_phrases.json")
+        if visual_phrases_file is not None:
+            cmd.extend(["--visual-phrases-json", str(visual_phrases_file)])
     subprocess.run(cmd, cwd=str(repo_dir), env=env, check=True)
     if enable_vision:
         for checkpoint_name in ("latest_ambient", "latest_cls"):

@@ -740,14 +740,20 @@ def sample_random_visual_stimulus(
     rng: random.Random,
     photo_paths: list[Path] | None = None,
     photo_caption_pairs: list[tuple[Path, list[str]]] | None = None,
+    extra_phrases_by_language: dict[str, list[str]] | None = None,
 ) -> VisualStimulus:
     roll = rng.random()
-    if photo_caption_pairs:
-        if roll < 0.45:
-            return sample_multifont_text_stimulus(font_pool, rng, photo_paths=photo_paths)
-        if roll < 0.75:
-            return sample_shape_scene_stimulus(rng, photo_paths=photo_paths)
+    text_threshold = 0.45 if photo_caption_pairs else 0.60
+    if roll < text_threshold:
+        chosen_language = rng.choice(("ko", "en"))
+        phrases = (extra_phrases_by_language or {}).get(chosen_language) or None
+        return sample_multifont_text_stimulus(
+            font_pool,
+            rng,
+            lang=chosen_language,
+            photo_paths=photo_paths,
+            extra_phrases=phrases,
+        )
+    if photo_caption_pairs and roll >= 0.75:
         return sample_photo_caption_stimulus(photo_caption_pairs, rng)
-    if roll < 0.60:
-        return sample_multifont_text_stimulus(font_pool, rng, photo_paths=photo_paths)
     return sample_shape_scene_stimulus(rng, photo_paths=photo_paths)
