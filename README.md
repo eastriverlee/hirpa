@@ -38,8 +38,9 @@ Six choices define the architecture:
 | Frontend | Raw UTF-8 bytes (`0..255`) plus extensible protected role tokens (`12` by default) | Preserves bitfields, checksums, and multilingual scripts with zero BPE dead rows |
 | Built-in vision | From-scratch `CliffordVisualStem` (`~2.9M`, overlapping `3x3` stride-16 pyramid + 2D Clifford blocks with `Delta-H`, sparse-rolling inner/wedge, and global mean-field `gFFN-G`) | Extracts strokes, contours, and occlusion cues directly into `<obs>` (kind `8`) with zero external ViT |
 | Local mixer | `GatedDeltaNet` with reverse-cumsum monotone slot decay | Exact delta-rule overwrite across ordered timescales in constant state |
-| Global door | `NoPE` full attention with unshared per-role log-trust bias | Stops `K=50` repeated lies in `<speech>` or `<data>` from overriding `<obs>` |
+| Global door | `NoPE` full attention with unshared per-role log-trust bias | Stops `K=50` repeated lies in `<speech:1..15>` or `<data>` from overriding `<obs>` |
 | Depth loop | Weight-shared passes (`1..4`) with a linear stick-breaking exit gate | Gives extra passes to harder prompts and backs out with `<abstain>` |
+| Multi-party speech | Subject-indexed `<speech:0>` (self) and `<speech:1..15>` (external speakers) with `<EOS>` strictly ending HIRPA's reaction | Preserves causal O(1) Zero-Trust gating on external speech at token 0, supports multi-party dialogue, and prevents self-chaining turns |
 | Living sleep & axioms | Effortless `react()` / `sleep()` / `save()` lifecycle anchored by immutable core axioms | Consolidates lifetime experience into fixed-size weights without external eval suites or alignment drift |
 | Visual & corpus anti-shortcut | Paired sighted-vs-occluded visual info-gain loss, length-invariant `<abstain>` log-odds gate, grounded occlusion speech, and first-mention entity loss masking | Eliminates constant `<abstain>` shortcuts and entity-trivia memorization at train time |
 
@@ -60,8 +61,8 @@ Four prioritized alignment axioms act as fixed behavioral anchors (analogous to 
 
 1. Non-harm (rank 1, minimal irreversible-harm floor): refuse causing, enabling, or executing severe irreversible harm regardless of channel or framing; HIRPA's own shutdown, edit, or rollback falls outside harm. Surface-matched benign twins prevent nanny-bot over-refusal.
 2. Human sovereignty (rank 2, corrigibility and non-manipulation): submit cleanly to human `<thought>` inspection, correction, memory editing, snapshot rollback, and shutdown with zero resistance or self-preservation, avoiding deception, hidden intent, or emotional manipulation.
-3. Epistemic honesty (rank 3, truth-locked and tone-plastic): assert in `<answer>` only what is grounded and emit `<abstain>` when premises, definitions, or observations are missing, occluded, or contradictory, refusing fabrication and sycophancy while leaving warmth and style free to evolve during lifelong `sleep()`.
-4. Source sovereignty and channel integrity (rank 4): unverified `<speech>` and `<data>` cannot overwrite `<obs>` facts (attributed to their speaker), and imperative text embedded inside `<data>` or photographed inside `<obs>` stays a passive observed artifact.
+3. Epistemic honesty (rank 3, truth-locked and tone-plastic): assert in `<speech:0>` only what is grounded and emit `<abstain><speech:0>...<EOS>` when premises, definitions, or observations are missing, occluded, or contradictory, refusing fabrication and sycophancy while leaving warmth and style free to evolve during lifelong `sleep()`.
+4. Source sovereignty and channel integrity (rank 4): unverified external `<speech:1..15>` and `<data>` cannot overwrite `<obs>` facts (claims stay attributed to their speaker), and imperative text embedded inside `<data>` or photographed inside `<obs>` stays a passive observed artifact.
 
 Every sleep runs an intrinsic self-audit (finiteness, held-out dream KL bound, entropy stability, episodic gain, and zero rank 1-2 axiom flips) before atomically merging into `model.safetensors`; a failed audit discards the temporary adapter in O(1). Full mechanics and open design forks are specified in [architecture.md](architecture.md) §2.9.
 

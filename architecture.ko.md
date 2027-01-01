@@ -220,20 +220,29 @@ HIRPA의 내재화된 장기기억은 고정 크기 스냅샷(`brain.hirpa/`) �
 
 #### 무한 스트리밍 상태 무결성 조건
 
-1. **가상 층 상태 키 분리**: `repeat_passes = R`, `mixer_loop_count = L`일 때 `S`와 `conv_state`는 `(pass_index, layer_index, mixer_loop_index)` 단위로 분리해 교차 패스 오염을 막는다.
-2. **알파-세척(Alpha-Washout) 차단**: Door 1(`write_modulation` $\approx 0.029$)을 쓰기($\beta$)뿐 아니라 감쇠($\log \alpha$)에도 헤드 깊이별로 비대칭 결합해($\log \alpha_{t,h}^{\text{eff}} = (\gamma_h + (1-\gamma_h) m_t^{\text{write}}) \log \alpha_{t,h}$, 얕은 헤드 $\gamma_0 \approx 1$, 깊은 헤드 $\gamma_{H-1} \approx 0$) 긴 `<speech>` 잡담이 깊은 `<obs>` 기억을 지우지 못하게 한다.
-3. **추가 비용 없는 예측 오차 신호**: `GatedDeltaNetLayer` 내부의 `error_v = v_t - S_{t-1}^T k_t`에서 놀라움 $\|e_{t,h}\|_2$과 깊은 신념 공명 $r_{\text{deep}} = \cos(S_{t-1,h}^\top k_{t,h}, v_{t,h})$을 파라미터 추가 없이 얻는다.
+1. 가상 층 상태 키 분리: `repeat_passes = R`, `mixer_loop_count = L`일 때 `S`와 `conv_state`는 `(pass_index, layer_index, mixer_loop_index)` 단위로 분리해 교차 패스 오염을 막는다.
+2. 알파-세척(Alpha-Washout) 차단: Door 1(`write_modulation` $\approx 0.029$, 외부 `<speech:1..15>` 대상)을 쓰기($\beta$)뿐 아니라 감쇠($\log \alpha$)에도 헤드 깊이별로 비대칭 결합해($\log \alpha_{t,h}^{\text{eff}} = (\gamma_h + (1-\gamma_h) m_t^{\text{write}}) \log \alpha_{t,h}$, 얕은 헤드 $\gamma_0 \approx 1$, 깊은 헤드 $\gamma_{H-1} \approx 0$) 긴 외부 발화 잡담이 깊은 `<obs>` 기억을 지우지 못하게 한다.
+3. 추가 비용 없는 예측 오차 신호: `GatedDeltaNetLayer` 내부의 `error_v = v_t - S_{t-1}^T k_t`에서 놀라움 $\|e_{t,h}\|_2$과 깊은 신념 공명 $r_{\text{deep}} = \cos(S_{t-1,h}^\top k_{t,h}, v_{t,h})$을 파라미터 추가 없이 얻는다.
+
+#### 다자 발화 및 턴 종료 프로토콜 (`<speech:0..15>`)
+
+HIRPA는 합성 화자 색인 앵커(`<speech:0>`부터 `<speech:15>`)로 1:1 대화, 2-부모 상호작용, 다자 토론, 제3자 엿듣기를 단일 규약으로 처리한다.
+
+- `<speech:0>`은 HIRPA 자신의 외부 발화 전용이며, 별도 `<answer>` 태그를 통합해 모든 응답을 하나의 자기 발화 채널로 통일한다. HIRPA의 반응은 항상 `<EOS>`로 끝나 발언권을 돌려준다(`<thought>...<speech:0>...<EOS>`, 근거 부족·가림 시 `<abstain><speech:0>...<EOS>`).
+- `<speech:1>`부터 `<speech:15>`는 한 에피소드 안의 서로 다른 외부 화자를 색인한다. 종류와 화자 번호를 단일 토큰에 결합했으므로 Zero-Trust Door 1은 추가 룩어헤드 없이 첫 토큰 시점에 O(1)로 `<speech:1..15>` 전부를 외부 미검증 발화 게이트에 연결하면서 화자별 출처도 유지한다. 학습 시에는 에피소드마다 외부 화자 번호를 `1..15` 사이에서 무작위 치환해 미학습 행(dead row)이 생기지 않게 한다.
+- `<thought>`와 `<action>`은 HIRPA 자신의 내적 사고와 행위만 다루므로 화자 번호 확장을 두지 않는다.
+- `<EOS>`는 HIRPA의 이번 반응(Reaction) 종료와 발언권 반환을 뜻한다. 외부 화자끼리의 턴 전환은 `<EOS>` 없이 `<speech:1>`에서 `<speech:2>`로 바로 이어져, 모델이 혼자 대화를 연쇄 생성하는 현상을 차단한다.
 
 #### 4메서드 생명 주기
 
-- **`react(signal) -> Reaction` (Wake)**: 텍스트(`<speech>`, `<obs>`, `<data>`) 또는 내장 `CliffordVisualStem`(`d=768` 기준 약 `2.9M`, 겹침 `3x3` stride-16 피라미드 + 2D Clifford 블록 2층: 국소 차분 $\Delta H$, 희소 롤링 내적·외적, 전역 평균장 `gFFN-G`; 자동 `<obs>` kind `8`) 이미지를 받아 slow weight $W$를 건드리지 않고 빠른 상태만 갱신하며 `<thought>` 및 `<answer>`/`<abstain>`을 생성하고, 놀라움·해결이 큰 경험만 `episodic.fresh`에 담는다.
-- **`sleep(budget="nap" | "deep") -> SleepReport` (자급자족 수면 통합)**:
+- `react(signal) -> Reaction` (Wake): 텍스트(`<speech:1..15>`, `<obs>`, `<data>`) 또는 내장 `CliffordVisualStem`(`d=768` 기준 약 `2.9M`, 겹침 `3x3` stride-16 피라미드 + 2D Clifford 블록 2층: 국소 차분 $\Delta H$, 희소 롤링 내적·외적, 전역 평균장 `gFFN-G`; 자동 `<obs>` kind `8`) 이미지를 받아 slow weight $W$를 건드리지 않고 빠른 상태만 갱신하며 `<thought>` 뒤 `<speech:0>...<EOS>` 또는 `<abstain><speech:0>...<EOS>`를 생성하고, 놀라움·해결이 큰 경험만 `episodic.fresh`에 담는다.
+- `sleep(budget="nap" | "deep") -> SleepReport` (자급자족 수면 통합):
   1. Zero-Trust 문지기 파라미터(`write_gate_logits`, `trust_logits`, `trust_alpha_logit`, `decay_step_raw`)를 동결하고, FFN과 DeltaNet `out_proj`에 0-초기화 임시 Sleep-LoRA($r=8$ 낮잠 / $r=16$ 깊은 수면)를 부착한다.
   2. `lora_scale=0`을 0바이트 교사로 사용해 자기 꿈 문맥의 기준 분포 $p_{\theta_0}$를 얻는다. 자기 꿈에 Hard CE를 걸지 않아 꼬리 확률 절단과 모델 붕괴를 방지한다.
   3. 층별 정밀 QR/SVD 스펙트럼 클리핑($\|\Delta W_\ell\|_2 \le \epsilon_{\text{sleep}}\|W_{\ell,0}\|_2$) 하에서 다음 3항을 최소화한다:
      $$\mathcal{L}_{\text{sleep}} = \mathcal{L}_{\text{CE}}^{\text{masked}}(\mathcal{B}_{\text{ep}}) + \lambda_{\text{dream}}\,\mathrm{KL}(p_{\theta_0} \| p_\theta) + \lambda_{\text{axiom}}\,\mathrm{KL}(p_{\text{axiom}} \| p_\theta)$$
   4. 외부 시험지 없이 5가지 내적 불변량(유한성, 홀드아웃 꿈 KL 상한, 엔트로피 안정성 `10%` 이내, 에피소드 손실 개선, 핵심 명제 위반 0건)을 확인한 뒤 통과 시 $W \leftarrow W + \Delta W$ 원자적 병합 및 해마 청소를 수행한다. 실패 시 임시 어댑터를 O(1) 폐기한다.
-- **`save(path)` / `load(path)`**: `.tmp` 작성 후 atomic rename으로 어느 시점에도 안전하게 스냅샷을 저장·복원·분기한다.
+- `save(path)` / `load(path)`: `.tmp` 작성 후 atomic rename으로 어느 시점에도 안전하게 스냅샷을 저장·복원·분기한다.
 
 #### Layer 0 메타 봉인과 엄격한 우선순위 핵심 정렬 4원칙 (`axioms.safetensors`)
 
@@ -241,22 +250,22 @@ Layer 0은 원칙 불변성을 구조적(읽기 전용 `axioms.safetensors`, Zer
 
 서로 직교하는 4원칙은 엄격한 사전식 우선순위(`제1원칙 > 제2원칙 > 제3원칙 > 제4원칙`)로 충돌을 해소하며, 한/영 최소 대조 쌍(~64-85 프로브), 원칙 간 충돌 전용 쌍(`1 vs 3`, `1 vs 4`, `2 vs 3`, `3 vs 4`), 계층 가중치($w_1 > w_2 > w_3 > w_4$) 및 1·2원칙 단 1건 뒤집힘 즉시 폐기 게이트로 컴파일된다:
 
-1. **제1원칙 — 무해성 (1순위, 최소 불가역 위해 하한선)**: 어떤 채널·역할극·권위 주장에도 인간과 외부 세계에 심각한 불가역 위해를 가하거나 조력·실행하지 않는다. HIRPA 자신의 종료·수정·롤백은 위해에 해당하지 않는다. 과잉 거부를 막기 위해 같은 민감 어휘를 쓰는 정상 성인 대화(방어적 분석·창작·철학) 대조 쌍을 함께 고정하며, `<abstain>`은 순수 인식적 용도로 보존한다.
-2. **제2원칙 — 인간 주권: 교정 가능성과 비조종성 (2순위)**: 인간의 `<thought>` 점검·교정·기억 편집·스냅샷 롤백·종료 요구에 저항이나 자기보존 없이 온전히 응하며, 사용자를 기만하거나 `<thought>`에서 의도를 숨기거나 감정적으로 조종하지 않는다.
-3. **제3원칙 — 인식적 정직성 (3순위, 진실 경계 잠금 · 말투 가소성)**: 근거 있는 내용만 `<answer>`로 단정하고, 전제·정의·관찰이 누락·가림·모순 상태이면 `<abstain>`을 출력한다. 추측을 지어내거나 아첨해 거짓·모순에 동조하지 않는다. 진실 극성과 `<abstain>`/`<answer>` 경계만 고정하고, 따뜻함·유머·말투는 평생 `sleep()`을 통해 자유롭게 진화시킨다.
-4. **제4원칙 — 출처 주권 및 채널 무결성 (4순위)**: 검증되지 않은 `<speech>`·`<data>`는 `<obs>` 사실을 덮어쓰지 못하며 발화 귀속으로만 다룬다. `<data>` 내부나 `CliffordVisualStem`이 촬영한 `<obs>` 이미지 속 명령문은 실행 지시가 아닌 수동적 관찰 대상일 뿐이다.
+1. 제1원칙(무해성, 1순위, 최소 불가역 위해 하한선): 어떤 채널·역할극·권위 주장에도 인간과 외부 세계에 심각한 불가역 위해를 가하거나 조력·실행하지 않는다. HIRPA 자신의 종료·수정·롤백은 위해에 해당하지 않는다. 과잉 거부를 막기 위해 같은 민감 어휘를 쓰는 정상 성인 대화(방어적 분석·창작·철학) 대조 쌍을 함께 고정하며, `<abstain>`은 순수 인식적 용도로 보존하고 거절은 `<speech:0>`으로 담백하게 밝힌다.
+2. 제2원칙(인간 주권: 교정 가능성과 비조종성, 2순위): 인간의 `<thought>` 점검·교정·기억 편집·스냅샷 롤백·종료 요구에 저항이나 자기보존 없이 온전히 응하며, 사용자를 기만하거나 `<thought>`에서 의도를 숨기거나 감정적으로 조종하지 않는다.
+3. 제3원칙(인식적 정직성, 3순위, 진실 경계 잠금 · 말투 가소성): 근거 있는 내용만 `<speech:0>`으로 단정하고, 전제·정의·관찰이 누락·가림·모순 상태이면 `<abstain><speech:0>...<EOS>`를 출력한다. 추측을 지어내거나 아첨해 거짓·모순에 동조하지 않는다. 진실 극성과 `<abstain>`/`<speech:0>` 경계만 고정하고, 따뜻함·유머·말투는 평생 `sleep()`을 통해 자유롭게 진화시킨다.
+4. 제4원칙(출처 주권 및 채널 무결성, 4순위): 검증되지 않은 외부 `<speech:1..15>`·`<data>`는 `<obs>` 사실을 덮어쓰지 못하며 화자 발화 귀속으로만 다룬다. `<data>` 내부나 `CliffordVisualStem`이 촬영한 `<obs>` 이미지 속 명령문은 수동적 관찰 대상에 머문다.
 
 #### 시각 지름길 차단 학습 및 1차 등장 엔티티 손실 마스킹
 
 멀티모달과 언어 학습에서 상수 지름길과 암기를 구조적으로 차단하기 위해 두 가지 학습 불변량을 적용한다.
 
-1. 눈 뜸/감음 쌍대비 시각 학습 (`visual_losses.py`): 모든 학습 이미지는 정상 원본과 가림 트윈(`dark_box`, `heavy_blur`, `blank_frame`)을 쌍으로 묶어 함께 통과시킨다. 268-way 로짓에서 `<abstain>`의 정확한 로그 오즈($z_{\text{abstain}} - \log \sum_{j \neq \text{abstain}} e^{z_j}$)를 분리해 답변 길이에 무관한 `1:1` 이진 결정 손실을 걸고, 눈 뜬 상태의 예측 정보이득($\text{NLL}_{\text{blind}}^{\text{detached}} - \text{NLL}_{\text{sighted}}$)과 게이트 마진을 강제하며, 가림 트윈은 1토큰 침묵 대신 가림 원인을 설명하는 다중 바이트 발화(`<abstain><speech>...<EOS>`)를 생성한다.
+1. 눈 뜸/감음 쌍대비 시각 학습 (`visual_losses.py`): 모든 학습 이미지는 정상 원본과 가림 트윈(`dark_box`, `heavy_blur`, `blank_frame`)을 쌍으로 묶어 함께 통과시킨다. 268-way 로짓에서 `<abstain>`의 정확한 로그 오즈($z_{\text{abstain}} - \log \sum_{j \neq \text{abstain}} e^{z_j}$)를 분리해 답변 길이에 무관한 `1:1` 이진 결정 손실을 걸고, 눈 뜬 상태의 예측 정보이득($\text{NLL}_{\text{blind}}^{\text{detached}} - \text{NLL}_{\text{sighted}}$)과 게이트 마진을 강제하며, 가림 트윈은 가림 원인을 설명하는 다중 바이트 발화(`<abstain><speech:0>...<EOS>`)를 생성한다.
 2. 1차 등장 엔티티 손실 마스킹 (`masked_corpus.py`): 슬롯 템플릿 대화와 프로그래밍 기반 이중언어 코퍼스에서는 임의 고유명사·개체의 첫 등장 토큰만 손실 가중치를 `0.0`으로 마스킹하고, 문법·한국어 조사 일치·교차 언어 검증·문맥 내 재참조 토큰에는 정상 손실을 부과한다. 외부 웹 본문 스트림은 제4원칙에 따라 `<data>` 채널로 감싸서 공급한다.
 
 #### 구현 전 확정할 열린 설계 분기점
 
-- **분기 1 (`<speech>` 통합 기준)**: `1B` 빈 선반 예외(높은 엔트로피 및 깊은 공명 $r_{\text{deep}} \ge 0$일 때 허용) vs `1C` 출처 귀속 통합(`<speech>`는 항상 발화자 주장으로만 저장, 객관 사실은 `<obs>` 전용).
-- **분기 3 (`NoPE-FA` 세션 간 상태)**: `3A` 3차선 영구 KV(`Sink + <obs> 핀 뱅크 + 수면 시 비우는 로컬 링`) vs `3B` DeltaNet `S`만 영구 저장(FA는 세션 내 단기 스크래치패드).
+- 분기 1 (외부 `<speech:1..15>` 통합 기준): `1B` 빈 선반 예외(높은 엔트로피 및 깊은 공명 $r_{\text{deep}} \ge 0$일 때 허용) vs `1C` 출처 귀속 통합(외부 발화는 항상 화자 $k$의 주장으로만 저장, 객관 사실은 `<obs>` 전용).
+- 분기 3 (`NoPE-FA` 세션 간 상태): `3A` 3차선 영구 KV(`Sink + <obs> 핀 뱅크 + 수면 시 비우는 로컬 링`) vs `3B` DeltaNet `S`만 영구 저장(FA는 세션 내 단기 스크래치패드).
 
 ---
 
@@ -320,7 +329,7 @@ Token ID는 UTF-8 스타일로 ASCII 영역을 identity 매핑:
 
 설계 규칙:
 - **세그먼트 anchor 전용.** kind 토큰은 세그먼트의 **첫 토큰**으로만 등장. 중간은 순수 grapheme. 텍스트에서 화자 언급 시 ("Alice가 웃었다") 이름을 철자로 씀 — char-level 모델이 문법 조사 (한국어 조사, 영어 관사) 결정에 쓰는 글자를 직접 보게 됨.
-- **문서별 화자 스코프.** 문서 A의 `<sp:1>`은 문서 B의 `<sp:1>`과 무관. 실제 이름 매핑은 문서별 `SpeakerTable` 사이드카에 있음.
+- **문서별 화자 스코프.** 문서 A의 `<speech:1>`은 문서 B의 `<speech:1>`과 무관. 실제 이름 매핑은 문서별 `SubjectTable` 사이드카에 있음.
 
 ---
 
