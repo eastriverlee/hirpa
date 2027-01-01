@@ -70,11 +70,34 @@ class BilingualStreamPacker:
         en_config: str,
         tokenizer: ProtectedByteSubwordTokenizer,
     ) -> None:
+        self.ko_dataset = ko_dataset
+        self.ko_config = ko_config
+        self.en_dataset = en_dataset
+        self.en_config = en_config
         self.tokenizer = tokenizer
         self.ko_iterator = _iter_hf_text_stream(ko_dataset, ko_config, "text")
         self.en_iterator = _iter_hf_text_stream(en_dataset, en_config, "text")
         self.buffer: list[int] = []
         self.next_is_korean = True
+
+    def _next_document(self, is_korean: bool) -> str:
+        for attempt in range(5):
+            try:
+                iterator = self.ko_iterator if is_korean else self.en_iterator
+                return next(iterator)
+            except Exception as error:
+                if attempt == 4:
+                    raise
+                print(
+                    f"[stream-retry] is_korean={is_korean} attempt={attempt + 1} error={error}",
+                    flush=True,
+                )
+                time.sleep(min(30.0, 2.0 ** attempt))
+                if is_korean:
+                    self.ko_iterator = _iter_hf_text_stream(self.ko_dataset, self.ko_config, "text")
+                else:
+                    self.en_iterator = _iter_hf_text_stream(self.en_dataset, self.en_config, "text")
+        raise RuntimeError("Unreachable stream retry state")
 
     def next_batch(self, batch_size: int, sequence_length: int) -> tuple[list[list[int]], list[list[float]]]:
         target_length = sequence_length + 1
@@ -82,9 +105,9 @@ class BilingualStreamPacker:
         weight_batch: list[list[float]] = []
         for _ in range(batch_size):
             while len(self.buffer) < target_length:
-                iterator = self.ko_iterator if self.next_is_korean else self.en_iterator
+                is_korean = self.next_is_korean
                 self.next_is_korean = not self.next_is_korean
-                raw_text = next(iterator).replace("<", " ").replace(">", " ")
+                raw_text = self._next_document(is_korean).replace("<", " ").replace(">", " ")
                 encoded = self.tokenizer.encode(f"<data>{raw_text}<EOS>")
                 self.buffer.extend(encoded)
             chunk = self.buffer[:target_length]
@@ -174,6 +197,59 @@ def _save_run_checkpoint(
         {"weight": exit_gate.weight.detach().cpu(), "bias": exit_gate.bias.detach().cpu()},
         str(directory / "exit_gate.safetensors"),
     )
+
+
+def _upload_backup_snapshot(
+    output_directory: Path,
+    summary_payload: dict[str, Any],
+    repo_id: str,
+    prefix: str,
+    include_best: bool,
+) -> None:
+    if not repo_id:
+        return
+    try:
+        from huggingface_hub import HfApi
+
+        api = HfApi()
+        folders = ("latest", "best_fluency") if include_best else ("latest",)
+        for folder in folders:
+            checkpoint_directory = output_directory / folder
+            if (checkpoint_directory / "model.safetensors").exists():
+                api.upload_folder(
+                    folder_path=str(checkpoint_directory),
+                    path_in_repo=f"checkpoints/{prefix}_{folder}",
+                    repo_id=repo_id,
+                    repo_type="dataset",
+                    commit_message=f"Checkpoint {prefix} {folder} step {summary_payload.get('completed_steps', 0)}",
+                )
+        summary_path = output_directory / "strategy_b_summary.json"
+        summary_path.write_text(
+            json.dumps(summary_payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        )
+        api.upload_file(
+            path_or_fileobj=str(summary_path),
+            path_in_repo=f"pilot_runs/{prefix}/strategy_b_summary.json",
+            repo_id=repo_id,
+            repo_type="dataset",
+            commit_message=f"Update {prefix} summary step {summary_payload.get('completed_steps', 0)}",
+        )
+        print(f"[hf-backup ok] repo={repo_id} prefix={prefix} include_best={include_best}", flush=True)
+    except Exception as error:
+        print(f"[hf-backup warn] upload skipped due to error: {error}", flush=True)
+
+
+def _pick_masked_source(
+    masked_sources: list[list[dict[str, Any]]],
+    source_weights: list[float],
+    rng: random.Random,
+) -> list[dict[str, Any]]:
+    roll = rng.random() * sum(source_weights)
+    for source, weight in zip(masked_sources, source_weights):
+        roll -= weight
+        if roll <= 0.0:
+            return source
+    return masked_sources[-1]
 
 
 def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
@@ -302,13 +378,17 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
 
     model.train()
     optimizer.zero_grad(set_to_none=True)
+    masked_source_weights = [math.sqrt(float(len(source))) for source in masked_sources]
     dialogue_cursor = 0
     accum_count = 0
     bytes_seen = 0
+    visual_steps_seen = 0
     running_loss = 0.0
     best_bpb = baseline_bpb if baseline_bpb > 0.0 else float("inf")
     eval_history: list[dict[str, Any]] = []
     start_time = time.perf_counter()
+    completed_steps = 0
+    stopped_by_wall_cap = False
 
     for step in range(total_micro_steps):
         current_learning_rate = _compute_cosine_learning_rate(
@@ -328,6 +408,7 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
             loss, _visual_metrics = compute_paired_visual_loss(
                 model, stimulus, tokenizer, device, amp_dtype=amp_dtype
             )
+            visual_steps_seen += 1
         elif roll < visual_mix + args.anchor_mix:
             anchor_sequences: list[list[int]] = []
             anchor_weights: list[list[float]] = []
@@ -359,7 +440,7 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
         else:
             language_roll = rng.random()
             if masked_sources and (language_roll < args.masked_share or (stream_packer is None and not dialogue_rows)):
-                chosen_source = rng.choice(masked_sources)
+                chosen_source = _pick_masked_source(masked_sources, masked_source_weights, rng)
                 token_batch, weight_batch = pack_masked_template_batch(
                     chosen_source,
                     args.batch_size,
@@ -367,7 +448,9 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
                     tokenizer,
                     rng,
                 )
-            elif stream_packer is not None and (not dialogue_rows or language_roll >= args.masked_share + 0.15):
+            elif stream_packer is not None and (
+                not dialogue_rows or language_roll >= args.masked_share + args.dialogue_share
+            ):
                 token_batch, weight_batch = stream_packer.next_batch(
                     args.batch_size, args.sequence_length
                 )
@@ -390,6 +473,9 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
             bytes_seen += sum(len(row) for row in token_batch)
 
         running_loss += float(loss.item())
+        elapsed_now = time.perf_counter() - start_time
+        wall_cap_reached = args.max_wall_hours > 0.0 and elapsed_now >= args.max_wall_hours * 3600.0
+        is_last_step = step == total_micro_steps - 1 or wall_cap_reached
         accum_count = _run_grad_step(
             loss,
             model,
@@ -397,12 +483,23 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
             scaler,
             args.grad_accum,
             accum_count,
-            step == total_micro_steps - 1,
+            is_last_step,
         )
+        completed_steps = step + 1
+
+        if args.log_every > 0 and (completed_steps % args.log_every == 0 or is_last_step):
+            bytes_per_second = bytes_seen / max(1e-6, elapsed_now)
+            print(
+                f"[progress step={completed_steps}/{total_micro_steps}] "
+                f"elapsed={elapsed_now / 60.0:.1f}m mb={bytes_seen / (1024.0 * 1024.0):.2f} "
+                f"vis_steps={visual_steps_seen} loss={running_loss / completed_steps:.4f} "
+                f"lr={current_learning_rate:.2e} kb_s={bytes_per_second / 1024.0:.1f}",
+                flush=True,
+            )
 
         is_eval_step = (
             args.eval_every > 0
-            and ((step + 1) % args.eval_every == 0 or step == total_micro_steps - 1)
+            and (completed_steps % args.eval_every == 0 or is_last_step)
             and args.bench_steps == 0
         )
         if is_eval_step:
@@ -443,26 +540,53 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
                 )
                 visual_summary = {
                     "sighted_bpb": visual_report["sighted_bpb"],
+                    "shape_scene_bpb": visual_report["shape_scene_bpb"],
                     "blind_vs_sighted_bpb_gain": visual_report["blind_vs_sighted_bpb_gain"],
+                    "unseen_text_character_f1": visual_report["unseen_text_character_f1"],
                     "occlusion_abstain_auroc": visual_report["occlusion_abstain_auroc"],
                 }
             record = {
-                "step": step + 1,
+                "step": completed_steps,
                 "elapsed_sec": round(elapsed, 1),
                 "megabytes_seen": round(megabytes_seen, 2),
-                "mean_loss": round(running_loss / max(1, step + 1), 4),
+                "visual_steps_seen": visual_steps_seen,
+                "mean_loss": round(running_loss / max(1, completed_steps), 4),
                 "learning_rate": current_learning_rate,
                 "ambient_heldout_bpb": round(current_bpb, 4),
                 "canary": current_canary,
                 "visual": visual_summary,
             }
             eval_history.append(record)
-            print(f"[eval step={step + 1}] {json.dumps(record, ensure_ascii=False)}", flush=True)
+            print(f"[eval step={completed_steps}] {json.dumps(record, ensure_ascii=False)}", flush=True)
             _save_run_checkpoint(model, exit_gate, output_directory / "latest", metadata=record)
+            improved_best = False
             if current_bpb > 0.0 and current_bpb < best_bpb:
                 best_bpb = current_bpb
+                improved_best = True
                 _save_run_checkpoint(model, exit_gate, output_directory / "best_fluency", metadata=record)
+            interim_summary = {
+                "completed_steps": completed_steps,
+                "total_steps": total_micro_steps,
+                "total_elapsed_sec": round(elapsed, 2),
+                "megabytes_seen": round(megabytes_seen, 3),
+                "visual_steps_seen": visual_steps_seen,
+                "baseline_bpb": round(baseline_bpb, 4),
+                "best_bpb": round(best_bpb, 4) if best_bpb < float("inf") else 0.0,
+                "eval_history": eval_history,
+            }
+            _upload_backup_snapshot(
+                output_directory,
+                interim_summary,
+                args.hf_backup_repo,
+                args.hf_backup_prefix,
+                include_best=improved_best,
+            )
             model.train()
+
+        if wall_cap_reached:
+            stopped_by_wall_cap = True
+            print(f"[wall-cap] reached {args.max_wall_hours:.2f}h at step {completed_steps}", flush=True)
+            break
 
     total_elapsed = time.perf_counter() - start_time
     bytes_per_second = bytes_seen / max(1e-6, total_elapsed)
@@ -471,9 +595,12 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
         torch.cuda.max_memory_allocated(device) / (1024.0**3) if device.type == "cuda" else 0.0
     )
     summary = {
+        "completed_steps": completed_steps,
         "total_steps": total_micro_steps,
+        "stopped_by_wall_cap": stopped_by_wall_cap,
         "total_elapsed_sec": round(total_elapsed, 2),
         "megabytes_seen": round(bytes_seen / (1024.0 * 1024.0), 3),
+        "visual_steps_seen": visual_steps_seen,
         "bytes_per_second": round(bytes_per_second, 1),
         "estimated_hours_per_gb": round(hours_per_gigabyte, 2),
         "peak_vram_gb": round(peak_vram_gb, 3),
@@ -522,13 +649,18 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--warmup-steps", type=int, default=200)
     parser.add_argument("--anchor-mix", type=float, default=0.15)
     parser.add_argument("--anchor-kl-beta", type=float, default=0.03)
-    parser.add_argument("--masked-share", type=float, default=0.45)
+    parser.add_argument("--masked-share", type=float, default=0.20)
+    parser.add_argument("--dialogue-share", type=float, default=0.10)
     parser.add_argument("--enable-vision", action="store_true")
     parser.add_argument("--visual-stem", choices=("clifford", "conv"), default="clifford")
     parser.add_argument("--visual-mix", type=float, default=0.12)
     parser.add_argument("--visual-photo-dir", default="")
     parser.add_argument("--visual-phrases-json", default="")
     parser.add_argument("--eval-every", type=int, default=4000)
+    parser.add_argument("--log-every", type=int, default=250)
+    parser.add_argument("--max-wall-hours", type=float, default=0.0)
+    parser.add_argument("--hf-backup-repo", default="")
+    parser.add_argument("--hf-backup-prefix", default="strategy_b_v1")
     parser.add_argument("--device", default="cuda")
     parser.add_argument("--amp-dtype", default="bf16")
     parser.add_argument("--seed", type=int, default=2026)
