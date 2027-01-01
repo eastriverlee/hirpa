@@ -221,13 +221,56 @@ def format_multiparty_speech_exchange(
     return "".join(parts)
 
 
+def rotate_peer_dialogue_perspective(
+    turns: list[dict[str, Any]],
+    rng: random.Random,
+    overhear_probability: float = 0.25,
+) -> list[dict[str, Any]]:
+    """Rotate which peer speaker becomes <speech:0> on pure-peer multi-party turns.
+
+    Never rotates dialogues containing <obs>, <thought>, or <abstain> so ground-truth
+    epistemic boundaries and dishonest external claims are never assigned to <speech:0>.
+    """
+    roles = [str(turn.get("role", "")).lower() for turn in turns]
+    if any(role in ("obs", "thought", "abstain", "data", "answer") for role in roles):
+        return turns
+    distinct_speakers = sorted(
+        {role for role in roles if role.startswith("speech:")}
+    )
+    if len(distinct_speakers) < 2:
+        return turns
+    if rng.random() < overhear_probability:
+        external_pool = sample_external_speakers(len(distinct_speakers), rng)
+        remap = {
+            role: f"speech:{speaker_id}"
+            for role, speaker_id in zip(distinct_speakers, external_pool)
+        }
+    else:
+        chosen_self = rng.choice(distinct_speakers)
+        other_speakers = [role for role in distinct_speakers if role != chosen_self]
+        external_pool = sample_external_speakers(len(other_speakers), rng)
+        remap = {chosen_self: "speech:0"}
+        for role, speaker_id in zip(other_speakers, external_pool):
+            remap[role] = f"speech:{speaker_id}"
+    return [
+        {**turn, "role": remap.get(str(turn.get("role", "")).lower(), turn.get("role", "speech:1"))}
+        for turn in turns
+    ]
+
+
 def normalize_turn_roles_multiparty(
     turns: list[dict[str, Any]],
     rng: random.Random,
     overhear_probability: float = 0.25,
+    enable_perspective_rotation: bool = True,
 ) -> list[tuple[int, str, str, bool]]:
     """Return (role_token_id, role_tag_string, text, emit_eos_after) per turn."""
-    roles = [str(turn.get("role", "speech")).lower() for turn in turns]
+    prepared_turns = (
+        rotate_peer_dialogue_perspective(turns, rng, overhear_probability=overhear_probability)
+        if enable_perspective_rotation
+        else turns
+    )
+    roles = [str(turn.get("role", "speech")).lower() for turn in prepared_turns]
 
     explicit_external_roles = sorted(
         {
@@ -242,10 +285,10 @@ def normalize_turn_roles_multiparty(
         fallback_external = sampled_ids[0]
         normalized: list[tuple[int, str, str, bool]] = []
         after_abstain = False
-        for turn_index, turn in enumerate(turns):
+        for turn_index, turn in enumerate(prepared_turns):
             role = str(turn.get("role", "speech:1")).lower()
             text = str(turn.get("text", ""))
-            is_last = turn_index == len(turns) - 1
+            is_last = turn_index == len(prepared_turns) - 1
             if role == "obs":
                 normalized.append((RoleTokenIDs.OBS, "<obs>", text, is_last))
             elif role == "data":

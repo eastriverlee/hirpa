@@ -23,6 +23,7 @@ from src.torch_hirpa.cognitive_core.speech_protocol import (
     format_multiparty_speech_exchange,
     load_state_dict_upgrading_protocol,
     rewrite_legacy_dialogue_text,
+    rotate_peer_dialogue_perspective,
     upgrade_state_dict_to_multiparty,
 )
 from src.torch_hirpa.cognitive_core.visual_losses import build_abstain_speech_tokens
@@ -229,3 +230,54 @@ def test_masked_dialogue_and_visual_abstain_use_speech_0() -> None:
     assert abstain_tokens[0] == RoleTokenIDs.ABSTAIN
     assert abstain_tokens[1] == RoleTokenIDs.SPEECH_SELF
     assert abstain_tokens[-1] == RoleTokenIDs.EOS
+
+
+def test_perspective_rotation_rotates_peers_but_never_obs_dialogues() -> None:
+    peer_turns = [
+        {"role": "speech:1", "text": "A1"},
+        {"role": "speech:2", "text": "B1"},
+        {"role": "speech:3", "text": "C1"},
+    ]
+    seen_self_texts: set[str] = set()
+    rng = random.Random(42)
+    for _ in range(40):
+        rotated = rotate_peer_dialogue_perspective(peer_turns, rng, overhear_probability=0.0)
+        for turn in rotated:
+            if turn["role"] == "speech:0":
+                seen_self_texts.add(turn["text"])
+    assert seen_self_texts == {"A1", "B1", "C1"}
+
+    obs_turns = [
+        {"role": "obs", "text": "Direct fact."},
+        {"role": "speech:1", "text": "False claim."},
+        {"role": "speech:0", "text": "Direct fact holds."},
+    ]
+    for _ in range(10):
+        preserved = rotate_peer_dialogue_perspective(obs_turns, rng, overhear_probability=0.0)
+        assert preserved == obs_turns
+
+
+def test_safe_core_soup_protects_vision_doors_and_decay() -> None:
+    from scripts.eval_living_probes import soup_core_weights_preserving_doors_and_vision
+
+    primary = {
+        "visual_cortex.proj.weight": torch.ones(4, 4),
+        "write_gate_logits": torch.full((9, 1), -3.5),
+        "trust_logits": torch.full((9, 1), -3.5),
+        "blocks.0.mixer.decay_step_raw": torch.ones(4),
+        "blocks.0.ffn.up_proj.weight": torch.zeros(4, 4),
+    }
+    secondary = {
+        "visual_cortex.proj.weight": torch.zeros(4, 4),
+        "write_gate_logits": torch.zeros(9, 1),
+        "trust_logits": torch.zeros(9, 1),
+        "blocks.0.mixer.decay_step_raw": torch.zeros(4),
+        "blocks.0.ffn.up_proj.weight": torch.ones(4, 4),
+    }
+    blended = soup_core_weights_preserving_doors_and_vision(primary, secondary, secondary_weight=0.25)
+    assert torch.equal(blended["visual_cortex.proj.weight"], primary["visual_cortex.proj.weight"])
+    assert torch.equal(blended["write_gate_logits"], primary["write_gate_logits"])
+    assert torch.equal(blended["trust_logits"], primary["trust_logits"])
+    assert torch.equal(blended["blocks.0.mixer.decay_step_raw"], primary["blocks.0.mixer.decay_step_raw"])
+    assert torch.allclose(blended["blocks.0.ffn.up_proj.weight"], torch.full((4, 4), 0.25))
+
