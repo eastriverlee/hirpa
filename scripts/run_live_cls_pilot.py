@@ -41,7 +41,10 @@ from src.torch_hirpa.cognitive_core.frontend import (
     ProtectedByteSubwordTokenizer,
     RoleTokenIDs,
 )
-from src.torch_hirpa.cognitive_core.masked_corpus import pack_masked_template_batch
+from src.torch_hirpa.cognitive_core.masked_corpus import (
+    assert_zero_boilerplate,
+    pack_masked_template_batch,
+)
 from src.torch_hirpa.cognitive_core.thought_tasks import sample_rc_thought_train_example
 from src.torch_hirpa.cognitive_core.vision import (
     detect_visual_stem_kind,
@@ -1646,7 +1649,9 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     for raw_path in masked_templates_arg.split(","):
         cleaned_path = raw_path.strip()
         if cleaned_path and Path(cleaned_path).exists():
-            loaded_rows = _read_jsonl(Path(cleaned_path))
+            source_path = Path(cleaned_path)
+            assert_zero_boilerplate(source_path, max_segment_repeat=3)
+            loaded_rows = _read_jsonl(source_path)
             if loaded_rows:
                 masked_template_sources.append(loaded_rows)
     masked_templates_mix = float(getattr(args, "masked_templates_mix", 0.35)) if masked_template_sources else 0.0

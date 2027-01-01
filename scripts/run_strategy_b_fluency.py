@@ -37,7 +37,10 @@ from src.torch_hirpa.cognitive_core.frontend import (
     ProtectedByteSubwordTokenizer,
     RoleTokenIDs,
 )
-from src.torch_hirpa.cognitive_core.masked_corpus import pack_masked_template_batch
+from src.torch_hirpa.cognitive_core.masked_corpus import (
+    assert_zero_boilerplate,
+    pack_masked_template_batch,
+)
 from src.torch_hirpa.cognitive_core.speech_protocol import (
     load_state_dict_upgrading_protocol,
     rewrite_legacy_dialogue_text,
@@ -180,12 +183,17 @@ def _load_visual_phrases(phrases_path: str) -> dict[str, list[str]] | None:
     }
 
 
-def _load_masked_sources(masked_paths_csv: str) -> list[list[dict[str, Any]]]:
+def _load_masked_sources(
+    masked_paths_csv: str,
+    max_segment_repeat: int = 3,
+) -> list[list[dict[str, Any]]]:
     sources: list[list[dict[str, Any]]] = []
     for raw_path in masked_paths_csv.split(","):
         cleaned = raw_path.strip()
         if cleaned and Path(cleaned).exists():
-            rows = _read_jsonl(Path(cleaned))
+            source_path = Path(cleaned)
+            assert_zero_boilerplate(source_path, max_segment_repeat=max_segment_repeat)
+            rows = _read_jsonl(source_path)
             if rows:
                 sources.append(rows)
     return sources
@@ -354,8 +362,14 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
         parameter.requires_grad_(False)
 
     heldout_ambient = _read_jsonl(Path(args.ambient_heldout)) if args.ambient_heldout else []
-    dialogue_rows = _read_jsonl(Path(args.dialogue_train)) if args.dialogue_train else []
-    masked_sources = _load_masked_sources(args.masked_sources)
+    dialogue_rows: list[dict[str, Any]] = []
+    if args.dialogue_train:
+        dialogue_path = Path(args.dialogue_train)
+        assert_zero_boilerplate(dialogue_path, max_segment_repeat=args.max_segment_repeat)
+        dialogue_rows = _read_jsonl(dialogue_path)
+    masked_sources = _load_masked_sources(
+        args.masked_sources, max_segment_repeat=args.max_segment_repeat
+    )
     decision_train = load_decision_jsonl(Path(args.decision_train)) if args.decision_train else []
     proofwriter_train = load_decision_jsonl(Path(args.pw_train)) if args.pw_train else []
     empty_train = load_decision_jsonl(Path(args.empty_train)) if args.empty_train else []
@@ -680,6 +694,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--ambient-heldout", default="")
     parser.add_argument("--dialogue-train", default="")
     parser.add_argument("--masked-sources", default="")
+    parser.add_argument("--max-segment-repeat", type=int, default=3)
     parser.add_argument("--enable-hf-stream", action="store_true")
     parser.add_argument("--ko-stream-dataset", default="minpeter/fineweb-2-edu-korean")
     parser.add_argument("--ko-stream-config", default="")

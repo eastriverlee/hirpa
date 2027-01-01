@@ -10,8 +10,10 @@ from src.torch_hirpa.cognitive_core.frontend import ProtectedByteSubwordTokenize
 from src.torch_hirpa.cognitive_core.masked_corpus import (
     EVAL_ENTITY_POOLS,
     TRAIN_ENTITY_POOLS,
+    assert_zero_boilerplate,
     attach_korean_particle,
     audit_helium_shard,
+    audit_surface_repetition,
     encode_with_first_mention_entity_mask,
     pack_masked_template_batch,
     render_masked_dialogue,
@@ -138,3 +140,52 @@ def test_shard_auditor_catches_bad_particles_and_passes_clean(tmp_path: Path) ->
     dirty_file.write_text(json.dumps(dirty_row, ensure_ascii=False) + "\n", encoding="utf-8")
     dirty_report = audit_helium_shard(dirty_file)
     assert dirty_report["issue_count"] >= 2
+
+
+def test_surface_repetition_audit_flags_boilerplate_and_passes_unique(tmp_path: Path) -> None:
+    clean_file = tmp_path / "unique.jsonl"
+    clean_rows = [
+        {
+            "turns": [
+                {"role": "speech:1", "text": "오후에 갑자기 바람이 세져서 옥상 문이 잠겼는지 확인해 봐야겠어."},
+                {"role": "speech:0", "text": "아까 관리실 직원이 올라가는 걸 봤으니까 잠겼는지 물어보고 올게."},
+            ]
+        },
+        {
+            "turns": [
+                {"role": "speech:1", "text": "회의 자료에 숫자 오타가 하나 있어서 배포 전에 다시 검토해야 해."},
+                {"role": "speech:0", "text": "표 아래 합계부터 먼저 맞춰보고 수정된 파일로 바꿔둘게."},
+            ]
+        },
+    ]
+    clean_file.write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in clean_rows) + "\n",
+        encoding="utf-8",
+    )
+    clean_report = audit_surface_repetition(clean_file, max_segment_repeat=3)
+    assert clean_report["passed"] is True
+    assert clean_report["max_segment_repeat"] == 1
+    assert clean_report["top_offenders"] == []
+
+    boilerplate_file = tmp_path / "boilerplate.jsonl"
+    boilerplate_rows = [
+        {
+            "text": "<obs>민수가 빵을 샀다.<speech>이 문장이 무슨 상황인지 정확히 설명해 주세요.<answer>조건이 부족해서 단정할 수 없습니다.<EOS>"
+        }
+        for _ in range(5)
+    ]
+    boilerplate_file.write_text(
+        "\n".join(json.dumps(row, ensure_ascii=False) for row in boilerplate_rows) + "\n",
+        encoding="utf-8",
+    )
+    boilerplate_report = audit_surface_repetition(boilerplate_file, max_segment_repeat=3)
+    assert boilerplate_report["passed"] is False
+    assert boilerplate_report["max_segment_repeat"] == 5
+    assert len(boilerplate_report["top_offenders"]) >= 2
+
+    assert assert_zero_boilerplate(clean_file, max_segment_repeat=3)["passed"] is True
+    try:
+        assert_zero_boilerplate(boilerplate_file, max_segment_repeat=3)
+        raise AssertionError("Expected ValueError for repeated boilerplate")
+    except ValueError as error:
+        assert "max_segment_repeat=5" in str(error)

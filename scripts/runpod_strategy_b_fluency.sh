@@ -56,7 +56,6 @@ snapshot_download(
         'data/decision/*',
         'data/helium_v2/*',
         'data/multiparty_helium_v1/*',
-        'data/multiparty_epistemic_v1/*',
         'data/omnlet_v1/*',
     ],
 )
@@ -66,7 +65,7 @@ print('BUNDLE_READY')
 export PYTHONPATH="$REPO_DIR"
 cd "$REPO_DIR"
 
-MASKED_SOURCES="$BUNDLE_DIR/data/helium_v2/helium_v2_train_templates.jsonl,$BUNDLE_DIR/data/multiparty_helium_v1/multiparty_train_templates.jsonl,$BUNDLE_DIR/data/multiparty_epistemic_v1/multiparty_epistemic_train.jsonl,$BUNDLE_DIR/data/omnlet_v1/omnlet_ambient_train.jsonl,$BUNDLE_DIR/data/omnlet_v1/omnlet_epistemic_train.jsonl"
+MASKED_SOURCES="$BUNDLE_DIR/data/helium_v2/helium_v2_train_templates.jsonl,$BUNDLE_DIR/data/multiparty_helium_v1/multiparty_train_templates.jsonl,$BUNDLE_DIR/data/omnlet_v1/omnlet_ambient_train.jsonl"
 
 echo "=== [3/4] Run Strategy B (3-Pillar Bilingual Fluency + Paired Visual Grounding) ==="
 HF_BACKUP_ARGS=()

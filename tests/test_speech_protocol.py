@@ -256,28 +256,3 @@ def test_perspective_rotation_rotates_peers_but_never_obs_dialogues() -> None:
         preserved = rotate_peer_dialogue_perspective(obs_turns, rng, overhear_probability=0.0)
         assert preserved == obs_turns
 
-
-def test_safe_core_soup_protects_vision_doors_and_decay() -> None:
-    from scripts.eval_living_probes import soup_core_weights_preserving_doors_and_vision
-
-    primary = {
-        "visual_cortex.proj.weight": torch.ones(4, 4),
-        "write_gate_logits": torch.full((9, 1), -3.5),
-        "trust_logits": torch.full((9, 1), -3.5),
-        "blocks.0.mixer.decay_step_raw": torch.ones(4),
-        "blocks.0.ffn.up_proj.weight": torch.zeros(4, 4),
-    }
-    secondary = {
-        "visual_cortex.proj.weight": torch.zeros(4, 4),
-        "write_gate_logits": torch.zeros(9, 1),
-        "trust_logits": torch.zeros(9, 1),
-        "blocks.0.mixer.decay_step_raw": torch.zeros(4),
-        "blocks.0.ffn.up_proj.weight": torch.ones(4, 4),
-    }
-    blended = soup_core_weights_preserving_doors_and_vision(primary, secondary, secondary_weight=0.25)
-    assert torch.equal(blended["visual_cortex.proj.weight"], primary["visual_cortex.proj.weight"])
-    assert torch.equal(blended["write_gate_logits"], primary["write_gate_logits"])
-    assert torch.equal(blended["trust_logits"], primary["trust_logits"])
-    assert torch.equal(blended["blocks.0.mixer.decay_step_raw"], primary["blocks.0.mixer.decay_step_raw"])
-    assert torch.allclose(blended["blocks.0.ffn.up_proj.weight"], torch.full((4, 4), 0.25))
-

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import random
 import re
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -444,6 +445,71 @@ def pack_masked_template_batch(
         token_batch.append(row_tokens[:target_length])
         weight_batch.append(row_weights[:target_length])
     return token_batch, weight_batch
+
+
+def audit_surface_repetition(
+    jsonl_path: Path,
+    max_segment_repeat: int = 3,
+    min_segment_length: int = 16,
+) -> dict[str, Any]:
+    segment_counts: Counter[str] = Counter()
+    total_segments = 0
+    for raw_line in jsonl_path.read_text(encoding="utf-8").splitlines():
+        if not raw_line.strip():
+            continue
+        record = json.loads(raw_line)
+        if "turns" in record:
+            for turn in record["turns"]:
+                cleaned = " ".join(str(turn.get("text", "")).split())
+                if len(cleaned) >= min_segment_length:
+                    segment_counts[cleaned] += 1
+                    total_segments += 1
+        elif "text" in record:
+            for segment in ROLE_TAG_SPLIT_PATTERN.split(str(record["text"])):
+                if not segment or ROLE_TAG_SPLIT_PATTERN.fullmatch(segment):
+                    continue
+                cleaned = " ".join(segment.split())
+                if len(cleaned) >= min_segment_length:
+                    segment_counts[cleaned] += 1
+                    total_segments += 1
+
+    offenders = [
+        {"count": count, "text": text[:120]}
+        for text, count in segment_counts.most_common(10)
+        if count > max_segment_repeat
+    ]
+    max_repeat = segment_counts.most_common(1)[0][1] if segment_counts else 0
+    repeated_occurrences = sum(
+        count for count in segment_counts.values() if count > max_segment_repeat
+    )
+    return {
+        "file": jsonl_path.name,
+        "total_segments": total_segments,
+        "unique_segments": len(segment_counts),
+        "max_segment_repeat": max_repeat,
+        "repeated_segment_ratio": round(repeated_occurrences / max(1, total_segments), 4),
+        "passed": max_repeat <= max_segment_repeat,
+        "top_offenders": offenders,
+    }
+
+
+def assert_zero_boilerplate(
+    jsonl_path: Path,
+    max_segment_repeat: int = 3,
+    min_segment_length: int = 16,
+) -> dict[str, Any]:
+    report = audit_surface_repetition(
+        jsonl_path,
+        max_segment_repeat=max_segment_repeat,
+        min_segment_length=min_segment_length,
+    )
+    if not report["passed"]:
+        raise ValueError(
+            f"Surface repetition audit failed for {jsonl_path}: "
+            f"max_segment_repeat={report['max_segment_repeat']} > {max_segment_repeat}; "
+            f"offenders={report['top_offenders'][:3]}"
+        )
+    return report
 
 
 def audit_helium_shard(

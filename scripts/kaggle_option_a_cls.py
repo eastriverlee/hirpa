@@ -160,8 +160,8 @@ def main() -> None:
         str(path)
         for filename in (
             "helium_v2_train_templates.jsonl",
+            "multiparty_train_templates.jsonl",
             "omnlet_ambient_train.jsonl",
-            "omnlet_epistemic_train.jsonl",
         )
         if (path := _find_input_file(filename)) is not None
     ]
