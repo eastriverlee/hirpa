@@ -772,5 +772,27 @@ Only change: replaced `3,318` rows with **`data/decision/proofwriter_nb_xl_fwd_t
   - `sighted_bpb` dropped to `2.5645` (`unseen_text_bpb 3.3466`, `shape_scene_bpb 0.9829` at R16), `occlusion_abstain_auroc` rose across Stage A2 from `0.4983` (R16) to `0.5694` (C5), and `CliffordVisualStem` random-image contrast (`||stem(rand) - stem(0)|| = 337.69`) stayed `36x` stronger than v4.1's `9.40`.
   - `blind_vs_sighted_bpb_gain` remained `-0.0331` because `82` promoted optimizer steps are too few to converge OCR from random `CliffordVisualStem` weights; the verified pipeline and `option_a_v5_clifford_cls` checkpoint are ready for Strategy B (`scripts/runpod_strategy_b_fluency.sh`) to deliver `5,000-10,000` visual optimizer steps alongside `600 MB-1 GB` of 3-pillar bilingual text.
 
+## 2027-01-01: Strategy B v1 on Runpod RTX 3090 (`$4.35`, 18.5h, 128k steps)
+
+- Setup: Runpod Community RTX 3090 (`24 GB`, pod `zh1maa35i0wgl0`, `$0.22/hr`, terminated and verified at `$0.00/hr` immediately on completion; remaining balance `$3.09`). Resumed from `option_a_v5_clifford_cls` (`126.42M` params, `CliffordVisualStem`, legacy 268-token speech protocol, launched prior to commits `006861a` and `08d5c95`). Trained `batch=4, seq=1024, grad_accum=8`, `lr 6e-5 -> 1e-5`, `anchor_mix=0.15`, `visual_mix=0.12`, `peak_vram=17.07 GB`, `6,305 B/s`, `66,640s`. Both `strategy_b_v1_best_fluency` (`step=112k`) and `strategy_b_v1_latest` (`step=128k`), plus `strategy_b_summary.json` and `strategy_b.log`, were archived to `eastriver/hirpa-train-bundle-v1`.
+
+| Step | Text MB | Visual Steps | Heldout BPB | `eval_ood` | `ProofWriter` | `empty_shelf` | `rc_gates` | Sighted Gain | Shape BPB | OCR Char F1 | Occlusion AUROC |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 (`v5`) | 0.0 | 0 | 2.5963 | 63.18% | 62.78% | 0.7838 | 68.44% | -0.0331 | 0.9829 | 0.0912 | 0.5694 |
+| 16k | 50.1 | 1,892 | 2.1904 | 55.15% | 56.11% | 0.8625 | 68.44% | +0.9151 | 0.5079 | 0.3300 | 0.9965 |
+| 32k | 100.1 | 3,796 | 1.9935 | 53.94% | 60.00% | 0.8754 | 71.25% | +1.2964 | 0.4910 | 0.2438 | 1.0000 |
+| 56k | 175.3 | 6,696 | 1.7937 | 50.76% | 61.67% | 0.8617 | 68.13% | +1.3686 | 0.3330 | 0.3447 | 1.0000 |
+| 72k | 225.5 | 8,609 | 1.7335 | 51.06% | 60.00% | 0.8454 | 69.06% | +1.5980 | 0.3287 | 0.3038 | 1.0000 |
+| 88k | 275.5 | 10,495 | 1.6958 | 52.58% | 54.44% | 0.8396 | 70.00% | +1.2524 | 0.2326 | 0.3450 | 1.0000 |
+| 112k (`best`) | 350.7 | 13,377 | 1.6716 | 51.82% | 51.67% | 0.8217 | 71.25% | +1.3615 | 0.2763 | 0.4087 | 1.0000 |
+| 128k (`latest`) | 400.7 | 15,338 | 1.6829 | 52.42% | 63.33% | 0.8220 | 71.88% | +1.2194 | 0.2857 | 0.3805 | 1.0000 |
+
+- Live CUDA probes on `strategy_b_v1_best_fluency` (`step=112k`, unedited greedy outputs):
+  - Visual grounding worked end-to-end on unseen stimuli. On a procedural color scene (`target='빨간색'`), sighted inference answered `'빨간색<EOS>'` (`p_abstain=0.0`) while blind zero-image input switched to `'<abstain><speech>대상 부분이 불투명하게 덮여 있어...'` (`p_abstain=0.9999`). An unseen occluded Korean text stimulus also triggered `<abstain>` at `p_abstain=0.9999`. Sighted OCR on unseen warped text (`'비 오는 날'`, `'coffee shop'`) remained partial (`'그들은 젖었어.<EOS>'`, `'A sheep will hug.<EOS>'`).
+  - Korean dialogue syntax stabilized into grammatical clauses (`'아니요, 아까 아침에 안 들어가요.<EOS>'`, `'네, 오늘 바람이 좀 있어.<EOS>'`), leaving v5's broken syllable babble behind.
+  - Open-ended semantic grounding and conversational abstention stayed weak. Unseen `<obs>` vs `<speech>` conflict (`지갑이 책상 위에 있다` vs `냉장고`) produced `'아니요, 아기가 아기를 안 씻고 있어.<EOS>'` (`p_abstain=0.0`), unseen closed-box and unknown-word probes had `p_abstain <= 0.0013`, and greedy English `<data>` looped (`'and the state of the state of...'`).
+  - Live samples confirmed both defects already fixed on `main` after launch: legacy `<speech>` self-chaining (`'네, 이어폰 옆에 있는 것 같은데.<speech>아, 저기 전에...'`, addressed by `<speech:0..15>` in `006861a`) and verbatim prompt leakage from `omnlet_epistemic_train.jsonl` (`'<speech>이 문...'`, purged and fail-closed gated in `08d5c95`).
+
+
 
 
