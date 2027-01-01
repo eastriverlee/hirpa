@@ -25,17 +25,17 @@ HIRPA trains small cognitive cores from scratch to track state, verify raw bytes
 ```text
 standard LM                        HIRPA
 
-tokens (32K-150K BPE)              raw UTF-8 bytes (0..255 + 12 roles)
+tokens (32K-150K BPE)              raw UTF-8 bytes (0..255 + <speech:0..15> roles)
 ├── every layer stores KV          ├── 3x GatedDeltaNet (constant state)
 ├── untrusted text shares bias     ├── 1x NoPE-FA door (per-role trust)
 └── guesses when unsure            └── Ouro pass 1..4 + <abstain> (ID 266)
 ```
 
-Six choices define the architecture:
+Seven choices define the architecture:
 
 | Component | Design | Why |
 | --- | --- | --- |
-| Frontend | Raw UTF-8 bytes (`0..255`) plus extensible protected role tokens (`12` by default) | Preserves bitfields, checksums, and multilingual scripts with zero BPE dead rows |
+| Frontend | Raw UTF-8 bytes (`0..255`) plus protected role tokens (`12` base / `26` with `<speech:0..15>`) | Preserves bitfields, checksums, and multilingual scripts with zero BPE dead rows |
 | Built-in vision | From-scratch `CliffordVisualStem` (`~2.9M`, overlapping `3x3` stride-16 pyramid + 2D Clifford blocks with `Delta-H`, sparse-rolling inner/wedge, and global mean-field `gFFN-G`) | Extracts strokes, contours, and occlusion cues directly into `<obs>` (kind `8`) with zero external ViT |
 | Local mixer | `GatedDeltaNet` with reverse-cumsum monotone slot decay | Exact delta-rule overwrite across ordered timescales in constant state |
 | Global door | `NoPE` full attention with unshared per-role log-trust bias | Stops `K=50` repeated lies in `<speech:1..15>` or `<data>` from overriding `<obs>` |
@@ -143,8 +143,8 @@ pixi run mojo run -I . tests/test_memory_array.mojo
 pixi run mojo run -I . tests/test_gated_deltanet.mojo
 pixi run mojo run -I . tests/test_gated_deltanet_chunkwise.mojo
 
-# ProofWriter Ouro, Clifford visual cortex, anti-shortcut visual losses, and masked corpus tests
-pixi run -e train pytest tests/test_proofwriter_ouro.py tests/test_loop_abstain_stage3.py tests/test_visual_stimuli.py tests/test_visual_losses.py tests/test_masked_corpus.py
+# ProofWriter Ouro, Clifford visual cortex, visual losses, masked corpus, speech protocol, and LivingHIRPA tests
+pixi run -e train pytest tests/test_proofwriter_ouro.py tests/test_loop_abstain_stage3.py tests/test_visual_stimuli.py tests/test_visual_losses.py tests/test_masked_corpus.py tests/test_speech_protocol.py tests/test_living_brain.py
 
 # Pure-JAX / StableHLO TPU relay tests (causality, LastKV parity, 4-pass JIT)
 uv run --no-project --with jax --with numpy --with pytest \
@@ -167,9 +167,10 @@ hirpa/
 │   ├── tensor.mojo                     # Mojo 1.3 TileTensor and RAII FloatStorage
 │   ├── model/                          # Memory array, brain plasticity, chunkwise GatedDeltaNet
 │   ├── data/                           # Multilingual Mojo seed bank and verifiable generators
-│   └── torch_hirpa/cognitive_core/     # ZeroTrustDualDoorHIRPA, CliffordVisualStem, visual_losses, masked_corpus
+│   └── torch_hirpa/cognitive_core/     # ZeroTrustDualDoorHIRPA, CliffordVisualStem, speech_protocol, living_brain, axioms
 ├── scripts/
 │   ├── audit_decision_shortcuts.py     # Shortcut audit gate for decision splits
+│   ├── chat_hirpa.py                   # Interactive O(1) streaming LivingHIRPA chat, vision, and sleep CLI
 │   ├── run_proofwriter_ouro.py         # Ouro 1..4 trainer with decoupled answer/thought loss
 │   ├── run_live_cls_pilot.py           # Live two-parent CLS + multimodal Option A loop
 │   ├── run_strategy_b_fluency.py       # 3-pillar anti-memorization fluency + visual grounding trainer

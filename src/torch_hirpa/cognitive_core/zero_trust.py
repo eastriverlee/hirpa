@@ -16,6 +16,8 @@ repeating the dense FFN) for iterative verification of suspicious inputs.
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -23,11 +25,141 @@ import torch.nn.functional as F
 from src.torch_hirpa.cognitive_core.config import CognitiveCoreConfig
 from src.torch_hirpa.cognitive_core.frontend import infer_kind_ids
 from src.torch_hirpa.cognitive_core.layers import (
+    AttentionKVCache,
+    DeltaNetLayerState,
     GatedDeltaNetLayer,
+    GroupedQueryAttentionLayer,
     HybridBlock,
     RMSNorm,
+    StreamingTelemetry,
 )
 from src.torch_hirpa.cognitive_core.vision import build_visual_cortex
+
+
+@dataclass
+class StreamingBrainState:
+    deltanet_states: dict[tuple[int, int, int], DeltaNetLayerState] = field(default_factory=dict)
+    attention_caches: dict[tuple[int, int, int], AttentionKVCache] = field(default_factory=dict)
+    active_kind: int = 0
+    bytes_lived: int = 0
+
+    def to_safetensors_dict(self, persist_attention_kv: bool = True) -> dict[str, torch.Tensor]:
+        tensors: dict[str, torch.Tensor] = {
+            "meta.active_kind": torch.tensor([self.active_kind], dtype=torch.int64),
+            "meta.bytes_lived": torch.tensor([self.bytes_lived], dtype=torch.int64),
+        }
+        for (pass_index, layer_index, loop_index), layer_state in self.deltanet_states.items():
+            prefix = f"dn.{pass_index}.{layer_index}.{loop_index}"
+            tensors[f"{prefix}.state"] = layer_state.recurrent_state.detach().cpu().to(torch.float32)
+            tensors[f"{prefix}.conv"] = layer_state.conv_state.detach().cpu().to(torch.float32)
+        if persist_attention_kv:
+            for (pass_index, layer_index, loop_index), cache in self.attention_caches.items():
+                prefix = f"kv.{pass_index}.{layer_index}.{loop_index}"
+                tensors[f"{prefix}.keys"] = cache.keys.detach().cpu().to(torch.float32)
+                tensors[f"{prefix}.values"] = cache.values.detach().cpu().to(torch.float32)
+                if cache.key_log_bias is not None:
+                    tensors[f"{prefix}.bias"] = cache.key_log_bias.detach().cpu().to(torch.float32)
+                if cache.pinned_mask is not None:
+                    tensors[f"{prefix}.pinned"] = cache.pinned_mask.detach().cpu().to(torch.uint8)
+        return tensors
+
+    @classmethod
+    def from_safetensors_dict(
+        cls, tensors: dict[str, torch.Tensor], device: torch.device | str = "cpu"
+    ) -> StreamingBrainState:
+        target_device = torch.device(device)
+        active_kind = int(tensors["meta.active_kind"].item()) if "meta.active_kind" in tensors else 0
+        bytes_lived = int(tensors["meta.bytes_lived"].item()) if "meta.bytes_lived" in tensors else 0
+
+        deltanet_states: dict[tuple[int, int, int], DeltaNetLayerState] = {}
+        attention_caches: dict[tuple[int, int, int], AttentionKVCache] = {}
+
+        dn_keys: set[tuple[int, int, int]] = set()
+        kv_keys: set[tuple[int, int, int]] = set()
+        for name in tensors:
+            parts = name.split(".")
+            if len(parts) == 5 and parts[0] == "dn":
+                dn_keys.add((int(parts[1]), int(parts[2]), int(parts[3])))
+            elif len(parts) == 5 and parts[0] == "kv":
+                kv_keys.add((int(parts[1]), int(parts[2]), int(parts[3])))
+
+        for key in sorted(dn_keys):
+            prefix = f"dn.{key[0]}.{key[1]}.{key[2]}"
+            deltanet_states[key] = DeltaNetLayerState(
+                recurrent_state=tensors[f"{prefix}.state"].to(device=target_device, dtype=torch.float32),
+                conv_state=tensors[f"{prefix}.conv"].to(device=target_device, dtype=torch.float32),
+            )
+        for key in sorted(kv_keys):
+            prefix = f"kv.{key[0]}.{key[1]}.{key[2]}"
+            bias_key = f"{prefix}.bias"
+            pinned_key = f"{prefix}.pinned"
+            attention_caches[key] = AttentionKVCache(
+                keys=tensors[f"{prefix}.keys"].to(device=target_device, dtype=torch.float32),
+                values=tensors[f"{prefix}.values"].to(device=target_device, dtype=torch.float32),
+                key_log_bias=(
+                    tensors[bias_key].to(device=target_device, dtype=torch.float32)
+                    if bias_key in tensors
+                    else None
+                ),
+                pinned_mask=(
+                    tensors[pinned_key].to(device=target_device).bool()
+                    if pinned_key in tensors
+                    else None
+                ),
+            )
+        return cls(
+            deltanet_states=deltanet_states,
+            attention_caches=attention_caches,
+            active_kind=active_kind,
+            bytes_lived=bytes_lived,
+        )
+
+    def consolidate_after_sleep(
+        self,
+        shallow_head_ratio: float = 0.5,
+        deep_decay_factor: float = 0.85,
+        keep_pinned_kv: bool = True,
+        sink_tokens: int = 16,
+    ) -> None:
+        for key, layer_state in self.deltanet_states.items():
+            head_count = int(layer_state.recurrent_state.shape[1])
+            shallow_count = max(1, int(head_count * shallow_head_ratio))
+            updated = layer_state.recurrent_state.clone()
+            updated[:, :shallow_count].zero_()
+            updated[:, shallow_count:].mul_(deep_decay_factor)
+            self.deltanet_states[key] = DeltaNetLayerState(
+                recurrent_state=updated,
+                conv_state=torch.zeros_like(layer_state.conv_state),
+            )
+        if not keep_pinned_kv:
+            self.attention_caches.clear()
+            return
+        for key, cache in list(self.attention_caches.items()):
+            total_length = int(cache.keys.shape[2])
+            if total_length == 0:
+                continue
+            keep_mask = torch.zeros(total_length, dtype=torch.bool, device=cache.keys.device)
+            keep_mask[: min(sink_tokens, total_length)] = True
+            if cache.pinned_mask is not None:
+                keep_mask |= cache.pinned_mask[0]
+            indices = keep_mask.nonzero(as_tuple=False).flatten()
+            if indices.numel() == 0:
+                del self.attention_caches[key]
+                continue
+            self.attention_caches[key] = AttentionKVCache(
+                keys=cache.keys.index_select(2, indices).detach(),
+                values=cache.values.index_select(2, indices).detach(),
+                key_log_bias=(
+                    cache.key_log_bias.index_select(1, indices).detach()
+                    if cache.key_log_bias is not None
+                    else None
+                ),
+                pinned_mask=(
+                    cache.pinned_mask.index_select(1, indices).detach()
+                    if cache.pinned_mask is not None
+                    else None
+                ),
+            )
 
 
 def _softcap(logits: torch.Tensor, cap: float) -> torch.Tensor:
@@ -233,6 +365,186 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         if not return_aux:
             return logits
         return logits, aux
+
+    def _infer_streaming_kind_ids(
+        self, token_ids: torch.Tensor, active_kind: int
+    ) -> torch.Tensor:
+        inferred = infer_kind_ids(token_ids)
+        if active_kind == 0:
+            return inferred
+        return torch.where(inferred == 0, torch.full_like(inferred, active_kind), inferred)
+
+    def _run_core_streaming(
+        self,
+        hidden: torch.Tensor,
+        kind_ids: torch.Tensor,
+        state: StreamingBrainState | None = None,
+        alpha_washout_protection: bool = True,
+        sink_tokens: int = 16,
+        obs_pin_capacity: int = 128,
+        local_ring_capacity: int = 512,
+    ) -> tuple[torch.Tensor, StreamingBrainState, StreamingTelemetry]:
+        brain_state = state if state is not None else StreamingBrainState()
+        doors = self.compute_role_doors(kind_ids)
+        write_gate = doors["write_gate"]
+        source_log_bias = doors["source_log_bias"]
+        obs_mask = kind_ids == 8
+
+        surprise_values: list[float] = []
+        resonance_values: list[float] = []
+        next_deltanet = dict(brain_state.deltanet_states)
+        next_attention = dict(brain_state.attention_caches)
+
+        for pass_index in range(self.config.repeat_passes):
+            for layer_index, block in enumerate(self.blocks):
+                if self.mixer_loop_count == 1:
+                    normed = block.norm_mixer(hidden)
+                    state_key = (pass_index, layer_index, 0)
+                    if isinstance(block.mixer, GatedDeltaNetLayer):
+                        mixed, updated_dn, telemetry = block.mixer.forward_streaming(
+                            normed,
+                            write_modulation=write_gate,
+                            layer_state=next_deltanet.get(state_key),
+                            alpha_washout_protection=alpha_washout_protection,
+                        )
+                        next_deltanet[state_key] = updated_dn
+                        surprise_values.append(telemetry.mean_surprise)
+                        resonance_values.append(telemetry.deep_resonance)
+                    else:
+                        assert isinstance(block.mixer, GroupedQueryAttentionLayer)
+                        mixed, updated_kv = block.mixer.forward_streaming(
+                            normed,
+                            kv_cache=next_attention.get(state_key),
+                            source_log_bias=source_log_bias,
+                            obs_mask=obs_mask,
+                            sink_tokens=sink_tokens,
+                            obs_pin_capacity=obs_pin_capacity,
+                            local_ring_capacity=local_ring_capacity,
+                        )
+                        next_attention[state_key] = updated_kv
+                    hidden = hidden + mixed + block.pass_lora_mixer(normed, pass_index)
+                    normed_ffn = block.norm_ffn(hidden)
+                    hidden = hidden + block.ffn(normed_ffn) + block.pass_lora_ffn(
+                        normed_ffn, pass_index
+                    )
+                else:
+                    for loop_index in range(self.mixer_loop_count):
+                        normed = block.norm_mixer(hidden)
+                        state_key = (pass_index, layer_index, loop_index)
+                        if isinstance(block.mixer, GatedDeltaNetLayer):
+                            mixed, updated_dn, telemetry = block.mixer.forward_streaming(
+                                normed,
+                                write_modulation=write_gate,
+                                layer_state=next_deltanet.get(state_key),
+                                alpha_washout_protection=alpha_washout_protection,
+                            )
+                            next_deltanet[state_key] = updated_dn
+                            surprise_values.append(telemetry.mean_surprise)
+                            resonance_values.append(telemetry.deep_resonance)
+                        else:
+                            assert isinstance(block.mixer, GroupedQueryAttentionLayer)
+                            mixed, updated_kv = block.mixer.forward_streaming(
+                                normed,
+                                kv_cache=next_attention.get(state_key),
+                                source_log_bias=source_log_bias,
+                                obs_mask=obs_mask,
+                                sink_tokens=sink_tokens,
+                                obs_pin_capacity=obs_pin_capacity,
+                                local_ring_capacity=local_ring_capacity,
+                            )
+                            next_attention[state_key] = updated_kv
+                        hidden = hidden + (1.0 / float(self.mixer_loop_count)) * (
+                            mixed + block.pass_lora_mixer(normed, pass_index)
+                        )
+                    normed_ffn = block.norm_ffn(hidden)
+                    hidden = hidden + block.ffn(normed_ffn) + block.pass_lora_ffn(
+                        normed_ffn, pass_index
+                    )
+
+        hidden = self.final_norm(hidden)
+        last_kind = int(kind_ids[0, -1].item()) if kind_ids.numel() > 0 else brain_state.active_kind
+        updated_state = StreamingBrainState(
+            deltanet_states=next_deltanet,
+            attention_caches=next_attention,
+            active_kind=last_kind,
+            bytes_lived=brain_state.bytes_lived + int(kind_ids.shape[1]),
+        )
+        mean_surprise = sum(surprise_values) / float(max(1, len(surprise_values)))
+        deep_resonance = sum(resonance_values) / float(max(1, len(resonance_values)))
+        return hidden, updated_state, StreamingTelemetry(
+            mean_surprise=mean_surprise,
+            deep_resonance=deep_resonance,
+        )
+
+    def forward_streaming(
+        self,
+        token_ids: torch.Tensor,
+        state: StreamingBrainState | None = None,
+        kind_ids: torch.Tensor | None = None,
+        alpha_washout_protection: bool = True,
+        sink_tokens: int = 16,
+        obs_pin_capacity: int = 128,
+        local_ring_capacity: int = 512,
+    ) -> tuple[torch.Tensor, StreamingBrainState, StreamingTelemetry]:
+        active_kind = 0 if state is None else state.active_kind
+        resolved_kinds = (
+            kind_ids
+            if kind_ids is not None
+            else self._infer_streaming_kind_ids(token_ids, active_kind)
+        )
+        hidden = self.embedding(token_ids)
+        output_hidden, next_state, telemetry = self._run_core_streaming(
+            hidden,
+            resolved_kinds,
+            state=state,
+            alpha_washout_protection=alpha_washout_protection,
+            sink_tokens=sink_tokens,
+            obs_pin_capacity=obs_pin_capacity,
+            local_ring_capacity=local_ring_capacity,
+        )
+        return self._project_logits(output_hidden), next_state, telemetry
+
+    def forward_multimodal_streaming(
+        self,
+        prefix_ids: torch.Tensor,
+        images: torch.Tensor,
+        suffix_ids: torch.Tensor,
+        state: StreamingBrainState | None = None,
+        alpha_washout_protection: bool = True,
+        sink_tokens: int = 16,
+        obs_pin_capacity: int = 128,
+        local_ring_capacity: int = 512,
+    ) -> tuple[torch.Tensor, StreamingBrainState, StreamingTelemetry]:
+        if self.visual_cortex is None:
+            raise RuntimeError(
+                "Visual cortex is not attached; construct with enable_vision=True or call attach_visual_cortex()."
+            )
+        active_kind = 0 if state is None else state.active_kind
+        visual_tokens = self.visual_cortex(images)
+        prefix_hidden = self.embedding(prefix_ids)
+        suffix_hidden = self.embedding(suffix_ids)
+        combined_hidden = torch.cat([prefix_hidden, visual_tokens, suffix_hidden], dim=1)
+
+        prefix_kinds = self._infer_streaming_kind_ids(prefix_ids, active_kind)
+        visual_kinds = torch.full(
+            (prefix_ids.shape[0], visual_tokens.shape[1]),
+            8,
+            dtype=prefix_kinds.dtype,
+            device=prefix_ids.device,
+        )
+        suffix_kinds = self._infer_streaming_kind_ids(suffix_ids, 8)
+        combined_kinds = torch.cat([prefix_kinds, visual_kinds, suffix_kinds], dim=1)
+
+        output_hidden, next_state, telemetry = self._run_core_streaming(
+            combined_hidden,
+            combined_kinds,
+            state=state,
+            alpha_washout_protection=alpha_washout_protection,
+            sink_tokens=sink_tokens,
+            obs_pin_capacity=obs_pin_capacity,
+            local_ring_capacity=local_ring_capacity,
+        )
+        return self._project_logits(output_hidden), next_state, telemetry
 
     def parameter_count(self) -> int:
         return sum(parameter.numel() for parameter in self.parameters())

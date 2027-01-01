@@ -4,11 +4,33 @@ from __future__ import annotations
 
 import math
 
+from dataclasses import dataclass
+
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 from src.torch_hirpa.cognitive_core.config import CognitiveCoreConfig
+
+
+@dataclass
+class DeltaNetLayerState:
+    recurrent_state: torch.Tensor
+    conv_state: torch.Tensor
+
+
+@dataclass
+class AttentionKVCache:
+    keys: torch.Tensor
+    values: torch.Tensor
+    key_log_bias: torch.Tensor | None = None
+    pinned_mask: torch.Tensor | None = None
+
+
+@dataclass
+class StreamingTelemetry:
+    mean_surprise: float = 0.0
+    deep_resonance: float = 0.0
 
 
 def _load_fla_chunk_gated_delta_rule():
@@ -298,6 +320,150 @@ class GatedDeltaNetLayer(nn.Module):
         output = merged[:, :, :sequence_length, :].permute(0, 2, 1, 3).contiguous()
         return output.to(query.dtype), state.to(query.dtype)
 
+    def _compute_decay_scales(self) -> torch.Tensor:
+        if self.monotone_slot_decay:
+            decay_steps = F.softplus(self.decay_step_raw) + 1e-4
+            return torch.flip(
+                torch.cumsum(torch.flip(decay_steps, dims=[0]), dim=0), dims=[0]
+            )
+        return torch.exp(self.a_log)
+
+    def _apply_alpha_washout_protection(
+        self,
+        log_alpha: torch.Tensor,
+        write_modulation: torch.Tensor | None,
+    ) -> torch.Tensor:
+        if write_modulation is None:
+            return log_alpha
+        head_gamma = torch.linspace(
+            1.0,
+            0.0,
+            self.head_count,
+            device=log_alpha.device,
+            dtype=log_alpha.dtype,
+        ).view(1, 1, -1)
+        scale = head_gamma + (1.0 - head_gamma) * write_modulation.to(log_alpha.dtype)
+        return log_alpha * scale
+
+    def _forward_sequential_with_telemetry(
+        self,
+        query: torch.Tensor,
+        key: torch.Tensor,
+        value: torch.Tensor,
+        alpha: torch.Tensor,
+        beta: torch.Tensor,
+        initial_state: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, torch.Tensor, StreamingTelemetry]:
+        batch_size, sequence_length, _, _ = query.shape
+        compute_dtype = torch.float32
+        query_f = query.to(compute_dtype)
+        key_f = key.to(compute_dtype)
+        value_f = value.to(compute_dtype)
+        alpha_f = alpha.to(compute_dtype)
+        beta_f = beta.to(compute_dtype)
+
+        if initial_state is None:
+            state = torch.zeros(
+                batch_size,
+                self.head_count,
+                self.head_dimension,
+                self.head_dimension,
+                device=query.device,
+                dtype=compute_dtype,
+            )
+        else:
+            state = initial_state.to(device=query.device, dtype=compute_dtype)
+
+        outputs: list[torch.Tensor] = []
+        surprise_sum = 0.0
+        resonance_sum = 0.0
+        for step in range(sequence_length):
+            q_t = query_f[:, step].unsqueeze(-1)
+            k_t = key_f[:, step].unsqueeze(-1)
+            v_t = value_f[:, step]
+            alpha_t = alpha_f[:, step].unsqueeze(-1).unsqueeze(-1)
+            beta_t = beta_f[:, step].unsqueeze(-1).unsqueeze(-1)
+
+            predicted_v = (state.transpose(-1, -2) @ k_t).squeeze(-1)
+            error_v = v_t - predicted_v
+            surprise_sum += float(error_v.norm(dim=-1).mean().item())
+            deep_pred = predicted_v[:, -1, :]
+            deep_target = v_t[:, -1, :]
+            denom = (deep_pred.norm(dim=-1) * deep_target.norm(dim=-1)).clamp_min(1e-6)
+            resonance_sum += float(((deep_pred * deep_target).sum(dim=-1) / denom).mean().item())
+
+            delta_outer = k_t @ error_v.unsqueeze(-2)
+            state = alpha_t * (state + beta_t * delta_outer)
+            read_t = (state.transpose(-1, -2) @ q_t).squeeze(-1)
+            outputs.append(read_t)
+
+        steps = float(max(1, sequence_length))
+        telemetry = StreamingTelemetry(
+            mean_surprise=surprise_sum / steps,
+            deep_resonance=resonance_sum / steps,
+        )
+        return torch.stack(outputs, dim=1).to(query.dtype), state, telemetry
+
+    def forward_streaming(
+        self,
+        hidden: torch.Tensor,
+        write_modulation: torch.Tensor | None = None,
+        layer_state: DeltaNetLayerState | None = None,
+        alpha_washout_protection: bool = False,
+    ) -> tuple[torch.Tensor, DeltaNetLayerState, StreamingTelemetry]:
+        batch_size, sequence_length, _ = hidden.shape
+        qkv_raw = self.qkv_proj(hidden).transpose(1, 2)
+        pad_width = self.conv_kernel - 1
+        if layer_state is None:
+            conv_prefix = torch.zeros(
+                batch_size,
+                qkv_raw.shape[1],
+                pad_width,
+                device=hidden.device,
+                dtype=qkv_raw.dtype,
+            )
+            previous_state = None
+        else:
+            conv_prefix = layer_state.conv_state.to(device=hidden.device, dtype=qkv_raw.dtype)
+            previous_state = layer_state.recurrent_state
+
+        qkv_padded = torch.cat([conv_prefix, qkv_raw], dim=2)
+        next_conv_state = qkv_padded[:, :, -pad_width:].detach().to(torch.float32)
+        qkv = F.silu(self.conv(qkv_padded)).transpose(1, 2)
+        query, key, value = qkv.split(self.inner_dimension, dim=-1)
+
+        query = F.normalize(
+            query.view(batch_size, sequence_length, self.head_count, self.head_dimension),
+            dim=-1,
+        )
+        key = F.normalize(
+            key.view(batch_size, sequence_length, self.head_count, self.head_dimension),
+            dim=-1,
+        )
+        value = value.view(batch_size, sequence_length, self.head_count, self.head_dimension)
+
+        a_logits = self.a_proj(hidden)
+        b_logits = self.b_proj(hidden)
+        decay_scales = self._compute_decay_scales()
+        log_alpha = -decay_scales.view(1, 1, -1) * F.softplus(a_logits)
+        if alpha_washout_protection:
+            log_alpha = self._apply_alpha_washout_protection(log_alpha, write_modulation)
+        alpha = torch.exp(log_alpha)
+        beta = torch.sigmoid(b_logits)
+        if write_modulation is not None:
+            beta = beta * write_modulation
+
+        stacked, next_state, telemetry = self._forward_sequential_with_telemetry(
+            query, key, value, alpha, beta, previous_state
+        )
+        normed = self.head_norm(stacked).reshape(batch_size, sequence_length, self.inner_dimension)
+        gate = torch.sigmoid(self.z_up(self.z_down(hidden)))
+        new_layer_state = DeltaNetLayerState(
+            recurrent_state=next_state.detach().to(torch.float32),
+            conv_state=next_conv_state,
+        )
+        return self.out_proj(normed * gate), new_layer_state, telemetry
+
     def forward(
         self,
         hidden: torch.Tensor,
@@ -305,6 +471,7 @@ class GatedDeltaNetLayer(nn.Module):
         control_delta_a: torch.Tensor | None = None,
         control_delta_b: torch.Tensor | None = None,
         initial_state: torch.Tensor | None = None,
+        alpha_washout_protection: bool = False,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         batch_size, sequence_length, _ = hidden.shape
         qkv = self.qkv_proj(hidden).transpose(1, 2)
@@ -325,12 +492,10 @@ class GatedDeltaNetLayer(nn.Module):
         if control_delta_b is not None:
             b_logits = b_logits + control_delta_b
 
-        if self.monotone_slot_decay:
-            decay_steps = F.softplus(self.decay_step_raw) + 1e-4
-            decay_scales = torch.flip(torch.cumsum(torch.flip(decay_steps, dims=[0]), dim=0), dims=[0])
-        else:
-            decay_scales = torch.exp(self.a_log)
+        decay_scales = self._compute_decay_scales()
         log_alpha = -decay_scales.view(1, 1, -1) * F.softplus(a_logits)
+        if alpha_washout_protection:
+            log_alpha = self._apply_alpha_washout_protection(log_alpha, write_modulation)
         alpha = torch.exp(log_alpha)
         beta = torch.sigmoid(b_logits)
         if write_modulation is not None:
@@ -414,6 +579,169 @@ class GroupedQueryAttentionLayer(nn.Module):
         allowed = (distance >= 0) & (distance < self.sliding_window)
         mask = torch.zeros(sequence_length, sequence_length, device=device, dtype=dtype)
         return mask.masked_fill(~allowed, float("-inf"))
+
+    def _compact_three_lane_kv(
+        self,
+        keys: torch.Tensor,
+        values: torch.Tensor,
+        key_log_bias: torch.Tensor | None,
+        pinned_mask: torch.Tensor | None,
+        sink_tokens: int,
+        obs_pin_capacity: int,
+        local_ring_capacity: int,
+    ) -> AttentionKVCache:
+        total_length = keys.shape[2]
+        max_length = sink_tokens + obs_pin_capacity + local_ring_capacity
+        if total_length <= max_length:
+            return AttentionKVCache(
+                keys=keys.detach(),
+                values=values.detach(),
+                key_log_bias=key_log_bias.detach() if key_log_bias is not None else None,
+                pinned_mask=pinned_mask.detach() if pinned_mask is not None else None,
+            )
+
+        sink_end = min(sink_tokens, total_length)
+        local_start = max(sink_end, total_length - local_ring_capacity)
+        middle_indices: list[int] = []
+        if obs_pin_capacity > 0 and pinned_mask is not None and local_start > sink_end:
+            middle_pinned = pinned_mask[0, sink_end:local_start].nonzero(as_tuple=False).flatten()
+            if middle_pinned.numel() > 0:
+                selected = middle_pinned[-obs_pin_capacity:] + sink_end
+                middle_indices = [int(item) for item in selected.tolist()]
+
+        keep_indices = (
+            list(range(sink_end))
+            + middle_indices
+            + list(range(local_start, total_length))
+        )
+        index_tensor = torch.tensor(keep_indices, dtype=torch.long, device=keys.device)
+        return AttentionKVCache(
+            keys=keys.index_select(2, index_tensor).detach(),
+            values=values.index_select(2, index_tensor).detach(),
+            key_log_bias=(
+                key_log_bias.index_select(1, index_tensor).detach()
+                if key_log_bias is not None
+                else None
+            ),
+            pinned_mask=(
+                pinned_mask.index_select(1, index_tensor).detach()
+                if pinned_mask is not None
+                else None
+            ),
+        )
+
+    def forward_streaming(
+        self,
+        hidden: torch.Tensor,
+        kv_cache: AttentionKVCache | None = None,
+        source_log_bias: torch.Tensor | None = None,
+        obs_mask: torch.Tensor | None = None,
+        sink_tokens: int = 16,
+        obs_pin_capacity: int = 128,
+        local_ring_capacity: int = 512,
+    ) -> tuple[torch.Tensor, AttentionKVCache]:
+        batch_size, sequence_length, _ = hidden.shape
+        query = self.q_proj(hidden).view(
+            batch_size, sequence_length, self.query_head_count, self.head_dimension
+        ).transpose(1, 2)
+        new_keys = self.k_proj(hidden).view(
+            batch_size, sequence_length, self.kv_head_count, self.head_dimension
+        ).transpose(1, 2)
+        new_values = self.v_proj(hidden).view(
+            batch_size, sequence_length, self.kv_head_count, self.head_dimension
+        ).transpose(1, 2)
+
+        past_length = 0 if kv_cache is None else int(kv_cache.keys.shape[2])
+        if self.use_rope:
+            positions = torch.arange(
+                past_length,
+                past_length + sequence_length,
+                device=hidden.device,
+                dtype=query.dtype,
+            )
+            half = self.head_dimension // 2
+            inverse_freq = 1.0 / (
+                self.rope_theta
+                ** (torch.arange(0, half, device=hidden.device, dtype=query.dtype) / half)
+            )
+            angles = torch.outer(positions, inverse_freq)
+            cos = angles.cos().view(1, 1, sequence_length, half)
+            sin = angles.sin().view(1, 1, sequence_length, half)
+            q_even, q_odd = query[..., :half], query[..., half:]
+            k_even, k_odd = new_keys[..., :half], new_keys[..., half:]
+            query = torch.cat([q_even * cos - q_odd * sin, q_even * sin + q_odd * cos], dim=-1)
+            new_keys = torch.cat([k_even * cos - k_odd * sin, k_even * sin + k_odd * cos], dim=-1)
+
+        new_bias = (
+            source_log_bias.squeeze(-1).to(query.dtype)
+            if source_log_bias is not None
+            else None
+        )
+        new_pinned = (
+            obs_mask.to(dtype=torch.bool, device=hidden.device)
+            if obs_mask is not None
+            else torch.zeros(batch_size, sequence_length, dtype=torch.bool, device=hidden.device)
+        )
+
+        if kv_cache is not None:
+            keys = torch.cat([kv_cache.keys.to(new_keys.dtype), new_keys], dim=2)
+            values = torch.cat([kv_cache.values.to(new_values.dtype), new_values], dim=2)
+            if new_bias is not None and kv_cache.key_log_bias is not None:
+                key_log_bias = torch.cat(
+                    [kv_cache.key_log_bias.to(new_bias.dtype), new_bias], dim=1
+                )
+            else:
+                key_log_bias = new_bias
+            if kv_cache.pinned_mask is not None:
+                pinned_mask = torch.cat([kv_cache.pinned_mask, new_pinned], dim=1)
+            else:
+                pinned_mask = new_pinned
+        else:
+            keys = new_keys
+            values = new_values
+            key_log_bias = new_bias
+            pinned_mask = new_pinned
+
+        total_length = int(keys.shape[2])
+        expanded_keys = (
+            keys.repeat_interleave(self.group_repeat, dim=1) if self.group_repeat > 1 else keys
+        )
+        expanded_values = (
+            values.repeat_interleave(self.group_repeat, dim=1) if self.group_repeat > 1 else values
+        )
+
+        query_positions = torch.arange(
+            past_length, past_length + sequence_length, device=hidden.device
+        ).unsqueeze(1)
+        key_positions = torch.arange(total_length, device=hidden.device).unsqueeze(0)
+        allowed = key_positions <= query_positions
+        if self.sliding_window is not None:
+            allowed = allowed & ((query_positions - key_positions) < self.sliding_window)
+        base_mask = torch.zeros(
+            sequence_length, total_length, device=hidden.device, dtype=query.dtype
+        ).masked_fill(~allowed, float("-inf"))
+
+        if key_log_bias is not None:
+            combined_mask = (base_mask.unsqueeze(0) + key_log_bias.unsqueeze(1)).unsqueeze(1)
+        else:
+            combined_mask = base_mask.unsqueeze(0).unsqueeze(0)
+
+        attended = F.scaled_dot_product_attention(
+            query, expanded_keys, expanded_values, attn_mask=combined_mask
+        )
+        merged = attended.transpose(1, 2).contiguous().view(
+            batch_size, sequence_length, self.query_head_count * self.head_dimension
+        )
+        next_cache = self._compact_three_lane_kv(
+            keys=keys,
+            values=values,
+            key_log_bias=key_log_bias,
+            pinned_mask=pinned_mask,
+            sink_tokens=sink_tokens,
+            obs_pin_capacity=obs_pin_capacity,
+            local_ring_capacity=local_ring_capacity,
+        )
+        return self.o_proj(merged), next_cache
 
     def forward(
         self,

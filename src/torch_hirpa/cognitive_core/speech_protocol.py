@@ -228,6 +228,65 @@ def normalize_turn_roles_multiparty(
 ) -> list[tuple[int, str, str, bool]]:
     """Return (role_token_id, role_tag_string, text, emit_eos_after) per turn."""
     roles = [str(turn.get("role", "speech")).lower() for turn in turns]
+
+    explicit_external_roles = sorted(
+        {
+            role
+            for role in roles
+            if role.startswith("speech:") and role != "speech:0"
+        }
+    )
+    if explicit_external_roles or "speech:0" in roles:
+        sampled_ids = sample_external_speakers(max(1, len(explicit_external_roles)), rng)
+        speaker_remap = dict(zip(explicit_external_roles, sampled_ids))
+        fallback_external = sampled_ids[0]
+        normalized: list[tuple[int, str, str, bool]] = []
+        after_abstain = False
+        for turn_index, turn in enumerate(turns):
+            role = str(turn.get("role", "speech:1")).lower()
+            text = str(turn.get("text", ""))
+            is_last = turn_index == len(turns) - 1
+            if role == "obs":
+                normalized.append((RoleTokenIDs.OBS, "<obs>", text, is_last))
+            elif role == "data":
+                normalized.append((RoleTokenIDs.DATA, "<data>", text, is_last))
+            elif role == "thought":
+                normalized.append((RoleTokenIDs.THOUGHT, "<thought>", text, is_last))
+            elif role == "abstain":
+                after_abstain = True
+                normalized.append((RoleTokenIDs.ABSTAIN, "<abstain>", text, is_last))
+            elif role in ("speech:0", "answer"):
+                after_abstain = False
+                normalized.append((RoleTokenIDs.SPEECH_SELF, "<speech:0>", text, True))
+            elif role in speaker_remap:
+                if after_abstain:
+                    after_abstain = False
+                    normalized.append((RoleTokenIDs.SPEECH_SELF, "<speech:0>", text, True))
+                else:
+                    mapped_id = speaker_remap[role]
+                    normalized.append(
+                        (
+                            RoleTokenIDs.speech_id(mapped_id),
+                            f"<speech:{mapped_id}>",
+                            text,
+                            is_last,
+                        )
+                    )
+            else:
+                if after_abstain:
+                    after_abstain = False
+                    normalized.append((RoleTokenIDs.SPEECH_SELF, "<speech:0>", text, True))
+                else:
+                    normalized.append(
+                        (
+                            RoleTokenIDs.speech_id(fallback_external),
+                            f"<speech:{fallback_external}>",
+                            text,
+                            is_last,
+                        )
+                    )
+        return normalized
+
     if len(roles) >= 2 and all(role == "speech" for role in roles):
         if rng.random() < overhear_probability:
             speaker_a, speaker_b = sample_external_speakers(2, rng)
