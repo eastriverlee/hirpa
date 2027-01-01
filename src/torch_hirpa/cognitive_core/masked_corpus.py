@@ -13,6 +13,10 @@ from src.torch_hirpa.cognitive_core.frontend import (
     ProtectedByteSubwordTokenizer,
     RoleTokenIDs,
 )
+from src.torch_hirpa.cognitive_core.speech_protocol import (
+    normalize_turn_roles_multiparty,
+    rewrite_legacy_dialogue_text,
+)
 
 ALLOWED_SLOT_NAMES: frozenset[str] = frozenset(
     {"p1", "p2", "p3", "obj1", "obj2", "place1", "place2", "term1", "num1"}
@@ -190,6 +194,54 @@ def _role_token_for_name(role_name: str) -> int:
     return mapping.get(role_name.lower(), RoleTokenIDs.SPEECH)
 
 
+def _append_masked_template_text(
+    template_text: str,
+    bindings: dict[str, str],
+    seen_slots: set[str],
+    tokenizer: ProtectedByteSubwordTokenizer,
+    first_mention_weight: float,
+    token_ids: list[int],
+    loss_weights: list[float],
+    rendered_parts: list[str],
+) -> None:
+    cursor = 0
+    for match in SLOT_PATTERN.finditer(template_text):
+        plain_segment = template_text[cursor : match.start()]
+        if plain_segment:
+            plain_tokens = tokenizer.encode(plain_segment)
+            token_ids.extend(plain_tokens)
+            loss_weights.extend([1.0] * len(plain_tokens))
+            rendered_parts.append(plain_segment)
+
+        slot_name = match.group(1)
+        particle_spec = match.group(2)
+        entity_value = bindings.get(slot_name, match.group(0))
+        is_first_mention = slot_name not in seen_slots
+        seen_slots.add(slot_name)
+
+        entity_tokens = tokenizer.encode(entity_value)
+        entity_weight = first_mention_weight if is_first_mention else 1.0
+        token_ids.extend(entity_tokens)
+        loss_weights.extend([entity_weight] * len(entity_tokens))
+        rendered_parts.append(entity_value)
+
+        if particle_spec:
+            particle = attach_korean_particle(entity_value, particle_spec)
+            if particle:
+                particle_tokens = tokenizer.encode(particle)
+                token_ids.extend(particle_tokens)
+                loss_weights.extend([1.0] * len(particle_tokens))
+                rendered_parts.append(particle)
+        cursor = match.end()
+
+    tail_segment = template_text[cursor:]
+    if tail_segment:
+        tail_tokens = tokenizer.encode(tail_segment)
+        token_ids.extend(tail_tokens)
+        loss_weights.extend([1.0] * len(tail_tokens))
+        rendered_parts.append(tail_segment)
+
+
 def render_masked_dialogue(
     record: dict[str, Any],
     tokenizer: ProtectedByteSubwordTokenizer,
@@ -209,61 +261,53 @@ def render_masked_dialogue(
     token_ids: list[int] = []
     loss_weights: list[float] = []
     rendered_parts: list[str] = []
-    previous_role = ""
 
-    for turn in turns:
-        role_name = str(turn.get("role", "speech")).lower()
-        if role_name == "abstain" and previous_role != "answer":
-            token_ids.append(RoleTokenIDs.ANSWER)
+    if tokenizer.enable_multi_party_speech:
+        for role_id, role_tag, template_text, emit_eos in normalize_turn_roles_multiparty(turns, rng):
+            token_ids.append(role_id)
             loss_weights.append(1.0)
-            rendered_parts.append("<answer>")
-        role_id = _role_token_for_name(role_name)
-        token_ids.append(role_id)
+            rendered_parts.append(role_tag)
+            _append_masked_template_text(
+                template_text,
+                bindings,
+                seen_slots,
+                tokenizer,
+                first_mention_weight,
+                token_ids,
+                loss_weights,
+                rendered_parts,
+            )
+            if emit_eos:
+                token_ids.append(RoleTokenIDs.EOS)
+                loss_weights.append(1.0)
+                rendered_parts.append("<EOS>")
+    else:
+        previous_role = ""
+        for turn in turns:
+            role_name = str(turn.get("role", "speech")).lower()
+            if role_name == "abstain" and previous_role != "answer":
+                token_ids.append(RoleTokenIDs.ANSWER)
+                loss_weights.append(1.0)
+                rendered_parts.append("<answer>")
+            role_id = _role_token_for_name(role_name)
+            token_ids.append(role_id)
+            loss_weights.append(1.0)
+            rendered_parts.append(f"<{role_name}>")
+            previous_role = role_name
+            _append_masked_template_text(
+                str(turn.get("text", "")),
+                bindings,
+                seen_slots,
+                tokenizer,
+                first_mention_weight,
+                token_ids,
+                loss_weights,
+                rendered_parts,
+            )
+        token_ids.append(RoleTokenIDs.EOS)
         loss_weights.append(1.0)
-        rendered_parts.append(f"<{role_name}>")
-        previous_role = role_name
+        rendered_parts.append("<EOS>")
 
-        template_text = str(turn.get("text", ""))
-        cursor = 0
-        for match in SLOT_PATTERN.finditer(template_text):
-            plain_segment = template_text[cursor : match.start()]
-            if plain_segment:
-                plain_tokens = tokenizer.encode(plain_segment)
-                token_ids.extend(plain_tokens)
-                loss_weights.extend([1.0] * len(plain_tokens))
-                rendered_parts.append(plain_segment)
-
-            slot_name = match.group(1)
-            particle_spec = match.group(2)
-            entity_value = bindings.get(slot_name, match.group(0))
-            is_first_mention = slot_name not in seen_slots
-            seen_slots.add(slot_name)
-
-            entity_tokens = tokenizer.encode(entity_value)
-            entity_weight = first_mention_weight if is_first_mention else 1.0
-            token_ids.extend(entity_tokens)
-            loss_weights.extend([entity_weight] * len(entity_tokens))
-            rendered_parts.append(entity_value)
-
-            if particle_spec:
-                particle = attach_korean_particle(entity_value, particle_spec)
-                if particle:
-                    particle_tokens = tokenizer.encode(particle)
-                    token_ids.extend(particle_tokens)
-                    loss_weights.extend([1.0] * len(particle_tokens))
-                    rendered_parts.append(particle)
-            cursor = match.end()
-
-        tail_segment = template_text[cursor:]
-        if tail_segment:
-            tail_tokens = tokenizer.encode(tail_segment)
-            token_ids.extend(tail_tokens)
-            loss_weights.extend([1.0] * len(tail_tokens))
-            rendered_parts.append(tail_segment)
-
-    token_ids.append(RoleTokenIDs.EOS)
-    loss_weights.append(1.0)
-    rendered_parts.append("<EOS>")
     masked_count = sum(1 for weight in loss_weights if weight < 0.5)
     return RenderedMaskedSequence(
         text="".join(rendered_parts),
@@ -275,7 +319,9 @@ def render_masked_dialogue(
     )
 
 
-ROLE_TAG_SPLIT_PATTERN = re.compile(r"(<(?:obs|speech|thought|answer|abstain|data|act|EOS|BOS|PAD|UNK|SEP|CLS)>)")
+ROLE_TAG_SPLIT_PATTERN = re.compile(
+    r"(<(?:obs|speech|speech:\d+|thought|answer|abstain|data|action|narration|search|act|EOS|BOS|PAD|UNK|SEP|CLS)>)"
+)
 
 
 def encode_with_first_mention_entity_mask(
@@ -384,8 +430,11 @@ def pack_masked_template_batch(
                 row_tokens.extend(rendered.token_ids)
                 row_weights.extend(rendered.loss_weights)
             else:
+                flat_text = str(record.get("text", ""))
+                if tokenizer.enable_multi_party_speech:
+                    flat_text = rewrite_legacy_dialogue_text(flat_text, rng)
                 flat_tokens, flat_weights = encode_with_first_mention_entity_mask(
-                    str(record.get("text", "")),
+                    flat_text,
                     list(record.get("mask_entities") or []),
                     tokenizer,
                     first_mention_weight=first_mention_weight,

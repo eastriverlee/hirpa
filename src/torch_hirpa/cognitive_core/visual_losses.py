@@ -33,7 +33,12 @@ def build_abstain_speech_tokens(
     if not reason:
         language = str(getattr(stimulus, "lang", "en"))
         reason = DEFAULT_OCCLUSION_REASON_KO if language == "ko" else DEFAULT_OCCLUSION_REASON_EN
-    return [RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH] + tokenizer.encode(reason) + [RoleTokenIDs.EOS]
+    speech_token = (
+        RoleTokenIDs.SPEECH_SELF
+        if tokenizer.enable_multi_party_speech
+        else RoleTokenIDs.SPEECH
+    )
+    return [RoleTokenIDs.ABSTAIN, speech_token] + tokenizer.encode(reason) + [RoleTokenIDs.EOS]
 
 
 def _compute_single_visual_loss(

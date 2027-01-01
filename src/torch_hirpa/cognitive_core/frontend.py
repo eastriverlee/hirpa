@@ -31,6 +31,11 @@ SPECIAL_TOKENS: tuple[str, ...] = (
 
 BYTE_OFFSET = 0
 SPECIAL_TOKEN_START = 256
+SPEECH_SPEAKER_COUNT = 16
+MULTI_PARTY_SPEECH_TOKENS: tuple[str, ...] = tuple(
+    f"<speech:{speaker_index}>" for speaker_index in range(2, SPEECH_SPEAKER_COUNT)
+)
+MULTI_PARTY_VOCAB_SIZE = SPECIAL_TOKEN_START + len(SPECIAL_TOKENS) + len(MULTI_PARTY_SPEECH_TOKENS)
 
 
 class RoleTokenIDs:
@@ -46,12 +51,33 @@ class RoleTokenIDs:
     OBS = SPECIAL_TOKEN_START + 9
     ABSTAIN = SPECIAL_TOKEN_START + 10
     ANSWER = SPECIAL_TOKEN_START + 11
+    SPEECH_SELF = ANSWER
+    SPEECH_EXTERNAL_START = SPECIAL_TOKEN_START + len(SPECIAL_TOKENS)
+    SPEECH_EXTERNAL_END = MULTI_PARTY_VOCAB_SIZE - 1
+
+    @staticmethod
+    def speech_id(speaker_index: int) -> int:
+        if speaker_index == 0:
+            return RoleTokenIDs.SPEECH_SELF
+        if speaker_index == 1:
+            return RoleTokenIDs.SPEECH
+        if 2 <= speaker_index < SPEECH_SPEAKER_COUNT:
+            return RoleTokenIDs.SPEECH_EXTERNAL_START + (speaker_index - 2)
+        raise ValueError(
+            f"speaker_index must be in 0..{SPEECH_SPEAKER_COUNT - 1}, got {speaker_index}"
+        )
+
+    @staticmethod
+    def is_external_speech(token_id: int) -> bool:
+        return token_id == RoleTokenIDs.SPEECH or (
+            RoleTokenIDs.SPEECH_EXTERNAL_START <= token_id <= RoleTokenIDs.SPEECH_EXTERNAL_END
+        )
 
     @staticmethod
     def kind_id_for_token(token_id: int) -> int:
         if token_id == RoleTokenIDs.NARRATION:
             return 1
-        if token_id == RoleTokenIDs.SPEECH:
+        if RoleTokenIDs.is_external_speech(token_id):
             return 2
         if token_id == RoleTokenIDs.THOUGHT:
             return 3
@@ -61,18 +87,37 @@ class RoleTokenIDs:
             return 5
         if token_id == RoleTokenIDs.SEARCH:
             return 6
-        if token_id in (RoleTokenIDs.ABSTAIN, RoleTokenIDs.ANSWER):
+        if token_id in (RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH_SELF):
             return 7
         if token_id == RoleTokenIDs.OBS:
             return 8
         return 0
 
 
+_LEGACY_SPECIAL_TO_ID: dict[str, int] = {
+    token: SPECIAL_TOKEN_START + index for index, token in enumerate(SPECIAL_TOKENS)
+}
+_MULTIPARTY_SPECIAL_TO_ID: dict[str, int] = {
+    **_LEGACY_SPECIAL_TO_ID,
+    "<speech:0>": RoleTokenIDs.SPEECH_SELF,
+    "<speech:1>": RoleTokenIDs.SPEECH,
+    **{
+        f"<speech:{speaker_index}>": RoleTokenIDs.speech_id(speaker_index)
+        for speaker_index in range(2, SPEECH_SPEAKER_COUNT)
+    },
+}
 _SPECIAL_PATTERN = re.compile("|".join(re.escape(token) for token in SPECIAL_TOKENS))
+_MULTIPARTY_SPECIAL_PATTERN = re.compile(
+    "|".join(
+        re.escape(token)
+        for token in sorted(_MULTIPARTY_SPECIAL_TO_ID.keys(), key=len, reverse=True)
+    )
+)
 
 
-def _token_to_id(token: str) -> int:
-    return SPECIAL_TOKEN_START + SPECIAL_TOKENS.index(token)
+def _token_to_id(token: str, enable_multi_party_speech: bool = False) -> int:
+    lookup = _MULTIPARTY_SPECIAL_TO_ID if enable_multi_party_speech else _LEGACY_SPECIAL_TO_ID
+    return lookup[token]
 
 
 class ProtectedByteSubwordTokenizer:
@@ -80,12 +125,18 @@ class ProtectedByteSubwordTokenizer:
 
     Token layout:
       0..255   raw UTF-8 bytes
-      256..267 protected special role tokens
-      268..    learned merge pairs (built from training corpus only)
+      256..267 base special role tokens (260=<speech:1>, 267=<speech:0>)
+      268..281 optional multi-party external speech tokens (<speech:2>..<speech:15>)
+      after    learned merge pairs (built from training corpus only)
     """
 
-    def __init__(self, merges: list[tuple[tuple[int, int], int]] | None = None):
+    def __init__(
+        self,
+        merges: list[tuple[tuple[int, int], int]] | None = None,
+        enable_multi_party_speech: bool = False,
+    ):
         self.merges: list[tuple[tuple[int, int], int]] = list(merges or [])
+        self.enable_multi_party_speech = bool(enable_multi_party_speech)
         self._id_to_bytes: dict[int, bytes] = {
             byte_value: bytes([byte_value]) for byte_value in range(256)
         }
@@ -93,6 +144,13 @@ class ProtectedByteSubwordTokenizer:
             SPECIAL_TOKEN_START + index: token
             for index, token in enumerate(SPECIAL_TOKENS)
         }
+        if self.enable_multi_party_speech:
+            self._id_to_special[RoleTokenIDs.SPEECH] = "<speech:1>"
+            self._id_to_special[RoleTokenIDs.SPEECH_SELF] = "<speech:0>"
+            for speaker_index in range(2, SPEECH_SPEAKER_COUNT):
+                self._id_to_special[RoleTokenIDs.speech_id(speaker_index)] = (
+                    f"<speech:{speaker_index}>"
+                )
         self._merge_lookup: dict[tuple[int, int], int] = {}
         for pair, merged_id in self.merges:
             self._merge_lookup[pair] = merged_id
@@ -101,8 +159,16 @@ class ProtectedByteSubwordTokenizer:
             )
 
     @property
+    def base_vocab_size(self) -> int:
+        return (
+            MULTI_PARTY_VOCAB_SIZE
+            if self.enable_multi_party_speech
+            else SPECIAL_TOKEN_START + len(SPECIAL_TOKENS)
+        )
+
+    @property
     def vocab_size(self) -> int:
-        return SPECIAL_TOKEN_START + len(SPECIAL_TOKENS) + len(self.merges)
+        return self.base_vocab_size + len(self.merges)
 
     @classmethod
     def train_from_texts(
@@ -139,9 +205,11 @@ class ProtectedByteSubwordTokenizer:
 
     def encode(self, text: str) -> list[int]:
         output: list[int] = []
-        for is_special, content in _split_by_specials(text):
+        for is_special, content in _split_by_specials(
+            text, enable_multi_party_speech=self.enable_multi_party_speech
+        ):
             if is_special:
-                output.append(_token_to_id(content))
+                output.append(_token_to_id(content, self.enable_multi_party_speech))
                 continue
             sequence = list(content.encode("utf-8"))
             for pair, merged_id in self.merges:
@@ -169,10 +237,13 @@ class ProtectedByteSubwordTokenizer:
         return "".join(chunks)
 
 
-def _split_by_specials(text: str) -> list[tuple[bool, str]]:
+def _split_by_specials(
+    text: str, enable_multi_party_speech: bool = False
+) -> list[tuple[bool, str]]:
+    pattern = _MULTIPARTY_SPECIAL_PATTERN if enable_multi_party_speech else _SPECIAL_PATTERN
     parts: list[tuple[bool, str]] = []
     cursor = 0
-    for match in _SPECIAL_PATTERN.finditer(text):
+    for match in pattern.finditer(text):
         if match.start() > cursor:
             parts.append((False, text[cursor : match.start()]))
         parts.append((True, match.group(0)))
@@ -202,15 +273,20 @@ def infer_kind_ids(token_ids: torch.Tensor) -> torch.Tensor:
     """Propagate the most recent segment-anchor role token ID across time on device."""
     batch_size, sequence_length = token_ids.shape
     raw_kind = torch.zeros_like(token_ids)
+    is_external_speech = (token_ids == RoleTokenIDs.SPEECH) | (
+        (token_ids >= RoleTokenIDs.SPEECH_EXTERNAL_START)
+        & (token_ids <= RoleTokenIDs.SPEECH_EXTERNAL_END)
+    )
+    is_self_output = (token_ids == RoleTokenIDs.ABSTAIN) | (
+        token_ids == RoleTokenIDs.SPEECH_SELF
+    )
     raw_kind = torch.where(token_ids == RoleTokenIDs.NARRATION, 1, raw_kind)
-    raw_kind = torch.where(token_ids == RoleTokenIDs.SPEECH, 2, raw_kind)
+    raw_kind = torch.where(is_external_speech, 2, raw_kind)
     raw_kind = torch.where(token_ids == RoleTokenIDs.THOUGHT, 3, raw_kind)
     raw_kind = torch.where(token_ids == RoleTokenIDs.ACTION, 4, raw_kind)
     raw_kind = torch.where(token_ids == RoleTokenIDs.DATA, 5, raw_kind)
     raw_kind = torch.where(token_ids == RoleTokenIDs.SEARCH, 6, raw_kind)
-    raw_kind = torch.where(
-        (token_ids == RoleTokenIDs.ABSTAIN) | (token_ids == RoleTokenIDs.ANSWER), 7, raw_kind
-    )
+    raw_kind = torch.where(is_self_output, 7, raw_kind)
     raw_kind = torch.where(token_ids == RoleTokenIDs.OBS, 8, raw_kind)
     if sequence_length == 0:
         return raw_kind

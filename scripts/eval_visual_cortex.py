@@ -19,6 +19,7 @@ from src.torch_hirpa.cognitive_core.frontend import (
     ProtectedByteSubwordTokenizer,
     RoleTokenIDs,
 )
+from src.torch_hirpa.cognitive_core.speech_protocol import detect_speech_protocol
 from src.torch_hirpa.cognitive_core.vision import detect_visual_stem_kind
 from src.torch_hirpa.cognitive_core.visual_stimuli import (
     FontPool,
@@ -306,7 +307,6 @@ def load_visual_checkpoint(
     fallback_dimension: int = 768,
     fallback_layers: int = 16,
 ) -> tuple[nn.Module, ProtectedByteSubwordTokenizer]:
-    tokenizer = ProtectedByteSubwordTokenizer()
     config_path = checkpoint_directory / "config.json"
     dimension = fallback_dimension
     layers = fallback_layers
@@ -316,8 +316,12 @@ def load_visual_checkpoint(
         dimension = int(config.get("model_dimension", dimension))
         layers = int(config.get("physical_layer_count", layers))
 
-    model, _kind = _build_scaled_arm("slot_delta_3to1", tokenizer.vocab_size, dimension, layers, device)
     state_dict = load_file(str(checkpoint_directory / "model.safetensors"), device=str(device))
+    speech_protocol = detect_speech_protocol(state_dict)
+    tokenizer = ProtectedByteSubwordTokenizer(
+        enable_multi_party_speech=(speech_protocol == "multiparty")
+    )
+    model, _kind = _build_scaled_arm("slot_delta_3to1", tokenizer.vocab_size, dimension, layers, device)
     stem_kind = detect_visual_stem_kind(state_dict)
     if stem_kind is None:
         raise RuntimeError(f"Checkpoint {checkpoint_directory} has no visual_cortex.* weights.")

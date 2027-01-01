@@ -33,12 +33,17 @@ from scripts.run_live_cls_pilot import (
 from scripts.run_25m_pure_pilot import _build_scaled_arm
 from src.torch_hirpa.cognitive_core.checkpoint import save_cognitive_checkpoint
 from scripts.eval_decision_suite import load_decision_jsonl
-from src.torch_hirpa.cognitive_core.frontend import ProtectedByteSubwordTokenizer
-from src.torch_hirpa.cognitive_core.masked_corpus import pack_masked_template_batch
-from src.torch_hirpa.cognitive_core.vision import (
-    detect_visual_stem_kind,
-    load_state_dict_preserving_core,
+from src.torch_hirpa.cognitive_core.frontend import (
+    ProtectedByteSubwordTokenizer,
+    RoleTokenIDs,
 )
+from src.torch_hirpa.cognitive_core.masked_corpus import pack_masked_template_batch
+from src.torch_hirpa.cognitive_core.speech_protocol import (
+    load_state_dict_upgrading_protocol,
+    rewrite_legacy_dialogue_text,
+    sample_external_speakers,
+)
+from src.torch_hirpa.cognitive_core.vision import detect_visual_stem_kind
 from src.torch_hirpa.cognitive_core.visual_losses import compute_paired_visual_loss
 from src.torch_hirpa.cognitive_core.visual_stimuli import (
     FontPool,
@@ -252,6 +257,49 @@ def _pick_masked_source(
     return masked_sources[-1]
 
 
+def _pack_dialogue_batch(
+    rows: list[dict[str, Any]],
+    cursor: int,
+    batch_size: int,
+    sequence_length: int,
+    tokenizer: ProtectedByteSubwordTokenizer,
+    rng: random.Random,
+) -> tuple[list[list[int]], list[list[float]], int]:
+    if not tokenizer.enable_multi_party_speech:
+        return _pack_ambient_batch(rows, cursor, batch_size, sequence_length, tokenizer)
+    target_length = max(2, sequence_length + 1)
+    token_batch: list[list[int]] = []
+    weight_batch: list[list[float]] = []
+    row_count = len(rows)
+    for _ in range(max(1, batch_size)):
+        packed: list[int] = []
+        while len(packed) < target_length:
+            row = rows[cursor % row_count]
+            cursor += 1
+            rewritten = rewrite_legacy_dialogue_text(str(row["text"]), rng)
+            encoded = tokenizer.encode(rewritten)
+            if not encoded:
+                continue
+            packed.extend(encoded)
+            if encoded[-1] != RoleTokenIDs.EOS:
+                packed.append(RoleTokenIDs.EOS)
+        sliced = packed[:target_length]
+        token_batch.append(sliced)
+        weight_batch.append([1.0] * len(sliced))
+    return token_batch, weight_batch, cursor
+
+
+def _permute_external_speech_tokens(
+    token_ids: list[int],
+    tokenizer: ProtectedByteSubwordTokenizer,
+    rng: random.Random,
+) -> list[int]:
+    if not tokenizer.enable_multi_party_speech:
+        return token_ids
+    external_token = RoleTokenIDs.speech_id(sample_external_speakers(1, rng)[0])
+    return [external_token if token_id == RoleTokenIDs.SPEECH else token_id for token_id in token_ids]
+
+
 def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
     torch.manual_seed(args.seed)
     rng = random.Random(args.seed)
@@ -261,7 +309,8 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
     output_directory = Path(args.output_dir)
     output_directory.mkdir(parents=True, exist_ok=True)
 
-    tokenizer = ProtectedByteSubwordTokenizer()
+    enable_multi_party = args.speech_protocol == "multiparty"
+    tokenizer = ProtectedByteSubwordTokenizer(enable_multi_party_speech=enable_multi_party)
     dimension = 128 if args.tiny_smoke else args.dimension
     layers = 4 if args.tiny_smoke else args.hirpa_layers
     model, kind = _build_scaled_arm("slot_delta_3to1", tokenizer.vocab_size, dimension, layers, device)
@@ -275,7 +324,14 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
             model.attach_visual_cortex(stem_kind=args.visual_stem)
         elif checkpoint_stem is not None:
             model.attach_visual_cortex(stem_kind=checkpoint_stem)
-        swapped, previous_stem = load_state_dict_preserving_core(model, state_dict)
+        upgraded_protocol, swapped, previous_stem = load_state_dict_upgrading_protocol(
+            model, state_dict, seed=args.seed
+        )
+        if upgraded_protocol:
+            print(
+                f"[speech] upgraded vocab 268 -> {tokenizer.vocab_size} (<speech:0..15>) while preserving core weights",
+                flush=True,
+            )
         if swapped:
             print(
                 f"[vision] swapped visual stem ({previous_stem} -> {args.visual_stem}) while strictly preserving core weights",
@@ -417,13 +473,14 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
                 example = _sample_anchor_example(
                     decision_train, proofwriter_train, empty_train, rng, tokenizer
                 )
-                sequence = list(example.prompt_ids) + list(example.target_ids)
+                prompt_tokens = _permute_external_speech_tokens(list(example.prompt_ids), tokenizer, rng)
+                sequence = prompt_tokens + list(example.target_ids)
                 candidate_length = max(max_length, len(sequence))
                 if anchor_sequences and (len(anchor_sequences) + 1) * candidate_length > max_anchor_tokens:
                     break
                 anchor_sequences.append(sequence)
                 anchor_weights.append(
-                    [0.0] * len(example.prompt_ids) + [1.0] * len(example.target_ids)
+                    [0.0] * len(prompt_tokens) + [1.0] * len(example.target_ids)
                 )
                 max_length = candidate_length
             token_batch, weight_batch = _pad_weighted_batch(anchor_sequences, anchor_weights)
@@ -455,12 +512,13 @@ def run_strategy_b(args: argparse.Namespace) -> dict[str, Any]:
                     args.batch_size, args.sequence_length
                 )
             elif dialogue_rows:
-                token_batch, weight_batch, dialogue_cursor = _pack_ambient_batch(
+                token_batch, weight_batch, dialogue_cursor = _pack_dialogue_batch(
                     dialogue_rows,
                     dialogue_cursor,
                     args.batch_size,
                     args.sequence_length,
                     tokenizer,
+                    rng,
                 )
             else:
                 example = _sample_anchor_example(
@@ -653,6 +711,7 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--dialogue-share", type=float, default=0.10)
     parser.add_argument("--enable-vision", action="store_true")
     parser.add_argument("--visual-stem", choices=("clifford", "conv"), default="clifford")
+    parser.add_argument("--speech-protocol", choices=("legacy", "multiparty"), default="legacy")
     parser.add_argument("--visual-mix", type=float, default=0.12)
     parser.add_argument("--visual-photo-dir", default="")
     parser.add_argument("--visual-phrases-json", default="")

@@ -19,6 +19,7 @@ LEARNING_RATE="${LEARNING_RATE:-6e-5}"
 EVAL_EVERY="${EVAL_EVERY:-4000}"
 MAX_WALL_HOURS="${MAX_WALL_HOURS:-0}"
 HF_BACKUP_PREFIX="${HF_BACKUP_PREFIX:-strategy_b_v1}"
+SPEECH_PROTOCOL="${SPEECH_PROTOCOL:-legacy}"
 
 mkdir -p "$OUT_DIR"
 
@@ -91,6 +92,7 @@ python3 scripts/run_strategy_b_fluency.py \
     --learning-rate "$LEARNING_RATE" \
     --min-learning-rate 1e-5 \
     --enable-vision \
+    --speech-protocol "$SPEECH_PROTOCOL" \
     --visual-mix 0.12 \
     --visual-phrases-json "$BUNDLE_DIR/data/omnlet_v1/omnlet_visual_phrases.json" \
     --eval-every "$EVAL_EVERY" \
