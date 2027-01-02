@@ -27,16 +27,20 @@ ROLE_SEARCH = 264
 ROLE_OBS = 265
 ROLE_ABSTAIN = 266
 ROLE_ANSWER = 267
+ROLE_SPEECH_SELF = ROLE_ANSWER
+ROLE_SPEECH_EXTERNAL_START = 268
+ROLE_SPEECH_EXTERNAL_END = 281
+MULTI_PARTY_VOCAB_SIZE = 282
 
 
 @dataclass(frozen=True)
 class JaxHirpaConfig:
-    vocab_size: int = 268
+    vocab_size: int = MULTI_PARTY_VOCAB_SIZE
     model_dimension: int = 768
     ffn_dimension: int = 2048
     physical_layer_count: int = 24
     repeat_passes: int = 2
-    mixer_loop_count: int = 2
+    mixer_loop_count: int = 1
     query_head_count: int = 12
     kv_head_count: int = 2
     head_dimension: int = 64
@@ -52,6 +56,7 @@ class JaxHirpaConfig:
     monotone_slot_decay: bool = True
     tie_embeddings: bool = False
     chunk_size: int = 32
+    use_nilpotent_wy: bool = True
     use_last_kv: bool = False
     last_kv_chunk_size: int = 64
 
@@ -88,6 +93,29 @@ PRESETS: dict[str, JaxHirpaConfig] = {
         head_dimension=64,
         deltanet_gate_rank=192,
         pass_lora_rank=16,
+        chunk_size=64,
+    ),
+    "126M_local_16l": JaxHirpaConfig(
+        model_dimension=768,
+        ffn_dimension=2304,
+        physical_layer_count=16,
+        query_head_count=24,
+        kv_head_count=1,
+        head_dimension=32,
+        deltanet_gate_rank=192,
+        pass_lora_rank=16,
+        chunk_size=32,
+    ),
+    "126M_hd128_16l": JaxHirpaConfig(
+        model_dimension=768,
+        ffn_dimension=2304,
+        physical_layer_count=16,
+        query_head_count=6,
+        kv_head_count=1,
+        head_dimension=128,
+        deltanet_gate_rank=192,
+        pass_lora_rank=16,
+        chunk_size=64,
     ),
     "173M_deep_24l": JaxHirpaConfig(
         model_dimension=768,
@@ -227,24 +255,33 @@ def _rmsnorm(tensor: Array, weight: Array, epsilon: float) -> Array:
 
 
 def _swiglu(hidden: Array, gate_weight: Array, up_weight: Array, down_weight: Array) -> Array:
-    return (jax.nn.silu(hidden @ gate_weight) * (hidden @ up_weight)) @ down_weight
+    compute_dtype = hidden.dtype
+    gate_proj = hidden @ gate_weight.astype(compute_dtype)
+    up_proj = hidden @ up_weight.astype(compute_dtype)
+    return (jax.nn.silu(gate_proj) * up_proj) @ down_weight.astype(compute_dtype)
 
 
 def _apply_pass_lora(hidden: Array, lora: dict[str, Array], pass_index: int) -> Array:
     if not lora:
         return jnp.zeros_like(hidden)
-    return (hidden @ lora["down"][pass_index]) @ lora["up"][pass_index]
+    compute_dtype = hidden.dtype
+    down = lora["down"][pass_index].astype(compute_dtype)
+    up = lora["up"][pass_index].astype(compute_dtype)
+    return (hidden @ down) @ up
 
 
 def _l2_normalize(tensor: Array, epsilon: float = 1e-12) -> Array:
-    norm = jnp.sqrt(jnp.sum(jnp.square(tensor), axis=-1, keepdims=True))
-    return tensor / jnp.maximum(norm, epsilon)
+    norm = jnp.sqrt(jnp.sum(jnp.square(tensor.astype(jnp.float32)), axis=-1, keepdims=True))
+    return (tensor.astype(jnp.float32) / jnp.maximum(norm, epsilon)).astype(tensor.dtype)
 
 
 def infer_kind_ids(token_ids: Array) -> Array:
     def step(current_kind: Array, token: Array) -> tuple[Array, Array]:
+        is_external_speech = (token == ROLE_SPEECH) | (
+            (token >= ROLE_SPEECH_EXTERNAL_START) & (token <= ROLE_SPEECH_EXTERNAL_END)
+        )
         next_kind = jnp.where(token == ROLE_NARRATION, 1, current_kind)
-        next_kind = jnp.where(token == ROLE_SPEECH, 2, next_kind)
+        next_kind = jnp.where(is_external_speech, 2, next_kind)
         next_kind = jnp.where(token == ROLE_THOUGHT, 3, next_kind)
         next_kind = jnp.where(token == ROLE_ACTION, 4, next_kind)
         next_kind = jnp.where(token == ROLE_DATA, 5, next_kind)
@@ -265,16 +302,32 @@ def _depthwise_causal_conv1d(
     kernel: int,
     prev_tail: Array | None = None,
 ) -> tuple[Array, Array]:
+    compute_dtype = x.dtype
+    weight_cast = weight.astype(compute_dtype)
+    bias_cast = bias.astype(compute_dtype)
     pad_len = kernel - 1
     if prev_tail is None:
         padded = jnp.pad(x, ((0, 0), (pad_len, 0), (0, 0)))
     else:
-        padded = jnp.concatenate([prev_tail, x], axis=1)
+        padded = jnp.concatenate([prev_tail.astype(compute_dtype), x], axis=1)
     next_tail = padded[:, -pad_len:, :] if pad_len > 0 else padded[:, :0, :]
     acc = jnp.zeros_like(x)
     for offset in range(kernel):
-        acc = acc + padded[:, offset : offset + x.shape[1], :] * weight[:, offset]
-    return jax.nn.silu(acc + bias), next_tail
+        acc = acc + padded[:, offset : offset + x.shape[1], :] * weight_cast[:, offset]
+    return jax.nn.silu(acc + bias_cast), next_tail
+
+
+def _invert_unit_lower_nilpotent(strict_lower_matrix: Array) -> Array:
+    chunk_size = int(strict_lower_matrix.shape[-1])
+    eye = jnp.eye(chunk_size, dtype=strict_lower_matrix.dtype)
+    # Strictly lower-triangular N satisfies N^C = 0, so (I + N)^(-1) = prod_{k=0}^{log2(C)-1} (I + (-N)^(2^k)).
+    power = -strict_lower_matrix
+    inverse = eye + power
+    step_count = max(1, (chunk_size - 1).bit_length())
+    for _ in range(step_count - 1):
+        power = jnp.matmul(power, power)
+        inverse = jnp.matmul(inverse, eye + power)
+    return inverse
 
 
 def _wy_chunkwise_deltanet(
@@ -285,6 +338,7 @@ def _wy_chunkwise_deltanet(
     beta: Array,
     chunk_size: int,
     initial_state: Array | None = None,
+    use_nilpotent_wy: bool = True,
 ) -> tuple[Array, Array]:
     batch_size, sequence_length, head_count, head_dim = query.shape
     remainder = sequence_length % chunk_size
@@ -307,41 +361,56 @@ def _wy_chunkwise_deltanet(
     causal_mask = jnp.tril(jnp.ones((chunk_size, chunk_size), dtype=bool), k=0)
     eye = jnp.eye(chunk_size, dtype=jnp.float32)
 
+    log_alpha = jnp.log(jnp.maximum(a_c, 1e-6))
+    cum_log = jnp.cumsum(log_alpha, axis=-1)
+    prev_log = cum_log - log_alpha
+    diff_prev = jnp.minimum(prev_log[..., :, None] - prev_log[..., None, :], 0.0)
+    decay_prev = jnp.where(strict_lower, jnp.exp(diff_prev), 0.0)
+    kk = jnp.einsum("cbhid,cbhjd->cbhij", k_c, k_c)
+    strict_lower_n = kk * decay_prev * b_c[..., None, :]
+    exp_prev = jnp.exp(prev_log)
+    exp_curr = jnp.exp(cum_log)
+    rhs = jnp.concatenate([v_c, k_c * exp_prev[..., None]], axis=-1)
+    if use_nilpotent_wy:
+        inverse_lower = _invert_unit_lower_nilpotent(strict_lower_n)
+        solved = jnp.matmul(inverse_lower, rhs)
+    else:
+        solved = jax.scipy.linalg.solve_triangular(
+            eye + strict_lower_n, rhs, lower=True, unit_diagonal=True
+        )
+    u_all, w_all = jnp.split(solved, 2, axis=-1)
+
+    diff_out = jnp.minimum(cum_log[..., :, None] - prev_log[..., None, :], 0.0)
+    decay_out = jnp.where(causal_mask, jnp.exp(diff_out), 0.0)
+    qk_all = jnp.einsum("cbhid,cbhjd->cbhij", q_c, k_c) * decay_out * b_c[..., None, :]
+    q_scaled_all = q_c * exp_curr[..., None]
+
+    end_log = cum_log[..., -1:]
+    end_decay = jnp.exp(jnp.minimum(end_log - prev_log, 0.0)) * b_c
+    k_end_all = k_c * end_decay[..., None]
+    chunk_decay_all = jnp.exp(end_log)[..., None]
+
     if initial_state is None:
         state0 = jnp.zeros((batch_size, head_count, head_dim, head_dim), dtype=jnp.float32)
     else:
         state0 = initial_state.astype(jnp.float32)
 
-    def scan_chunk(state: Array, inputs: tuple[Array, Array, Array, Array, Array]) -> tuple[Array, Array]:
-        q_i, k_i, v_i, a_i, b_i = inputs
-        log_alpha = jnp.log(jnp.maximum(a_i, 1e-6))
-        cum_log = jnp.cumsum(log_alpha, axis=-1)
-        prev_log = cum_log - log_alpha
-        diff_prev = jnp.minimum(prev_log[..., :, None] - prev_log[..., None, :], 0.0)
-        decay_prev = jnp.where(strict_lower, jnp.exp(diff_prev), 0.0)
-        kk = jnp.einsum("bhid,bhjd->bhij", k_i, k_i)
-        unit_lower = eye + kk * decay_prev * b_i[..., None, :]
-        exp_prev = jnp.exp(prev_log)
-        exp_curr = jnp.exp(cum_log)
-        rhs = jnp.concatenate([v_i, k_i * exp_prev[..., None]], axis=-1)
-        solved = jax.scipy.linalg.solve_triangular(unit_lower, rhs, lower=True, unit_diagonal=True)
-        u_mat, w_mat = jnp.split(solved, 2, axis=-1)
+    def scan_chunk(
+        state: Array,
+        inputs: tuple[Array, Array, Array, Array, Array, Array],
+    ) -> tuple[Array, Array]:
+        u_mat, w_mat, qk_causal, q_scaled, k_end, chunk_decay = inputs
         u_chunk = u_mat - jnp.einsum("bhic,bhcd->bhid", w_mat, state)
-
-        diff_out = jnp.minimum(cum_log[..., :, None] - prev_log[..., None, :], 0.0)
-        decay_out = jnp.where(causal_mask, jnp.exp(diff_out), 0.0)
-        qk_causal = jnp.einsum("bhid,bhjd->bhij", q_i, k_i) * decay_out * b_i[..., None, :]
-        inter = jnp.einsum("bhic,bhcd->bhid", q_i * exp_curr[..., None], state)
+        inter = jnp.einsum("bhic,bhcd->bhid", q_scaled, state)
         intra = jnp.einsum("bhij,bhjd->bhid", qk_causal, u_chunk)
-
-        end_log = cum_log[..., -1:]
-        end_decay = jnp.exp(jnp.minimum(end_log - prev_log, 0.0)) * b_i
-        k_end = k_i * end_decay[..., None]
-        chunk_decay = jnp.exp(end_log)[..., None]
         next_state = chunk_decay * state + jnp.einsum("bhjc,bhjd->bhcd", k_end, u_chunk)
         return next_state, inter + intra
 
-    final_state, stacked = jax.lax.scan(scan_chunk, state0, (q_c, k_c, v_c, a_c, b_c))
+    final_state, stacked = jax.lax.scan(
+        scan_chunk,
+        state0,
+        (u_all, w_all, qk_all, q_scaled_all, k_end_all, chunk_decay_all),
+    )
     merged = stacked.transpose(1, 0, 3, 2, 4).reshape(batch_size, sequence_length + pad_length, head_count, head_dim)
     return merged[:, :sequence_length].astype(query.dtype), final_state.astype(query.dtype)
 
@@ -355,11 +424,12 @@ def _deltanet_forward(
     conv_tail: Array | None = None,
 ) -> tuple[Array, Array, Array]:
     batch_size, sequence_length, _ = hidden.shape
+    compute_dtype = hidden.dtype
     head_count = config.query_head_count
     head_dim = config.head_dimension
     inner = head_count * head_dim
 
-    qkv = hidden @ params["qkv_weight"]
+    qkv = hidden @ params["qkv_weight"].astype(compute_dtype)
     qkv, next_conv_tail = _depthwise_causal_conv1d(
         qkv, params["conv_weight"], params["conv_bias"], config.deltanet_conv_kernel, conv_tail
     )
@@ -368,31 +438,45 @@ def _deltanet_forward(
     key = _l2_normalize(key.reshape(batch_size, sequence_length, head_count, head_dim))
     value = value.reshape(batch_size, sequence_length, head_count, head_dim)
 
-    a_logits = hidden @ params["a_weight"] + params["a_bias"]
-    b_logits = hidden @ params["b_weight"] + params["b_bias"]
-    decay_steps = jax.nn.softplus(params["decay_step_raw"]) + 1e-4
+    a_logits = (
+        hidden @ params["a_weight"].astype(compute_dtype) + params["a_bias"].astype(compute_dtype)
+    ).astype(jnp.float32)
+    b_logits = (
+        hidden @ params["b_weight"].astype(compute_dtype) + params["b_bias"].astype(compute_dtype)
+    ).astype(jnp.float32)
+    decay_steps = jax.nn.softplus(params["decay_step_raw"].astype(jnp.float32)) + 1e-4
     decay_scales = jnp.cumsum(decay_steps[::-1])[::-1]
     log_alpha = -decay_scales.reshape(1, 1, -1) * jax.nn.softplus(a_logits)
     alpha = jnp.exp(log_alpha)
-    beta = jax.nn.sigmoid(b_logits) * write_modulation
+    beta = jax.nn.sigmoid(b_logits) * write_modulation.astype(jnp.float32)
 
     mixed, next_state = _wy_chunkwise_deltanet(
-        query, key, value, alpha, beta, config.chunk_size, initial_state=initial_state
+        query,
+        key,
+        value,
+        alpha,
+        beta,
+        config.chunk_size,
+        initial_state=initial_state,
+        use_nilpotent_wy=config.use_nilpotent_wy,
     )
     normed = _rmsnorm(mixed, params["head_norm"], config.rms_norm_epsilon).reshape(batch_size, sequence_length, inner)
-    gate = jax.nn.sigmoid((hidden @ params["z_down"]) @ params["z_up"])
-    return (normed * gate) @ params["out_weight"], next_state, next_conv_tail
+    gate = jax.nn.sigmoid(
+        (hidden @ params["z_down"].astype(compute_dtype)) @ params["z_up"].astype(compute_dtype)
+    )
+    return (normed * gate) @ params["out_weight"].astype(compute_dtype), next_state, next_conv_tail
 
 
 def _project_qkv(hidden: Array, params: dict[str, Array], config: JaxHirpaConfig) -> tuple[Array, Array, Array]:
     batch_size, sequence_length, _ = hidden.shape
-    query = (hidden @ params["q_weight"]).reshape(
+    compute_dtype = hidden.dtype
+    query = (hidden @ params["q_weight"].astype(compute_dtype)).reshape(
         batch_size, sequence_length, config.query_head_count, config.head_dimension
     ).transpose(0, 2, 1, 3)
-    key = (hidden @ params["k_weight"]).reshape(
+    key = (hidden @ params["k_weight"].astype(compute_dtype)).reshape(
         batch_size, sequence_length, config.kv_head_count, config.head_dimension
     ).transpose(0, 2, 1, 3)
-    value = (hidden @ params["v_weight"]).reshape(
+    value = (hidden @ params["v_weight"].astype(compute_dtype)).reshape(
         batch_size, sequence_length, config.kv_head_count, config.head_dimension
     ).transpose(0, 2, 1, 3)
     return query, key, value
@@ -405,16 +489,19 @@ def _gqa_attend(
     attn_mask: Array,
     config: JaxHirpaConfig,
 ) -> Array:
-    repeat = config.query_head_count // config.kv_head_count
-    if repeat > 1:
-        key = jnp.repeat(key, repeat, axis=1)
-        value = jnp.repeat(value, repeat, axis=1)
-    scale = 1.0 / math.sqrt(float(config.head_dimension))
-    scores = jnp.einsum("bhqd,bhkd->bhqk", query.astype(jnp.float32), key.astype(jnp.float32)) * scale
-    scores = scores + attn_mask
+    batch_size, query_heads, query_len, head_dim = query.shape
+    kv_heads = config.kv_head_count
+    group_size = query_heads // kv_heads
+    grouped_query = query.reshape(batch_size, kv_heads, group_size, query_len, head_dim)
+    scale = 1.0 / math.sqrt(float(head_dim))
+    scores = (
+        jnp.einsum("bhgqd,bhkd->bhgqk", grouped_query.astype(jnp.float32), key.astype(jnp.float32))
+        * scale
+    )
+    scores = scores + attn_mask[:, None, :, :, :]
     weights = jax.nn.softmax(scores, axis=-1)
-    attended = jnp.einsum("bhqk,bhkd->bhqd", weights, value.astype(jnp.float32))
-    return attended.astype(query.dtype)
+    attended = jnp.einsum("bhgqk,bhkd->bhgqd", weights, value.astype(jnp.float32))
+    return attended.reshape(batch_size, query_heads, query_len, head_dim).astype(query.dtype)
 
 
 def _attention_full(
@@ -432,7 +519,7 @@ def _attention_full(
     merged = attended.transpose(0, 2, 1, 3).reshape(
         batch_size, sequence_length, config.query_head_count * config.head_dimension
     )
-    return merged @ params["o_weight"]
+    return merged @ params["o_weight"].astype(hidden.dtype)
 
 
 def _run_block_sequence(
@@ -551,7 +638,7 @@ def _run_pass_lastkv(
                     merged = attended.transpose(0, 2, 1, 3).reshape(
                         batch_size, chunk_len, config.query_head_count * config.head_dimension
                     )
-                    mixed = merged @ block["mixer"]["o_weight"]
+                    mixed = merged @ block["mixer"]["o_weight"].astype(hidden.dtype)
                 hidden = hidden + (1.0 / float(config.mixer_loop_count)) * (
                     mixed + _apply_pass_lora(normed, block["lora_mixer"], pass_index)
                 )
@@ -713,3 +800,153 @@ def adamw_step(
 
     new_params = jax.tree_util.tree_map(update_leaf, params, first, second)
     return new_params, {"step": step, "first": first, "second": second}
+
+
+MUON_MATRIX_KEYS = frozenset(
+    {
+        "qkv_weight",
+        "out_weight",
+        "q_weight",
+        "k_weight",
+        "v_weight",
+        "o_weight",
+        "ffn_gate",
+        "ffn_up",
+        "ffn_down",
+        "z_down",
+        "z_up",
+    }
+)
+
+
+def _newton_schulz_orthogonalize(gradient_matrix: Array, steps: int = 5) -> Array:
+    transposed = gradient_matrix.shape[0] > gradient_matrix.shape[1]
+    matrix = gradient_matrix.T if transposed else gradient_matrix
+    matrix = matrix.astype(jnp.bfloat16)
+    norm = jnp.sqrt(jnp.sum(jnp.square(matrix.astype(jnp.float32)))) + 1e-7
+    matrix = (matrix.astype(jnp.float32) / norm).astype(jnp.bfloat16)
+    for _ in range(steps):
+        gram = matrix @ matrix.T
+        polynomial = -4.7750 * gram + 2.0315 * (gram @ gram)
+        matrix = 3.4445 * matrix + polynomial @ matrix
+    result = matrix.T if transposed else matrix
+    return result.astype(jnp.float32)
+
+
+def _is_muon_leaf(path: tuple[Any, ...], leaf: Array) -> bool:
+    if leaf.ndim != 2:
+        return False
+    if not path:
+        return False
+    last_key = getattr(path[-1], "key", None)
+    return isinstance(last_key, str) and last_key in MUON_MATRIX_KEYS
+
+
+def init_muon_adamw(params: PyTree) -> dict[str, Any]:
+    return init_adamw(params)
+
+
+def muon_adamw_step(
+    params: PyTree,
+    state: dict[str, Any],
+    grads: PyTree,
+    muon_learning_rate: float = 0.02,
+    adamw_learning_rate: float = 3e-4,
+    weight_decay: float = 0.01,
+    muon_momentum: float = 0.95,
+    beta1: float = 0.9,
+    beta2: float = 0.95,
+    epsilon: float = 1e-8,
+    max_grad_norm: float = 1.0,
+) -> tuple[PyTree, dict[str, Any]]:
+    leaves = jax.tree_util.tree_leaves(grads)
+    sq_norm = sum(jnp.sum(jnp.square(g.astype(jnp.float32))) for g in leaves)
+    norm = jnp.sqrt(sq_norm + 1e-12)
+    scale = jnp.minimum(1.0, max_grad_norm / norm)
+    clipped = jax.tree_util.tree_map(lambda g: g * scale, grads)
+
+    step = state["step"] + 1
+    bias_correction_1 = 1.0 - beta1 ** step.astype(jnp.float32)
+    bias_correction_2 = 1.0 - beta2 ** step.astype(jnp.float32)
+
+    def update_leaf(
+        path: tuple[Any, ...],
+        param: Array,
+        first_moment: Array,
+        second_moment: Array,
+        gradient: Array,
+    ) -> tuple[Array, Array, Array]:
+        if _is_muon_leaf(path, param):
+            next_first = muon_momentum * first_moment + gradient
+            nesterov = gradient + muon_momentum * next_first
+            orthogonal_update = _newton_schulz_orthogonalize(nesterov)
+            aspect_scale = math.sqrt(
+                max(1.0, float(param.shape[0]) / float(max(1, param.shape[1])))
+            )
+            next_param = (
+                param * (1.0 - muon_learning_rate * weight_decay)
+                - muon_learning_rate * aspect_scale * orthogonal_update
+            )
+            return next_param, next_first, second_moment
+        next_first = beta1 * first_moment + (1.0 - beta1) * gradient
+        next_second = beta2 * second_moment + (1.0 - beta2) * (gradient * gradient)
+        decay = weight_decay if param.ndim >= 2 else 0.0
+        update = (next_first / bias_correction_1) / (
+            jnp.sqrt(next_second / bias_correction_2) + epsilon
+        )
+        next_param = param - adamw_learning_rate * (update + decay * param)
+        return next_param, next_first, next_second
+
+    params_with_path, treedef = jax.tree_util.tree_flatten_with_path(params)
+    first_leaves = jax.tree_util.tree_leaves(state["first"])
+    second_leaves = jax.tree_util.tree_leaves(state["second"])
+    grad_leaves = jax.tree_util.tree_leaves(clipped)
+
+    next_param_leaves: list[Array] = []
+    next_first_leaves: list[Array] = []
+    next_second_leaves: list[Array] = []
+    for (path, param), first_moment, second_moment, gradient in zip(
+        params_with_path, first_leaves, second_leaves, grad_leaves
+    ):
+        next_param, next_first, next_second = update_leaf(
+            path, param, first_moment, second_moment, gradient
+        )
+        next_param_leaves.append(next_param)
+        next_first_leaves.append(next_first)
+        next_second_leaves.append(next_second)
+
+    return (
+        jax.tree_util.tree_unflatten(treedef, next_param_leaves),
+        {
+            "step": step,
+            "first": jax.tree_util.tree_unflatten(treedef, next_first_leaves),
+            "second": jax.tree_util.tree_unflatten(treedef, next_second_leaves),
+        },
+    )
+
+
+def compute_wsd_learning_rate(
+    step: int,
+    total_steps: int,
+    peak_learning_rate: float,
+    min_learning_rate: float = 0.0,
+    warmup_fraction: float = 0.05,
+    decay_fraction: float = 0.15,
+) -> float:
+    warmup_steps = max(1, int(total_steps * warmup_fraction))
+    decay_steps = max(1, int(total_steps * decay_fraction))
+    stable_end = max(warmup_steps, total_steps - decay_steps)
+    if step < warmup_steps:
+        return peak_learning_rate * float(step + 1) / float(warmup_steps)
+    if step < stable_end:
+        return peak_learning_rate
+    progress = min(1.0, max(0.0, float(step - stable_end) / float(decay_steps)))
+    return peak_learning_rate + (min_learning_rate - peak_learning_rate) * progress
+
+
+def update_ema_params(ema_params: PyTree, params: PyTree, decay: float = 0.999) -> PyTree:
+    return jax.tree_util.tree_map(
+        lambda ema, current: decay * ema + (1.0 - decay) * current,
+        ema_params,
+        params,
+    )

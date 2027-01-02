@@ -23,10 +23,13 @@ from scripts.kaggle_tpu_relay.jax_hirpa import (
     JaxHirpaConfig,
     adamw_step,
     compute_ouro_decoupled_loss,
+    compute_wsd_learning_rate,
     count_params,
     forward_loop_passes,
     init_adamw,
+    init_muon_adamw,
     init_params,
+    muon_adamw_step,
 )
 from scripts.kaggle_tpu_relay.relay_config import (
     RelayManifest,
@@ -119,7 +122,12 @@ def main() -> None:
     parser.add_argument("--save-every", type=int, default=100)
     parser.add_argument("--max-session-seconds", type=float, default=28800.0)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
-    parser.add_argument("--max-passes", type=int, default=4)
+    parser.add_argument("--muon-learning-rate", type=float, default=0.02)
+    parser.add_argument("--optimizer", default="muon", choices=("muon", "adamw"))
+    parser.add_argument("--schedule", default="wsd", choices=("wsd", "cosine"))
+    parser.add_argument("--max-passes", type=int, default=1)
+    parser.add_argument("--per-device-batch", type=int, default=4)
+    parser.add_argument("--log-every", type=int, default=50)
     parser.add_argument("--thought-loss-weight", type=float, default=0.2)
     parser.add_argument("--checkpoint-dir", type=Path, default=Path("/kaggle/working/relay_ckpt"))
     parser.add_argument("--batch-npz", type=Path, required=True)
@@ -140,7 +148,7 @@ def main() -> None:
     compute_dtype = jnp.bfloat16 if use_bf16 else jnp.float32
 
     params = init_params(jax.random.PRNGKey(args.seed), config)
-    opt_state = init_adamw(params)
+    opt_state = init_muon_adamw(params) if args.optimizer == "muon" else init_adamw(params)
     start_step, params, opt_state, _manifest = load_relay_state(
         args.checkpoint_dir, params, opt_state
     )
@@ -195,14 +203,24 @@ def main() -> None:
         grads = jax.lax.pmean(grads, axis_name="data")
         loss_val = jax.lax.pmean(loss_val, axis_name="data")
         task_ce = jax.lax.pmean(task_ce, axis_name="data")
-        new_params, new_opt = adamw_step(cur_params, cur_opt, grads, learning_rate=lr)
+        if args.optimizer == "muon":
+            muon_lr = lr * (args.muon_learning_rate / max(args.learning_rate, 1e-8))
+            new_params, new_opt = muon_adamw_step(
+                cur_params,
+                cur_opt,
+                grads,
+                muon_learning_rate=muon_lr,
+                adamw_learning_rate=lr,
+            )
+        else:
+            new_params, new_opt = adamw_step(cur_params, cur_opt, grads, learning_rate=lr)
         return new_params, new_opt, loss_val, task_ce
 
     pmap_step = jax.pmap(single_step, axis_name="data")
     rep_params = jax.device_put_replicated(params, devices)
     rep_opt = jax.device_put_replicated(opt_state, devices)
 
-    per_device_batch = max(1, (sample_count // device_count) if sample_count < device_count * 4 else 4)
+    per_device_batch = max(1, min(args.per_device_batch, max(1, sample_count // device_count)))
     start_wall = time.monotonic()
     last_metrics: dict[str, float] = {}
     final_step = start_step
@@ -211,7 +229,13 @@ def main() -> None:
             print(f"Reached max_session_seconds at step={step}; saving relay state.", flush=True)
             break
         indices = rng.integers(0, sample_count, size=(device_count, per_device_batch))
-        lr_val = _cosine_lr(step, args.target_steps, args.learning_rate)
+        lr_val = (
+            compute_wsd_learning_rate(
+                step, args.target_steps, args.learning_rate, min_learning_rate=args.learning_rate * 0.1
+            )
+            if args.schedule == "wsd"
+            else _cosine_lr(step, args.target_steps, args.learning_rate)
+        )
         lr_rep = jnp.full((device_count,), lr_val, dtype=jnp.float32)
         rep_params, rep_opt, loss_rep, ce_rep = pmap_step(
             rep_params,
@@ -222,14 +246,17 @@ def main() -> None:
             lr_rep,
         )
         final_step = step + 1
-        last_metrics = {
-            "loss": float(loss_rep[0]),
-            "task_ce": float(ce_rep[0]),
-            "lr": lr_val,
-        }
-        if final_step % 50 == 0 or final_step == end_step:
+        should_log = final_step % args.log_every == 0 or final_step == end_step
+        should_save = final_step % args.save_every == 0
+        if should_log or should_save:
+            last_metrics = {
+                "loss": float(loss_rep[0]),
+                "task_ce": float(ce_rep[0]),
+                "lr": lr_val,
+            }
+        if should_log:
             print(f"[tpu-relay] step={final_step}/{args.target_steps} {last_metrics}", flush=True)
-        if final_step % args.save_every == 0:
+        if should_save:
             host_params = jax.tree_util.tree_map(lambda x: x[0], rep_params)
             host_opt = jax.tree_util.tree_map(lambda x: x[0], rep_opt)
             save_relay_state(
