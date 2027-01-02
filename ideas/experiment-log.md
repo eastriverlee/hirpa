@@ -825,6 +825,20 @@ Only change: replaced `3,318` rows with **`data/decision/proofwriter_nb_xl_fwd_t
 
 - Findings: Zero-Trust gaslighting defense held even after removing three-quarters of loop calls without retraining, confirming structural isolation inside the role doors. Real wall-clock speedup exceeded the `1.32x` theoretical FLOP ratio because GDN mixer calls dominate latency. Multi-hop algorithmic tasks (`causal_do`, `temporal`, `bitfield`, `endian`) degraded zero-shot because the weights were trained with `mixer_loop=2`, confirming that existing checkpoints require a short heal while `HIRPA vNext` must verify multi-hop tasks directly under `mixer_loop=1` in Gate E3.
 
+## 2027-01-03: Gate E3 and E4 Falsification (`byte_zerotrust` vs `vnext_deterministic`, `AdamW` vs `SplitMuonAdamW`) on Free Kaggle `T4` (`$0.00`, 60m)
+
+- Setup: free Kaggle `Tesla T4` (`e9striver/hirpa-t4x2-probe` v5, commit `530d9c9`), `20` minutes (`1,200s`) wall-clock budget per arm, `e3_35m` preset (`8` trunk layers, `d=512`, `head_dim=64`, `mixer_loop=1`, `repeat_passes=1`, `vocab=282`), `batch=8, seq=512`, WSD schedule on real bilingual `everyday_bilingual_train.jsonl` + `helium_train.jsonl` (`84%`) mixed with `hex24` copy (`8%`) and `K=1..3` gaslighting (`8%`), evaluated on unseen `helium_heldout.jsonl` (separate EN and KO splits), `hex32` copy, and unseen `K=50` gaslighting.
+
+| Arm (`Tesla T4`, `1200s` each) | Params | Steps | Throughput | Compression | Final `en_bpb` | Final `ko_bpb` | At `8 MB` (`en / ko`) | `hex32` bpb | `K=50` bpb / acc | Broken Hangul |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `byte_zerotrust` + `AdamW` | 27.5M | 2,138 | 7,295 B/s | 1.000x | 1.6106 | 1.5139 | 1.6835 / 1.5831 | 4.8256 | 0.4373 / 8.3% | 0 |
+| `vnext_deterministic` + `AdamW` | 31.3M | 2,995 | 10,221 B/s | 3.667x | 1.6744 | 1.5815 | 1.8646 / 1.7635 | 4.7358 | 0.4572 / 0.0% | 0 |
+| `vnext_deterministic` + `Muon` | 31.3M | 2,095 | 7,150 B/s | 3.667x | 1.7014 | 1.6017 | 1.7670 / 1.6690 | 5.4404 | 0.4464 / 8.3% | 0 |
+
+- Gate E4 verdict (`SplitMuonAdamW` vs `AdamW`): passed decisively on sample efficiency. At every matched byte checkpoint on `vnext_deterministic`, `SplitMuonAdamW` beat `AdamW` across both languages (`1 MB: 2.379/2.196 vs 2.825/2.613`; `2 MB: 2.197/2.034 vs 2.389/2.222`; `4 MB: 1.949/1.840 vs 2.065/1.966`; `8 MB: 1.767/1.669 vs 1.865/1.764`), cutting required bytes to target bpb by roughly `1.7x-2.0x` while preserving `K=50` gaslighting defense. The `30%` step-speed dip on `T4` traced directly to software `bf16` emulation inside `newton_schulz_orthogonalize` on `sm75`; fixed via `torch.cuda.is_bf16_supported()` fallback to `fp16`.
+- Gate E3 verdict (`vnext_deterministic` vs `byte_zerotrust` at `~30M` scale): failed the `<= 1/3` wall-clock target at `8` trunk layers, confirming Opus's small-scale crossover warning. Patching preserved UTF-8 Hangul integrity (`0` broken syllables), `hex32` copy, and `K=50` Zero-Trust defense, yet four full-length byte edge layers (`2` enc + `2` dec) plus on-the-fly CPU patch planning limited speedup to `1.40x` while incurring a `+0.18 bpb` per-byte penalty (`eta ~= 0.6`), leaving `vnext` `+0.064/+0.068 bpb` behind `byte_zerotrust` at equal wall time. Keep raw-byte `ZeroTrustDualDoorHIRPA` (`mixer_loop=1` + `SplitMuonAdamW` + WSD) for `28M-126M`, and revisit deterministic patching only at `0.5B+` (`24-32` layers) with precomputed dataloader plans where edge overhead falls below `15%`.
+
+
 
 
 

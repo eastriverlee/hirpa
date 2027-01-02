@@ -38,7 +38,8 @@ def is_muon_parameter(name: str, parameter: torch.Tensor) -> bool:
 def newton_schulz_orthogonalize(gradient_matrix: torch.Tensor, steps: int = 5) -> torch.Tensor:
     transposed = gradient_matrix.shape[0] > gradient_matrix.shape[1]
     matrix = gradient_matrix.T if transposed else gradient_matrix
-    compute_dtype = torch.bfloat16 if matrix.is_cuda else torch.float32
+    use_bf16 = matrix.is_cuda and torch.cuda.is_bf16_supported()
+    compute_dtype = torch.bfloat16 if use_bf16 else (torch.float16 if matrix.is_cuda else torch.float32)
     matrix_work = matrix.float()
     norm = matrix_work.norm().clamp_min(1e-7)
     matrix_work = (matrix_work / norm).to(compute_dtype)
