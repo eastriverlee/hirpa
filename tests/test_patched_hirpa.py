@@ -9,6 +9,7 @@ from src.torch_hirpa.cognitive_core.frontend import (
     ProtectedByteSubwordTokenizer,
     RoleTokenIDs,
 )
+from src.torch_hirpa.cognitive_core.muon import SplitMuonAdamW, is_muon_parameter
 from src.torch_hirpa.cognitive_core.patched_hirpa import (
     PatchedZeroTrustHIRPA,
     build_deterministic_patch_plan,
@@ -158,3 +159,51 @@ def test_patched_hirpa_with_clifford_vision_and_pass_curriculum_trains() -> None
     assert losses[-1] < losses[0]
     assert aux["exit_lambdas"].shape[-1] == 2
     assert float(aux["compression_ratio"].item()) > 2.0
+
+
+def test_split_muon_adamw_excludes_protected_params_and_trains_vnext() -> None:
+    torch.manual_seed(31)
+    tokenizer = ProtectedByteSubwordTokenizer(enable_multi_party_speech=True)
+    token_ids = tokenizer.encode("<obs>alpha 123 한글<speech:1>beta<speech:0>ok<EOS>")
+    tokens = torch.tensor([token_ids], dtype=torch.long)
+
+    model = PatchedZeroTrustHIRPA(vnext_probe_config(), edge_dimension=128)
+    optimizer = SplitMuonAdamW(
+        model.named_parameters(),
+        muon_learning_rate=0.02,
+        adamw_learning_rate=2e-3,
+    )
+
+    assert len(optimizer.muon_names) > 0
+    for name, parameter in model.named_parameters():
+        if any(
+            protected in name
+            for protected in (
+                "trust_logits",
+                "write_gate_logits",
+                "trust_alpha_logit",
+                "decay_step_raw",
+                "byte_embedding",
+                "lm_head",
+                "a_proj",
+                "b_proj",
+                "conv",
+                "exit_gate",
+            )
+        ):
+            assert not is_muon_parameter(name, parameter)
+
+    losses: list[float] = []
+    for _ in range(4):
+        optimizer.zero_grad()
+        logits, aux = model(tokens[:, :-1], pass_count=1, return_aux=True)
+        loss = torch.nn.functional.cross_entropy(
+            logits.reshape(-1, logits.shape[-1]),
+            tokens[:, 1:].reshape(-1),
+        ) + 0.1 * aux["byte_pc_loss"]
+        loss.backward()
+        optimizer.step()
+        losses.append(float(loss.item()))
+
+    assert all(torch.isfinite(torch.tensor(loss_value)) for loss_value in losses)
+    assert losses[-1] < losses[0]

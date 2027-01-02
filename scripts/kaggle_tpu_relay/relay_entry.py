@@ -217,8 +217,20 @@ def main() -> None:
         return new_params, new_opt, loss_val, task_ce
 
     pmap_step = jax.pmap(single_step, axis_name="data")
-    rep_params = jax.device_put_replicated(params, devices)
-    rep_opt = jax.device_put_replicated(opt_state, devices)
+    mesh = jax.sharding.Mesh(np.array(devices), ("data",))
+    sharding = jax.sharding.NamedSharding(mesh, jax.sharding.PartitionSpec("data"))
+
+    def replicate(tree: Any) -> Any:
+        return jax.tree_util.tree_map(
+            lambda leaf: jax.device_put(
+                jnp.broadcast_to(jnp.asarray(leaf)[None, ...], (device_count, *np.shape(leaf))),
+                sharding,
+            ),
+            tree,
+        )
+
+    rep_params = replicate(params)
+    rep_opt = replicate(opt_state)
 
     per_device_batch = max(1, min(args.per_device_batch, max(1, sample_count // device_count)))
     start_wall = time.monotonic()
