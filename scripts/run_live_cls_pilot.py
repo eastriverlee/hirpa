@@ -427,6 +427,15 @@ class System1DopamineScorer:
             for param in self.model.parameters():
                 param.requires_grad_(False)
 
+    def to_device(self) -> None:
+        if self.model is not None:
+            self.model.to(self.device)
+
+    def offload_to_cpu(self) -> None:
+        if self.model is not None and self.device.type == "cuda":
+            self.model.to("cpu")
+            torch.cuda.empty_cache()
+
     @staticmethod
     def self_repetition_factor(utterance: str) -> float:
         text = " ".join(utterance.strip().split())
@@ -999,7 +1008,7 @@ def sample_infant_turn1(
     surprisal = -math.log(max(chosen_prob, 1e-6))
 
     if emitted_abstain:
-        prefix = _abstain_speech_prefix(prompt_text, tokenizer)
+        prefix = _abstain_speech_prefix(prompt, tokenizer)
         text = _sample_bytes_from_prefix(
             model, tokenizer, prefix, max_followup_bytes, temperature, top_p, min_followup_bytes, device, resolved_dtype
         )
@@ -1908,12 +1917,14 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             ]
 
     embedder = HippocampalEmbedder(args.embedder_model, mock=args.tiny_smoke) if args.cycles > 0 else None
+    scorer_device = device if parent_device != device else parent_device
+    scorer_dtype = _resolve_amp_dtype(scorer_device, getattr(args, "parent_dtype", "auto"))
     system1_model_id = getattr(args, "system1_model", "Qwen/Qwen3.5-0.8B-Base")
     system1_scorer = (
         System1DopamineScorer(
             system1_model_id,
-            parent_device,
-            dtype=parent_dtype,
+            scorer_device,
+            dtype=scorer_dtype,
             mock=args.tiny_smoke or not bool(system1_model_id),
         )
         if args.cycles > 0
@@ -1927,12 +1938,16 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         Z3DecisionScorer(
             model_id=decision_model_id,
             revision=decision_revision,
-            device=parent_device,
+            device=scorer_device,
             mock=args.tiny_smoke,
         )
         if (args.cycles > 0 and bool(decision_model_id))
         else None
     )
+    if system1_scorer is not None:
+        system1_scorer.offload_to_cpu()
+    if decision_scorer is not None:
+        decision_scorer.offload_to_cpu()
     buffer = HippocampalEpisodeBuffer(max_capacity=2048, hard_example_tail_count=32)
     epistemic_replay = BalancedEpistemicReplay(max_per_bucket=96)
 
@@ -1943,6 +1958,10 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         cycle_start = time.time()
         for parent in parents:
             parent.to_device()
+        if system1_scorer is not None:
+            system1_scorer.to_device()
+        if decision_scorer is not None:
+            decision_scorer.to_device()
 
         passive_pairs: list[tuple[str, str, str]] = []
         dopamine_self_pairs: list[tuple[str, str, float]] = []
@@ -2165,6 +2184,10 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
 
         for parent in parents:
             parent.to_cpu()
+        if system1_scorer is not None:
+            system1_scorer.offload_to_cpu()
+        if decision_scorer is not None:
+            decision_scorer.offload_to_cpu()
         if device.type == "cuda":
             torch.cuda.empty_cache()
 

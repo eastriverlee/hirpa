@@ -119,6 +119,25 @@ class Z3DecisionScorer:
                 device=str(self.device),
             )
 
+    def to_device(self) -> None:
+        if self.mock or self.model is None:
+            return
+        runtime = getattr(self.model, "_runtime", None)
+        if runtime is not None and getattr(runtime, "backbone", None) is not None:
+            runtime.backbone.to(self.device)
+            runtime.readout = runtime.readout.to(self.device)
+            runtime.device = self.device
+
+    def offload_to_cpu(self) -> None:
+        if self.mock or self.model is None or self.device.type != "cuda":
+            return
+        runtime = getattr(self.model, "_runtime", None)
+        if runtime is not None and getattr(runtime, "backbone", None) is not None:
+            runtime.backbone.to("cpu")
+            runtime.readout = runtime.readout.to("cpu")
+            runtime.device = torch.device("cpu")
+            torch.cuda.empty_cache()
+
     def _mock_score_candidates(
         self,
         context: str,
