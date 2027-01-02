@@ -184,6 +184,7 @@ hirpa/
 
 - [architecture.md](architecture.md) and [architecture.ko.md](architecture.ko.md) specify the design.
 - [ideas/experiment-log.md](ideas/experiment-log.md) tracks every run, ablation, and invalidated shortcut.
+- [ideas/references.md](ideas/references.md) catalogs every evaluated paper, open model, and benchmark by verdict.
 - [docs/portable_mojo_and_kaggle.md](docs/portable_mojo_and_kaggle.md) covers Mojo 1.3 portability and free accelerator relays.
 - [docs/scaleup_100m_and_tpu_relay.md](docs/scaleup_100m_and_tpu_relay.md) holds the `100M+` TPU scaling plan.
 - [ideas/lastkv-100m-ablation.md](ideas/lastkv-100m-ablation.md) details the `LastKV` A/B plan for `24-32` layers.
