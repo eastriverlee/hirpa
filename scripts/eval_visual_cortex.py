@@ -15,6 +15,7 @@ import torch.nn.functional as F
 from safetensors.torch import load_file
 
 from scripts.run_25m_pure_pilot import _build_scaled_arm
+from src.torch_hirpa.cognitive_core.elastic_loop import detect_elastic_loop
 from src.torch_hirpa.cognitive_core.frontend import (
     ProtectedByteSubwordTokenizer,
     RoleTokenIDs,
@@ -326,6 +327,8 @@ def load_visual_checkpoint(
     if stem_kind is None:
         raise RuntimeError(f"Checkpoint {checkpoint_directory} has no visual_cortex.* weights.")
     model.attach_visual_cortex(stem_kind=stem_kind)
+    if detect_elastic_loop(state_dict):
+        model.attach_elastic_loop()
     model.load_state_dict(state_dict, strict=True)
     return model, tokenizer
 
