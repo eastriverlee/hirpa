@@ -69,3 +69,12 @@ Chinchilla-optimal `0.5B` milestone (`40 GB` raw bytes): drops from `~259` days 
 | E3 | Iso-FLOP `30-40M` 3-arm test (`byte ZeroTrust` vs `deterministic vNext` vs `fixed-threshold surprisal`) | Deterministic `vNext` hits byte baseline bpb in `<= 1/3` wall time while matching `K=50` fortress, 64-char hex copy, and Hangul integrity |
 | E4 | `Muon (2D)` + `AdamW (1D/gates)` vs `AdamW` on `vNext` arm | `>= 1.15x` fewer bytes to target bpb |
 | E5 | Fixed `jax_hirpa.py` on 1 free Kaggle `TPU v5e-8` session (`head_dim=32` vs `128`) | `>= 15%` MFU at `head_dim=128` with zero Zero-Trust regressions |
+
+## 6. Future Multimodal Input-Output Extension (Post-0.5B)
+
+Because `vNext` already feeds text patches and `CliffordVisualStem` patches into one trunk sequence, native image output extends the same causal core without a separate external VAE or DiT backbone:
+
+1. Abstraction Fusion skip (`arXiv:2611.31237`): fuse shallow spatial detail from `CliffordVisualStem.down_stage2..4` with deep `CliffordBlock2D` semantic features so one patch space supports both perception and pixel reconstruction.
+2. Causal next-patch flow head (VGT / MAR pattern): emit continuous next visual patches autoregressively from trunk states through a small MLP flow-matching head and a symmetric 4-stage `CliffordVisualDecoder`, keeping `GatedDeltaNet` unidirectional and O(1) streaming intact.
+3. Zero-Trust channel isolation: incoming observed images remain tagged `<obs>` (`kind=8`), whereas self-generated images belong to HIRPA's output channel (`kind=7`), preventing self-imagined pixels from overwriting grounded observations.
+

@@ -37,6 +37,8 @@ External models listed below serve strictly as training-time conversational pare
 | ConfuseBench / InteractDPO (Liu et al., ACL 2025) | [arXiv:2506.00780](https://arxiv.org/abs/2506.00780) | Three-way uncertainty taxonomy (missing context, term gap, ambiguity) and on-policy `InteractDPO` preference pairs from `K=4` wake rollouts | Pair with adult premise-gap tasks in `src/training/mirror_world.mojo` |
 | EGGROLL: Evolution Strategies at the Hyperscale (2025) | [arXiv:2511.16652](https://arxiv.org/abs/2511.16652), [Project Page](https://eshyperscale.github.io/) | Low-rank antithetic perturbation updates for non-differentiable cognitive rewards | Experimental module in `src/torch_hirpa/cognitive_core/eggroll.py` |
 | `deltanet-tpu` and `atomic_gdn2` | `maelie-labs/deltanet-tpu` (Apache-2.0), `Akseleu-J/atomic-ops` ([next-stage-research.md](next-stage-research.md)) | Fused Pallas/JAX Gated DeltaNet kernels (`head_dim=128`) for free Kaggle `TPU v5e-8` | Matches `0.5B` preset (`d=1536, H=12, head_dim=128`) |
+| Integral: Let Vision-Language Models Generate Images through Their Representations (Kim et al., NAVER Cloud and KAIST, Nov 2026) | [arXiv:2611.31237](https://arxiv.org/abs/2611.31237) | Abstraction Fusion combining shallow spatial pyramid detail with deep semantic visual patches into one shared vision space | Feed into `CliffordVisualStem` multi-scale skip before adding symmetric visual output |
+| Visual Generation Tuning (VGT, Nov 2025) and MAR Causal Flow Heads | [vnext-efficiency-design.md](vnext-efficiency-design.md) | Causal next-patch continuous prediction paired with a lightweight MLP flow-matching head and symmetric pixel decoder, avoiding a separate DiT backbone | Preserves unidirectional `GatedDeltaNet` O(1) streaming and `<obs>` vs generated-channel Zero-Trust isolation; stage after `vNext-0.5B` language and visual understanding converge |
 
 ## 3. Evaluated and Rejected or Blocked
 
@@ -50,6 +52,7 @@ External models listed below serve strictly as training-time conversational pare
 | NNT `8x8` (64-Cell) Grid | [nnt-loop-lessons.md](nnt-loop-lessons.md) | Rejected | Multiplies FLOPs and activation VRAM by `64 x P` and showed scale degradation at `3.3M` and `13M` |
 | H-Net Dynamic Chunking and LeJEPA / SIGReg | [arXiv:2507.07955](https://arxiv.org/abs/2507.07955), [arXiv:2511.08544](https://arxiv.org/abs/2511.08544) | Superseded | Explored in early prototypes (`hnet.py`, `jepa.py`) before `slot_delta_3to1` with raw UTF-8 bytes and Dual-Host Gram supervision won empirical ablations |
 | Synthetic Boilerplate / Lecture Corpora (`Hypersniper/philosophy_dialogue`, `FreedomIntelligence/SocraticChat`, `maywell/korean_textbooks`, `gomlx-korean-opinion-dataset`) | [next-stage-research.md](next-stage-research.md) | Rejected | Audited directly and dropped for synthetic roleplay boilerplate, textbook formatting, or headline noise |
+| Integral Block-wise MoT (Bidirectional DiT Stream) | [arXiv:2611.31237](https://arxiv.org/abs/2611.31237) | Rejected for HIRPA | Requires bidirectional diffusion attention across image tokens, clashing with HIRPA's unidirectional `GatedDeltaNet` O(1) streaming core |
 
 ## 4. Tokenization Theory, Scale Baselines, and Benchmarks
 
