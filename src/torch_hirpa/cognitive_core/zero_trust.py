@@ -23,7 +23,6 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 from src.torch_hirpa.cognitive_core.config import CognitiveCoreConfig
-from src.torch_hirpa.cognitive_core.elastic_loop import ElasticLoopAdapter
 from src.torch_hirpa.cognitive_core.frontend import infer_kind_ids
 from src.torch_hirpa.cognitive_core.layers import (
     AttentionKVCache,
@@ -179,9 +178,6 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         anchored_delta_init: float = -3.0,
         enable_vision: bool = False,
         visual_stem_kind: str = "clifford",
-        enable_elastic_loop: bool = False,
-        elastic_max_loops: int = 4,
-        elastic_conditioning_dimension: int = 64,
     ):
         super().__init__()
         self.config = config
@@ -190,7 +186,6 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         self.anchored_floor = bool(anchored_floor)
         self.enable_vision = bool(enable_vision)
         self.visual_stem_kind = visual_stem_kind
-        self.enable_elastic_loop = bool(enable_elastic_loop)
 
         self.embedding = nn.Embedding(config.vocab_size, config.model_dimension)
         self.visual_cortex: nn.Module | None = (
@@ -225,17 +220,6 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
             ]
         )
         self.final_norm = RMSNorm(config.model_dimension, epsilon=config.rms_norm_epsilon)
-        self.elastic_loop: ElasticLoopAdapter | None = (
-            ElasticLoopAdapter(
-                config.model_dimension,
-                base_loop_count=config.repeat_passes,
-                max_loops=elastic_max_loops,
-                conditioning_dimension=elastic_conditioning_dimension,
-                rms_norm_epsilon=config.rms_norm_epsilon,
-            )
-            if self.enable_elastic_loop
-            else None
-        )
         self.lm_head: nn.Linear | None = (
             None
             if config.tie_embeddings
@@ -245,8 +229,6 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         self.apply(self._init_weights)
         if self.visual_cortex is not None:
             self.visual_cortex.reset_projection_scale()
-        if self.elastic_loop is not None:
-            self.elastic_loop._zero_initialize_modulation_heads()
 
     def _init_weights(self, module: nn.Module) -> None:
         if isinstance(module, (nn.Linear, nn.Embedding)):
@@ -276,22 +258,12 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         self,
         hidden: torch.Tensor,
         kind_ids: torch.Tensor,
-        loop_count: int | None = None,
     ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
         doors = self.compute_role_doors(kind_ids)
         write_gate = doors["write_gate"]
         source_log_bias = doors["source_log_bias"]
-        effective_loops = max(1, int(loop_count if loop_count is not None else self.config.repeat_passes))
-        initial_hidden = hidden
 
-        for pass_index in range(effective_loops):
-            previous_state = hidden
-            entry_state = (
-                self.elastic_loop.prepare_entry(hidden, initial_hidden, pass_index, effective_loops)
-                if self.elastic_loop is not None
-                else hidden
-            )
-            hidden = entry_state
+        for pass_index in range(self.config.repeat_passes):
             for block in self.blocks:
                 if self.mixer_loop_count == 1:
                     if isinstance(block.mixer, GatedDeltaNetLayer):
@@ -299,6 +271,7 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
                     else:
                         hidden = block(hidden, pass_index=pass_index, source_log_bias=source_log_bias)
                 else:
+                    # MixerLoop: iterate token mixer multiple times before the single dense FFN.
                     for _ in range(self.mixer_loop_count):
                         normed = block.norm_mixer(hidden)
                         if isinstance(block.mixer, GatedDeltaNetLayer):
@@ -312,10 +285,6 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
                     hidden = hidden + block.ffn(normed_ffn) + block.pass_lora_ffn(
                         normed_ffn, pass_index
                     )
-            if self.elastic_loop is not None:
-                hidden = self.elastic_loop.apply_delta(
-                    previous_state, hidden, entry_state, pass_index, effective_loops
-                )
 
         hidden = self.final_norm(hidden)
         return hidden, doors
@@ -324,12 +293,11 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         self,
         token_ids: torch.Tensor,
         kind_ids: torch.Tensor | None = None,
-        loop_count: int | None = None,
     ) -> tuple[torch.Tensor, dict[str, torch.Tensor]]:
         if kind_ids is None:
             kind_ids = infer_kind_ids(token_ids)
         hidden = self.embedding(token_ids)
-        return self._run_core_hidden(hidden, kind_ids, loop_count=loop_count)
+        return self._run_core_hidden(hidden, kind_ids)
 
     def _project_logits(self, hidden: torch.Tensor) -> torch.Tensor:
         raw_logits = (
@@ -344,31 +312,12 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         token_ids: torch.Tensor,
         kind_ids: torch.Tensor | None = None,
         return_aux: bool = False,
-        loop_count: int | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, dict[str, torch.Tensor]]:
-        hidden, aux = self.forward_hidden(token_ids, kind_ids=kind_ids, loop_count=loop_count)
+        hidden, aux = self.forward_hidden(token_ids, kind_ids=kind_ids)
         logits = self._project_logits(hidden)
         if not return_aux:
             return logits
         return logits, aux
-
-    def attach_elastic_loop(
-        self,
-        max_loops: int = 4,
-        conditioning_dimension: int = 64,
-    ) -> ElasticLoopAdapter:
-        if self.elastic_loop is None:
-            device = self.embedding.weight.device
-            dtype = self.embedding.weight.dtype
-            self.elastic_loop = ElasticLoopAdapter(
-                self.config.model_dimension,
-                base_loop_count=self.config.repeat_passes,
-                max_loops=max_loops,
-                conditioning_dimension=conditioning_dimension,
-                rms_norm_epsilon=self.config.rms_norm_epsilon,
-            ).to(device=device, dtype=dtype)
-            self.enable_elastic_loop = True
-        return self.elastic_loop
 
     def attach_visual_cortex(self, stem_kind: str | None = None) -> nn.Module:
         resolved_kind = stem_kind or self.visual_stem_kind
@@ -391,8 +340,8 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         images: torch.Tensor,
         suffix_ids: torch.Tensor,
         return_aux: bool = False,
-        loop_count: int | None = None,
     ) -> torch.Tensor | tuple[torch.Tensor, dict[str, torch.Tensor]]:
+        """Inject built-in visual cortex tokens between prefix and suffix text tokens."""
         if self.visual_cortex is None:
             raise RuntimeError("Visual cortex is not attached; construct with enable_vision=True or call attach_visual_cortex().")
         visual_tokens = self.visual_cortex(images)
@@ -401,6 +350,7 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         combined_hidden = torch.cat([prefix_hidden, visual_tokens, suffix_hidden], dim=1)
 
         prefix_kinds = infer_kind_ids(prefix_ids)
+        # Visual embeddings come directly from HIRPA's own retina stem, so tag as direct OBS (kind 8).
         visual_kinds = torch.full(
             (prefix_ids.shape[0], visual_tokens.shape[1]),
             8,
@@ -410,7 +360,7 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         suffix_kinds = infer_kind_ids(suffix_ids)
         combined_kinds = torch.cat([prefix_kinds, visual_kinds, suffix_kinds], dim=1)
 
-        hidden, aux = self._run_core_hidden(combined_hidden, combined_kinds, loop_count=loop_count)
+        hidden, aux = self._run_core_hidden(combined_hidden, combined_kinds)
         logits = self._project_logits(hidden)
         if not return_aux:
             return logits
@@ -433,37 +383,23 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         sink_tokens: int = 16,
         obs_pin_capacity: int = 128,
         local_ring_capacity: int = 512,
-        loop_count: int | None = None,
-        last_loop_kv_cache: bool = False,
     ) -> tuple[torch.Tensor, StreamingBrainState, StreamingTelemetry]:
         brain_state = state if state is not None else StreamingBrainState()
         doors = self.compute_role_doors(kind_ids)
         write_gate = doors["write_gate"]
         source_log_bias = doors["source_log_bias"]
         obs_mask = kind_ids == 8
-        effective_loops = max(1, int(loop_count if loop_count is not None else self.config.repeat_passes))
-        initial_hidden = hidden
 
         surprise_values: list[float] = []
         resonance_values: list[float] = []
         next_deltanet = dict(brain_state.deltanet_states)
         next_attention = dict(brain_state.attention_caches)
-        prior_attention = dict(brain_state.attention_caches)
 
-        for pass_index in range(effective_loops):
-            previous_state = hidden
-            entry_state = (
-                self.elastic_loop.prepare_entry(hidden, initial_hidden, pass_index, effective_loops)
-                if self.elastic_loop is not None
-                else hidden
-            )
-            hidden = entry_state
-            is_final_pass = pass_index == effective_loops - 1
+        for pass_index in range(self.config.repeat_passes):
             for layer_index, block in enumerate(self.blocks):
                 if self.mixer_loop_count == 1:
                     normed = block.norm_mixer(hidden)
                     state_key = (pass_index, layer_index, 0)
-                    attention_key = (0, layer_index, 0) if last_loop_kv_cache else state_key
                     if isinstance(block.mixer, GatedDeltaNetLayer):
                         mixed, updated_dn, telemetry = block.mixer.forward_streaming(
                             normed,
@@ -476,22 +412,16 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
                         resonance_values.append(telemetry.deep_resonance)
                     else:
                         assert isinstance(block.mixer, GroupedQueryAttentionLayer)
-                        cache_in = (
-                            prior_attention.get(attention_key)
-                            if last_loop_kv_cache
-                            else next_attention.get(attention_key)
-                        )
                         mixed, updated_kv = block.mixer.forward_streaming(
                             normed,
-                            kv_cache=cache_in,
+                            kv_cache=next_attention.get(state_key),
                             source_log_bias=source_log_bias,
                             obs_mask=obs_mask,
                             sink_tokens=sink_tokens,
                             obs_pin_capacity=obs_pin_capacity,
                             local_ring_capacity=local_ring_capacity,
                         )
-                        if not last_loop_kv_cache or is_final_pass:
-                            next_attention[attention_key] = updated_kv
+                        next_attention[state_key] = updated_kv
                     hidden = hidden + mixed + block.pass_lora_mixer(normed, pass_index)
                     normed_ffn = block.norm_ffn(hidden)
                     hidden = hidden + block.ffn(normed_ffn) + block.pass_lora_ffn(
@@ -501,9 +431,6 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
                     for loop_index in range(self.mixer_loop_count):
                         normed = block.norm_mixer(hidden)
                         state_key = (pass_index, layer_index, loop_index)
-                        attention_key = (
-                            (0, layer_index, loop_index) if last_loop_kv_cache else state_key
-                        )
                         if isinstance(block.mixer, GatedDeltaNetLayer):
                             mixed, updated_dn, telemetry = block.mixer.forward_streaming(
                                 normed,
@@ -516,22 +443,16 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
                             resonance_values.append(telemetry.deep_resonance)
                         else:
                             assert isinstance(block.mixer, GroupedQueryAttentionLayer)
-                            cache_in = (
-                                prior_attention.get(attention_key)
-                                if last_loop_kv_cache
-                                else next_attention.get(attention_key)
-                            )
                             mixed, updated_kv = block.mixer.forward_streaming(
                                 normed,
-                                kv_cache=cache_in,
+                                kv_cache=next_attention.get(state_key),
                                 source_log_bias=source_log_bias,
                                 obs_mask=obs_mask,
                                 sink_tokens=sink_tokens,
                                 obs_pin_capacity=obs_pin_capacity,
                                 local_ring_capacity=local_ring_capacity,
                             )
-                            if not last_loop_kv_cache or is_final_pass:
-                                next_attention[attention_key] = updated_kv
+                            next_attention[state_key] = updated_kv
                         hidden = hidden + (1.0 / float(self.mixer_loop_count)) * (
                             mixed + block.pass_lora_mixer(normed, pass_index)
                         )
@@ -539,10 +460,6 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
                     hidden = hidden + block.ffn(normed_ffn) + block.pass_lora_ffn(
                         normed_ffn, pass_index
                     )
-            if self.elastic_loop is not None:
-                hidden = self.elastic_loop.apply_delta(
-                    previous_state, hidden, entry_state, pass_index, effective_loops
-                )
 
         hidden = self.final_norm(hidden)
         last_kind = int(kind_ids[0, -1].item()) if kind_ids.numel() > 0 else brain_state.active_kind
@@ -568,8 +485,6 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         sink_tokens: int = 16,
         obs_pin_capacity: int = 128,
         local_ring_capacity: int = 512,
-        loop_count: int | None = None,
-        last_loop_kv_cache: bool = False,
     ) -> tuple[torch.Tensor, StreamingBrainState, StreamingTelemetry]:
         active_kind = 0 if state is None else state.active_kind
         resolved_kinds = (
@@ -586,8 +501,6 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
             sink_tokens=sink_tokens,
             obs_pin_capacity=obs_pin_capacity,
             local_ring_capacity=local_ring_capacity,
-            loop_count=loop_count,
-            last_loop_kv_cache=last_loop_kv_cache,
         )
         return self._project_logits(output_hidden), next_state, telemetry
 
@@ -601,8 +514,6 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
         sink_tokens: int = 16,
         obs_pin_capacity: int = 128,
         local_ring_capacity: int = 512,
-        loop_count: int | None = None,
-        last_loop_kv_cache: bool = False,
     ) -> tuple[torch.Tensor, StreamingBrainState, StreamingTelemetry]:
         if self.visual_cortex is None:
             raise RuntimeError(
@@ -632,8 +543,6 @@ class ZeroTrustDualDoorHIRPA(nn.Module):
             sink_tokens=sink_tokens,
             obs_pin_capacity=obs_pin_capacity,
             local_ring_capacity=local_ring_capacity,
-            loop_count=loop_count,
-            last_loop_kv_cache=last_loop_kv_cache,
         )
         return self._project_logits(output_hidden), next_state, telemetry
 

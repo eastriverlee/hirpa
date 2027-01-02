@@ -1,9 +1,9 @@
-"""Kaggle GPU T4 x2 runner for Option A v2 (Everyday Ambient Listening + System-1 Dopamine CLS).
+"""Kaggle GPU T4 x2 runner for Option A v6 (Zero-Boilerplate Multi-Party + Qwen3.5 + z3-lite CLS).
 
-Mounts `hirpa-option-a-data` (`everyday_bilingual_train.jsonl`, 27.6 MB balanced KO/EN)
-and `hirpa-ambient-r6-ckpt` (latest promoted ambient checkpoint) directly from `/kaggle/input`
-with zero secrets, splits `hirpa-125m-core` on `cuda:0` (`fp16`) and
-`Gemma 4 E2B-it` (`bf16`) + `Qwen/Qwen3-0.6B` (`fp16`) + `Qwen/Qwen3-0.6B-Base` (`fp16`) on `cuda:1`.
+Mounts `hirpa-option-a-data-clean` and `hirpa-ambient-r6-ckpt` directly from `/kaggle/input`
+with zero secrets, splits `hirpa-126m` on `cuda:0` (`fp16`) and
+`Gemma 4 E2B-it` (`bf16`) + `Qwen/Qwen3.5-0.8B` (`fp16`) + `Qwen/Qwen3.5-0.8B-Base` (`fp16`)
++ `zils-ai/z3-lite-weekly@2026-w53` on `cuda:1`.
 """
 
 from __future__ import annotations
@@ -95,15 +95,13 @@ def main() -> None:
     print(f"DATA_DIR={data_dir} AMBIENT_TRAIN={ambient_train_file.name}", flush=True)
 
     enable_vision = os.environ.get("ENABLE_VISION", "1") == "1"
-    if os.environ.get("ENABLE_ELASTIC_LOOP", "1") == "1":
-        cmd.append("--enable-elastic-loop")
     if enable_vision:
         subprocess.run(
             ["bash", "-lc", "apt-get update -qq && apt-get install -y -qq fonts-nanum fonts-dejavu-core fonts-liberation"],
             check=False,
         )
 
-    print("=== [3/4] Run Option A v4: 4-Anchor Balanced + Flickr8k Real Photos + 10x Visual LR + InteractDPO ===", flush=True)
+    print("=== [3/4] Run Option A v6: Zero-Boilerplate <speech:0..15> + Qwen3.5-0.8B + z3-lite + Vision ===", flush=True)
     env = dict(os.environ)
     env["PYTHONPATH"] = str(repo_dir)
     cmd = [
@@ -172,8 +170,6 @@ def main() -> None:
     ]
     if masked_files:
         cmd.extend(["--masked-templates", ",".join(masked_files)])
-    if os.environ.get("ENABLE_ELASTIC_LOOP", "1") == "1":
-        cmd.append("--enable-elastic-loop")
     if enable_vision:
         cmd.extend(["--enable-vision", "--visual-mix", os.environ.get("VISUAL_MIX", "0.18")])
         photo_dir = os.environ.get("VISUAL_PHOTO_DIR", "")

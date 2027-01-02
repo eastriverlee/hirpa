@@ -287,37 +287,20 @@ def load_state_dict_preserving_core(
         if isinstance(model_visual, CliffordVisualStem)
         else ("conv" if isinstance(model_visual, VisualCortexStem) else None)
     )
-    has_checkpoint_elastic = any(key.startswith("elastic_loop.") for key in state_dict)
-    has_model_elastic = getattr(model, "elastic_loop", None) is not None
-    needs_elastic_warmstart = has_model_elastic and not has_checkpoint_elastic
-    swapping_vision = model_stem is not None and checkpoint_stem != model_stem
-
-    if not swapping_vision and not needs_elastic_warmstart:
+    if model_stem is None or checkpoint_stem == model_stem:
         model.load_state_dict(state_dict, strict=True)
         return False, checkpoint_stem
 
     filtered = {
-        key: value
-        for key, value in state_dict.items()
-        if not (swapping_vision and key.startswith("visual_cortex."))
+        key: value for key, value in state_dict.items() if not key.startswith("visual_cortex.")
     }
     incompatible = model.load_state_dict(filtered, strict=False)
-    allowed_missing_prefixes: tuple[str, ...] = tuple(
-        prefix
-        for enabled, prefix in (
-            (swapping_vision, "visual_cortex."),
-            (needs_elastic_warmstart, "elastic_loop."),
-        )
-        if enabled
-    )
-    disallowed_missing = [
-        key
-        for key in incompatible.missing_keys
-        if not key.startswith(allowed_missing_prefixes)
+    non_visual_missing = [
+        key for key in incompatible.missing_keys if not key.startswith("visual_cortex.")
     ]
-    if disallowed_missing or incompatible.unexpected_keys:
+    if non_visual_missing or incompatible.unexpected_keys:
         raise RuntimeError(
-            f"Core checkpoint mismatch while adapting stem/loop ({checkpoint_stem} -> {model_stem}): "
-            f"missing={disallowed_missing}, unexpected={incompatible.unexpected_keys}"
+            f"Core checkpoint mismatch while swapping visual stem ({checkpoint_stem} -> {model_stem}): "
+            f"missing={non_visual_missing}, unexpected={incompatible.unexpected_keys}"
         )
-    return swapping_vision, checkpoint_stem
+    return True, checkpoint_stem

@@ -20,10 +20,6 @@ from safetensors.torch import load_file
 from src.torch_hirpa.cognitive_core.axioms import AxiomAuditResult, CoreAxiomBundle
 from src.torch_hirpa.cognitive_core.checkpoint import save_cognitive_checkpoint
 from src.torch_hirpa.cognitive_core.config import CognitiveCoreConfig
-from src.torch_hirpa.cognitive_core.elastic_loop import (
-    compute_depth_distillation_loss,
-    detect_elastic_loop,
-)
 from src.torch_hirpa.cognitive_core.frontend import (
     ProtectedByteSubwordTokenizer,
     RoleTokenIDs,
@@ -64,11 +60,6 @@ class LivingBrainConfig:
     max_audit_dream_kl: float = 0.15
     max_entropy_drift_ratio: float = 0.10
     max_rank12_axiom_kl: float = 0.20
-    last_loop_kv_cache: bool = True
-    inference_loop_count: int | None = None
-    enable_self_speculative: bool = False
-    speculative_draft_bytes: int = 4
-    sleep_depth_distill_weight: float = 0.0
 
 
 @dataclass
@@ -345,119 +336,6 @@ class LivingHIRPA:
         return True
 
     @torch.no_grad()
-    def _speculative_greedy_step(
-        self,
-        current_logits: torch.Tensor,
-        generated: list[int],
-        max_new_bytes: int,
-        top_p: float,
-        repetition_penalty: float,
-        target_loops: int,
-    ) -> tuple[torch.Tensor, bool]:
-        remaining = max_new_bytes - len(generated)
-        first_token = _sample_next_token(
-            current_logits,
-            generated,
-            temperature=0.0,
-            top_p=top_p,
-            repetition_penalty=repetition_penalty,
-        )
-        generated.append(first_token)
-        if first_token == RoleTokenIDs.EOS or len(generated) >= max_new_bytes:
-            step_tensor = torch.tensor([[first_token]], dtype=torch.long, device=self.device)
-            _, self.state, _ = self.model.forward_streaming(
-                step_tensor,
-                state=self.state,
-                alpha_washout_protection=self.config.alpha_washout_protection,
-                sink_tokens=self.config.sink_tokens,
-                obs_pin_capacity=self.config.obs_pin_capacity,
-                local_ring_capacity=self.config.local_ring_capacity,
-                loop_count=target_loops,
-                last_loop_kv_cache=self.config.last_loop_kv_cache,
-            )
-            return current_logits, True
-
-        draft_tokens = [first_token]
-        draft_state = self.state
-        draft_limit = min(self.config.speculative_draft_bytes, remaining)
-        draft_generated = list(generated)
-        for _ in range(draft_limit - 1):
-            draft_input = torch.tensor([[draft_tokens[-1]]], dtype=torch.long, device=self.device)
-            draft_logits, draft_state, _ = self.model.forward_streaming(
-                draft_input,
-                state=draft_state,
-                alpha_washout_protection=self.config.alpha_washout_protection,
-                sink_tokens=self.config.sink_tokens,
-                obs_pin_capacity=self.config.obs_pin_capacity,
-                local_ring_capacity=self.config.local_ring_capacity,
-                loop_count=1,
-                last_loop_kv_cache=self.config.last_loop_kv_cache,
-            )
-            proposed = _sample_next_token(
-                draft_logits[0, -1, :].float(),
-                draft_generated,
-                temperature=0.0,
-                top_p=top_p,
-                repetition_penalty=repetition_penalty,
-            )
-            draft_tokens.append(proposed)
-            draft_generated.append(proposed)
-            if proposed == RoleTokenIDs.EOS:
-                break
-
-        verify_input = torch.tensor([draft_tokens], dtype=torch.long, device=self.device)
-        verify_logits, verified_state, _ = self.model.forward_streaming(
-            verify_input,
-            state=self.state,
-            alpha_washout_protection=self.config.alpha_washout_protection,
-            sink_tokens=self.config.sink_tokens,
-            obs_pin_capacity=self.config.obs_pin_capacity,
-            local_ring_capacity=self.config.local_ring_capacity,
-            loop_count=target_loops,
-            last_loop_kv_cache=self.config.last_loop_kv_cache,
-        )
-        matched_count = 1
-        mismatch_logits: torch.Tensor | None = None
-        for offset in range(len(draft_tokens) - 1):
-            verified_next = _sample_next_token(
-                verify_logits[0, offset, :].float(),
-                generated,
-                temperature=0.0,
-                top_p=top_p,
-                repetition_penalty=repetition_penalty,
-            )
-            if verified_next == draft_tokens[offset + 1]:
-                generated.append(verified_next)
-                matched_count += 1
-                if verified_next == RoleTokenIDs.EOS:
-                    break
-            else:
-                mismatch_logits = verify_logits[0, offset, :].float()
-                break
-
-        if matched_count == len(draft_tokens):
-            self.state = verified_state
-            return verify_logits[0, -1, :].float(), generated[-1] == RoleTokenIDs.EOS
-
-        accepted_prefix = torch.tensor(
-            [draft_tokens[:matched_count]], dtype=torch.long, device=self.device
-        )
-        prefix_logits, self.state, _ = self.model.forward_streaming(
-            accepted_prefix,
-            state=self.state,
-            alpha_washout_protection=self.config.alpha_washout_protection,
-            sink_tokens=self.config.sink_tokens,
-            obs_pin_capacity=self.config.obs_pin_capacity,
-            local_ring_capacity=self.config.local_ring_capacity,
-            loop_count=target_loops,
-            last_loop_kv_cache=self.config.last_loop_kv_cache,
-        )
-        next_logits = (
-            mismatch_logits if mismatch_logits is not None else prefix_logits[0, -1, :].float()
-        )
-        return next_logits, generated[-1] == RoleTokenIDs.EOS
-
-    @torch.no_grad()
     def react(
         self,
         text: str,
@@ -475,7 +353,6 @@ class LivingHIRPA:
         self.model.eval()
         response_open = self._response_open_tag(include_thought=include_thought)
 
-        target_loops = self.config.inference_loop_count or self.model.config.repeat_passes
         if image is not None:
             prefix_tokens = self.tokenizer.encode("<obs>")
             suffix_tokens = self.tokenizer.encode(
@@ -493,8 +370,6 @@ class LivingHIRPA:
                 sink_tokens=self.config.sink_tokens,
                 obs_pin_capacity=self.config.obs_pin_capacity,
                 local_ring_capacity=self.config.local_ring_capacity,
-                loop_count=target_loops,
-                last_loop_kv_cache=self.config.last_loop_kv_cache,
             )
         else:
             prompt_tokens = self.tokenizer.encode(
@@ -508,8 +383,6 @@ class LivingHIRPA:
                 sink_tokens=self.config.sink_tokens,
                 obs_pin_capacity=self.config.obs_pin_capacity,
                 local_ring_capacity=self.config.local_ring_capacity,
-                loop_count=target_loops,
-                last_loop_kv_cache=self.config.last_loop_kv_cache,
             )
 
         self.state = next_state
@@ -518,26 +391,7 @@ class LivingHIRPA:
 
         generated: list[int] = []
         current_logits = first_logits
-        use_speculative = (
-            self.config.enable_self_speculative
-            and temperature <= 0.0
-            and target_loops > 1
-            and self.config.speculative_draft_bytes >= 2
-        )
-        while len(generated) < max_new_bytes:
-            if use_speculative:
-                current_logits, finished = self._speculative_greedy_step(
-                    current_logits,
-                    generated,
-                    max_new_bytes=max_new_bytes,
-                    top_p=top_p,
-                    repetition_penalty=repetition_penalty,
-                    target_loops=target_loops,
-                )
-                if finished:
-                    break
-                continue
-
+        for _ in range(max_new_bytes):
             next_token = _sample_next_token(
                 current_logits,
                 generated,
@@ -554,8 +408,6 @@ class LivingHIRPA:
                 sink_tokens=self.config.sink_tokens,
                 obs_pin_capacity=self.config.obs_pin_capacity,
                 local_ring_capacity=self.config.local_ring_capacity,
-                loop_count=target_loops,
-                last_loop_kv_cache=self.config.last_loop_kv_cache,
             )
             if next_token == RoleTokenIDs.EOS:
                 break
@@ -739,24 +591,10 @@ class LivingHIRPA:
                 self.model, self.device, subset_indices=axiom_subset
             )
 
-            depth_loss = torch.tensor(0.0, device=self.device)
-            teacher_loops = self.config.inference_loop_count or self.model.config.repeat_passes
-            if self.config.sleep_depth_distill_weight > 0.0 and teacher_loops > 1 and batch_episodes:
-                sample_sequence = torch.tensor(
-                    [batch_episodes[0]], dtype=torch.long, device=self.device
-                )
-                depth_loss, _depth_metrics = compute_depth_distillation_loss(
-                    self.model,
-                    sample_sequence,
-                    student_loops=1,
-                    teacher_loops=teacher_loops,
-                )
-
             total_loss = (
                 episodic_loss
                 + self.config.dream_kl_weight * dream_kl
                 + self.config.axiom_kl_weight * axiom_kl
-                + self.config.sleep_depth_distill_weight * depth_loss
             )
             if not torch.isfinite(total_loss):
                 finite_ok = False
@@ -846,7 +684,6 @@ class LivingHIRPA:
             "schema_version": 1,
             "speech_protocol": "multiparty" if self.tokenizer.enable_multi_party_speech else "legacy",
             "visual_stem_kind": self.model.visual_stem_kind if self.model.visual_cortex is not None else None,
-            "enable_elastic_loop": self.model.elastic_loop is not None,
             "model_config": asdict(self.model.config),
             "mixer_loop_count": self.model.mixer_loop_count,
             "living_config": asdict(self.config),
@@ -880,13 +717,11 @@ class LivingHIRPA:
 
         state_dict = load_file(str(target_dir / "model.safetensors"), device=str(resolved_device))
         stem_kind = manifest.get("visual_stem_kind") or detect_visual_stem_kind(state_dict)
-        has_elastic = bool(manifest.get("enable_elastic_loop")) or detect_elastic_loop(state_dict)
         model = ZeroTrustDualDoorHIRPA(
             model_config,
             mixer_loop_count=int(manifest.get("mixer_loop_count", 2)),
             enable_vision=stem_kind is not None,
             visual_stem_kind=stem_kind or "clifford",
-            enable_elastic_loop=has_elastic,
         ).to(resolved_device)
         model.load_state_dict(state_dict, strict=True)
 
@@ -931,14 +766,12 @@ class LivingHIRPA:
         cfg_dict["vocab_size"] = tokenizer.vocab_size
         model_config = CognitiveCoreConfig(**cfg_dict)
         stem_kind = detect_visual_stem_kind(state_dict)
-        has_elastic = detect_elastic_loop(state_dict)
 
         model = ZeroTrustDualDoorHIRPA(
             model_config,
             mixer_loop_count=2,
             enable_vision=stem_kind is not None,
             visual_stem_kind=stem_kind or "clifford",
-            enable_elastic_loop=has_elastic,
         ).to(resolved_device)
         load_state_dict_upgrading_protocol(model, state_dict)
 

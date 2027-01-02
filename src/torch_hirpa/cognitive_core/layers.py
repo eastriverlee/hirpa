@@ -89,9 +89,8 @@ class PassLoRA(nn.Module):
     def forward(self, hidden: torch.Tensor, pass_index: int) -> torch.Tensor:
         if self.down_weights is None or self.up_weights is None:
             return torch.zeros_like(hidden)
-        clamped_index = min(pass_index, self.repeat_passes - 1)
-        projected = hidden @ self.down_weights[clamped_index]
-        return projected @ self.up_weights[clamped_index]
+        projected = hidden @ self.down_weights[pass_index]
+        return projected @ self.up_weights[pass_index]
 
 
 def apply_rotary_embeddings(

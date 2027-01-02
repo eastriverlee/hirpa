@@ -43,7 +43,6 @@ from src.torch_hirpa.cognitive_core.decision_scorer import (
     Z3DecisionScorer,
     filter_boundary_scores,
 )
-from src.torch_hirpa.cognitive_core.elastic_loop import detect_elastic_loop
 from src.torch_hirpa.cognitive_core.frontend import (
     ProtectedByteSubwordTokenizer,
     RoleTokenIDs,
@@ -1610,7 +1609,6 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     exit_gate = nn.Linear(dimension, 1).to(device)
 
     requested_stem_kind = str(getattr(args, "visual_stem", "clifford"))
-    enable_elastic = bool(getattr(args, "enable_elastic_loop", False))
     if args.init_checkpoint_dir and not args.tiny_smoke:
         init_dir = Path(args.init_checkpoint_dir)
         state_dict = load_file(str(init_dir / "model.safetensors"), device=str(device))
@@ -1619,8 +1617,6 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             model.attach_visual_cortex(stem_kind=requested_stem_kind)
         elif checkpoint_stem is not None:
             model.attach_visual_cortex(stem_kind=checkpoint_stem)
-        if enable_elastic or detect_elastic_loop(state_dict):
-            model.attach_elastic_loop(max_loops=max(2, int(args.max_passes)))
         upgraded_protocol, swapped, previous_stem = load_state_dict_upgrading_protocol(
             model, state_dict, seed=args.seed
         )
@@ -1642,8 +1638,6 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     else:
         if getattr(args, "enable_vision", False):
             model.attach_visual_cortex(stem_kind=requested_stem_kind)
-        if enable_elastic:
-            model.attach_elastic_loop(max_loops=max(2, int(args.max_passes)))
         nn.init.zeros_(exit_gate.weight)
         nn.init.constant_(exit_gate.bias, -1.1)
 
@@ -2449,7 +2443,6 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--decision-scorer-revision", default=DEFAULT_DECISION_REVISION)
     parser.add_argument("--embedder-model", default="google/embeddinggemma-2")
     parser.add_argument("--speech-protocol", choices=("legacy", "multiparty"), default="legacy")
-    parser.add_argument("--enable-elastic-loop", action="store_true")
     parser.add_argument("--dimension", type=int, default=768)
     parser.add_argument("--hirpa-layers", type=int, default=16)
     parser.add_argument("--max-passes", type=int, default=4)
