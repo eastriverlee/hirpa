@@ -37,6 +37,13 @@ from scripts.run_loop_abstain_stage3 import evaluate_loop_suite, forward_loop_pa
 from scripts.run_loop_pilot import _eval_rc_gates
 from scripts.run_proofwriter_ouro import evaluate_proofwriter_by_depth
 from src.torch_hirpa.cognitive_core.checkpoint import save_cognitive_checkpoint
+from src.torch_hirpa.cognitive_core.decision_scorer import (
+    DEFAULT_DECISION_MODEL_ID,
+    DEFAULT_DECISION_REVISION,
+    Z3DecisionScorer,
+    filter_boundary_scores,
+)
+from src.torch_hirpa.cognitive_core.elastic_loop import detect_elastic_loop
 from src.torch_hirpa.cognitive_core.frontend import (
     ProtectedByteSubwordTokenizer,
     RoleTokenIDs,
@@ -45,11 +52,13 @@ from src.torch_hirpa.cognitive_core.masked_corpus import (
     assert_zero_boilerplate,
     pack_masked_template_batch,
 )
-from src.torch_hirpa.cognitive_core.thought_tasks import sample_rc_thought_train_example
-from src.torch_hirpa.cognitive_core.vision import (
-    detect_visual_stem_kind,
-    load_state_dict_preserving_core,
+from src.torch_hirpa.cognitive_core.speech_protocol import (
+    format_multiparty_speech_exchange,
+    load_state_dict_upgrading_protocol,
+    rewrite_legacy_dialogue_text,
 )
+from src.torch_hirpa.cognitive_core.thought_tasks import sample_rc_thought_train_example
+from src.torch_hirpa.cognitive_core.vision import detect_visual_stem_kind
 from src.torch_hirpa.cognitive_core.visual_losses import compute_paired_visual_loss
 from src.torch_hirpa.cognitive_core.visual_stimuli import (
     FontPool,
@@ -692,6 +701,7 @@ def generate_live_overhearing_dialogues(
     parent_batch_size: int,
     rng: random.Random,
     current_bpb: float = 3.0,
+    enable_multi_party_speech: bool = False,
 ) -> list[str]:
     """Generate live 4-turn adult logical/philosophical clarifying dialogues."""
     if dialogue_count <= 0 or not scenarios:
@@ -803,7 +813,12 @@ def generate_live_overhearing_dialogues(
     dialogues: list[str] = []
     for row_turns in turns:
         if len(row_turns) >= 2:
-            dialogues.append("".join(f"<speech>{t}" for t in row_turns) + "<EOS>")
+            if enable_multi_party_speech:
+                dialogues.append(
+                    format_multiparty_speech_exchange(row_turns, rng, overhear_probability=1.0)
+                )
+            else:
+                dialogues.append("".join(f"<speech>{t}" for t in row_turns) + "<EOS>")
     return dialogues
 
 
@@ -934,6 +949,17 @@ def _sample_bytes_from_prefix(
     return tokenizer.decode(generated)
 
 
+def _abstain_speech_prefix(
+    scene_prompt: str,
+    tokenizer: ProtectedByteSubwordTokenizer,
+) -> list[int]:
+    if tokenizer.enable_multi_party_speech:
+        trimmed = scene_prompt[: -len("<answer>")] if scene_prompt.endswith("<answer>") else scene_prompt
+        return tokenizer.encode(trimmed) + [RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH_SELF]
+    base_prompt = scene_prompt if scene_prompt.endswith("<answer>") else f"{scene_prompt}<answer>"
+    return tokenizer.encode(base_prompt) + [RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH]
+
+
 @torch.no_grad()
 def sample_infant_turn1(
     model: nn.Module,
@@ -974,7 +1000,7 @@ def sample_infant_turn1(
     surprisal = -math.log(max(chosen_prob, 1e-6))
 
     if emitted_abstain:
-        prefix = decision_ids + [RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH]
+        prefix = _abstain_speech_prefix(prompt_text, tokenizer)
         text = _sample_bytes_from_prefix(
             model, tokenizer, prefix, max_followup_bytes, temperature, top_p, min_followup_bytes, device, resolved_dtype
         )
@@ -1160,8 +1186,7 @@ def _encode_dopamine_self_speech(
     dopamine_weight: float,
     tokenizer: ProtectedByteSubwordTokenizer,
 ) -> tuple[list[int], list[float]]:
-    base_prompt = scene_prompt if scene_prompt.endswith("<answer>") else f"{scene_prompt}<answer>"
-    prefix_ids = tokenizer.encode(base_prompt) + [RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH]
+    prefix_ids = _abstain_speech_prefix(scene_prompt, tokenizer)
     speech_ids = tokenizer.encode(utterance) + [RoleTokenIDs.EOS]
     tokens = prefix_ids + speech_ids
     weights = [0.0] * len(prefix_ids) + [dopamine_weight] * len(speech_ids)
@@ -1174,17 +1199,22 @@ def _pack_ambient_batch(
     batch_size: int,
     sequence_length: int,
     tokenizer: ProtectedByteSubwordTokenizer,
+    rng: random.Random | None = None,
 ) -> tuple[list[list[int]], list[list[float]], int]:
     target_length = max(2, sequence_length + 1)
     token_batch: list[list[int]] = []
     weight_batch: list[list[float]] = []
     row_count = len(rows)
+    active_rng = rng if rng is not None else random.Random(cursor)
     for _ in range(max(1, batch_size)):
         packed: list[int] = []
         while len(packed) < target_length:
             row = rows[cursor % row_count]
             cursor += 1
-            encoded = tokenizer.encode(str(row["text"]))
+            raw_text = str(row["text"])
+            if tokenizer.enable_multi_party_speech:
+                raw_text = rewrite_legacy_dialogue_text(raw_text, active_rng)
+            encoded = tokenizer.encode(raw_text)
             if not encoded:
                 continue
             packed.extend(encoded)
@@ -1295,8 +1325,7 @@ def _compute_interact_dpo_loss(
 ) -> torch.Tensor:
     resolved_dtype = amp_dtype or _resolve_amp_dtype(device, "auto")
     use_amp = device.type == "cuda" and resolved_dtype in (torch.bfloat16, torch.float16)
-    base_prompt = scene_prompt if scene_prompt.endswith("<answer>") else f"{scene_prompt}<answer>"
-    prefix_ids = tokenizer.encode(base_prompt) + [RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH]
+    prefix_ids = _abstain_speech_prefix(scene_prompt, tokenizer)
     preferred_ids = tokenizer.encode(preferred_utterance) + [RoleTokenIDs.EOS]
     rejected_ids = tokenizer.encode(rejected_utterance) + [RoleTokenIDs.EOS]
 
@@ -1573,13 +1602,15 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    tokenizer = ProtectedByteSubwordTokenizer()
+    enable_multi_party = str(getattr(args, "speech_protocol", "legacy")) == "multiparty"
+    tokenizer = ProtectedByteSubwordTokenizer(enable_multi_party_speech=enable_multi_party)
     dimension = 128 if args.tiny_smoke else args.dimension
     layers = 4 if args.tiny_smoke else args.hirpa_layers
     model, kind = _build_scaled_arm("slot_delta_3to1", tokenizer.vocab_size, dimension, layers, device)
     exit_gate = nn.Linear(dimension, 1).to(device)
 
     requested_stem_kind = str(getattr(args, "visual_stem", "clifford"))
+    enable_elastic = bool(getattr(args, "enable_elastic_loop", False))
     if args.init_checkpoint_dir and not args.tiny_smoke:
         init_dir = Path(args.init_checkpoint_dir)
         state_dict = load_file(str(init_dir / "model.safetensors"), device=str(device))
@@ -1588,7 +1619,16 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             model.attach_visual_cortex(stem_kind=requested_stem_kind)
         elif checkpoint_stem is not None:
             model.attach_visual_cortex(stem_kind=checkpoint_stem)
-        swapped, previous_stem = load_state_dict_preserving_core(model, state_dict)
+        if enable_elastic or detect_elastic_loop(state_dict):
+            model.attach_elastic_loop(max_loops=max(2, int(args.max_passes)))
+        upgraded_protocol, swapped, previous_stem = load_state_dict_upgrading_protocol(
+            model, state_dict, seed=args.seed
+        )
+        if upgraded_protocol:
+            print(
+                f"[speech] upgraded vocab 268 -> {tokenizer.vocab_size} (<speech:0..15>) preserving core weights",
+                flush=True,
+            )
         if swapped:
             print(
                 f"[vision] swapped visual stem ({previous_stem} -> {requested_stem_kind}) while strictly preserving core weights",
@@ -1602,6 +1642,8 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
     else:
         if getattr(args, "enable_vision", False):
             model.attach_visual_cortex(stem_kind=requested_stem_kind)
+        if enable_elastic:
+            model.attach_elastic_loop(max_loops=max(2, int(args.max_passes)))
         nn.init.zeros_(exit_gate.weight)
         nn.init.constant_(exit_gate.bias, -1.1)
 
@@ -1872,7 +1914,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             ]
 
     embedder = HippocampalEmbedder(args.embedder_model, mock=args.tiny_smoke) if args.cycles > 0 else None
-    system1_model_id = getattr(args, "system1_model", "Qwen/Qwen3-0.6B-Base")
+    system1_model_id = getattr(args, "system1_model", "Qwen/Qwen3.5-0.8B-Base")
     system1_scorer = (
         System1DopamineScorer(
             system1_model_id,
@@ -1881,6 +1923,20 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             mock=args.tiny_smoke or not bool(system1_model_id),
         )
         if args.cycles > 0
+        else None
+    )
+    decision_model_id = str(getattr(args, "decision_scorer_model", "") or "")
+    decision_revision = str(
+        getattr(args, "decision_scorer_revision", DEFAULT_DECISION_REVISION) or DEFAULT_DECISION_REVISION
+    )
+    decision_scorer = (
+        Z3DecisionScorer(
+            model_id=decision_model_id,
+            revision=decision_revision,
+            device=parent_device,
+            mock=args.tiny_smoke,
+        )
+        if (args.cycles > 0 and bool(decision_model_id))
         else None
     )
     buffer = HippocampalEpisodeBuffer(max_capacity=2048, hard_example_tail_count=32)
@@ -1898,7 +1954,9 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
         dopamine_self_pairs: list[tuple[str, str, float]] = []
         interact_dpo_pairs: list[tuple[str, str, str]] = []
         cycle_dopamine_scores: list[float] = []
+        cycle_coherence_scores: list[float] = []
         cycle_novelty_scores: list[float] = []
+        boundary_kept_episodes = 0
         overhearing_dialogues = generate_live_overhearing_dialogues(
             parents[0],
             parents[1],
@@ -1907,6 +1965,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             parent_batch_size=args.parent_batch_size,
             rng=rng,
             current_bpb=current_bpb,
+            enable_multi_party_speech=tokenizer.enable_multi_party_speech,
         )
         visual_parent_lessons = (
             generate_live_visual_parent_lessons(
@@ -1965,7 +2024,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                 continue
 
             epistemic_replay.add(lang, True, str(scenario["prompt"]), "")
-            candidates: list[tuple[str, float, float, float, list[float]]] = []
+            raw_rollouts: list[tuple[str, float, list[float]]] = []
             for rollout_index in range(max(1, args.rollouts_k)):
                 emitted_abstain, question_text, surprisal, _abstain_prob = sample_infant_turn1(
                     model, exit_gate, tokenizer, str(scenario["prompt"]),
@@ -1977,10 +2036,7 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                     cycle_abstain_correct += 1
                 utterance = question_text
                 if not emitted_abstain:
-                    babble_prefix = (
-                        list(tokenizer.encode(str(scenario["prompt"])))
-                        + [RoleTokenIDs.ANSWER, RoleTokenIDs.ABSTAIN, RoleTokenIDs.SPEECH]
-                    )
+                    babble_prefix = _abstain_speech_prefix(str(scenario["prompt"]), tokenizer)
                     utterance = _sample_bytes_from_prefix(
                         model,
                         tokenizer,
@@ -1993,36 +2049,63 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                         amp_dtype,
                     )
                 embedding = embedder.embed(utterance) if (embedder and utterance.strip()) else []
+                raw_rollouts.append((utterance, surprisal, embedding))
+
+            decision_scores = (
+                decision_scorer.score_candidates(
+                    str(scenario["prompt"]),
+                    [item[0] for item in raw_rollouts],
+                )
+                if decision_scorer is not None
+                else None
+            )
+            candidates: list[tuple[str, float, float, float, float, list[float]]] = []
+            for candidate_index, (utterance, surprisal, embedding) in enumerate(raw_rollouts):
                 if system1_scorer is not None:
-                    dopamine, _joy, novelty = system1_scorer.score(
+                    base_dopamine, _joy, novelty = system1_scorer.score(
                         str(scenario["prompt"]), utterance, embedding
                     )
                 else:
-                    dopamine, novelty = 0.0, 1.0
-                candidates.append((utterance, surprisal, dopamine, novelty, embedding))
+                    base_dopamine, novelty = 0.0, 1.0
+                if decision_scores is not None:
+                    coherence = float(decision_scores[candidate_index]["coherence"])
+                    dopamine = base_dopamine * (0.25 + 0.75 * coherence)
+                else:
+                    coherence = 1.0
+                    dopamine = base_dopamine
+                candidates.append((utterance, surprisal, dopamine, coherence, novelty, embedding))
 
-            mean_dopamine = sum(item[2] for item in candidates) / max(1, len(candidates))
-            best_utterance, best_surprisal, best_dopamine, best_novelty, best_embedding = max(
+            dopamine_values = [item[2] for item in candidates]
+            mean_dopamine = sum(dopamine_values) / max(1, len(dopamine_values))
+            best_utterance, best_surprisal, best_dopamine, best_coherence, best_novelty, best_embedding = max(
                 candidates, key=lambda item: item[2]
             )
-            worst_utterance, _worst_surprisal, worst_dopamine, _worst_novelty, _worst_embedding = min(
+            worst_utterance, _worst_surprisal, worst_dopamine, _worst_coherence, _worst_novelty, _worst_embedding = min(
                 candidates, key=lambda item: item[2]
             )
             cycle_dopamine_scores.append(best_dopamine)
+            cycle_coherence_scores.append(best_coherence)
             cycle_novelty_scores.append(best_novelty)
             if system1_scorer is not None and best_embedding:
                 system1_scorer.remember(best_embedding)
             advantage = best_dopamine - mean_dopamine
+            is_boundary = filter_boundary_scores(
+                dopamine_values, min_spread=0.020, low_floor=0.02, high_ceiling=0.98
+            )
+            if is_boundary:
+                boundary_kept_episodes += 1
             if (
                 best_utterance.strip()
                 and advantage > 0.015
                 and best_dopamine >= 0.22
                 and best_novelty >= 0.45
+                and best_coherence >= 0.25
             ):
                 reward_weight = min(0.75, max(0.10, advantage * 3.0))
                 dopamine_self_pairs.append((str(scenario["prompt"]), best_utterance, reward_weight))
             if (
-                best_utterance.strip()
+                is_boundary
+                and best_utterance.strip()
                 and worst_utterance.strip()
                 and best_utterance != worst_utterance
                 and best_dopamine >= 0.04
@@ -2279,6 +2362,9 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
             "interact_dpo_pair_count": len(interact_dpo_pairs),
             "mean_dopamine": round(sum(cycle_dopamine_scores) / max(1, len(cycle_dopamine_scores)), 4),
             "max_dopamine": round(max(cycle_dopamine_scores), 4) if cycle_dopamine_scores else 0.0,
+            "mean_coherence": round(sum(cycle_coherence_scores) / max(1, len(cycle_coherence_scores)), 4),
+            "boundary_kept_episodes": boundary_kept_episodes,
+            "decision_fallback_count": decision_scorer.fallback_count if decision_scorer is not None else 0,
             "mean_novelty": round(sum(cycle_novelty_scores) / max(1, len(cycle_novelty_scores)), 4),
             "overhearing_dialogue_count": len(overhearing_dialogues),
             "visual_parent_lesson_count": len(visual_parent_lessons),
@@ -2357,9 +2443,13 @@ def _parse_args() -> argparse.Namespace:
     parser.add_argument("--pw-eval-limit", type=int, default=180)
     parser.add_argument("--rc-eval-count", type=int, default=32)
     parser.add_argument("--parent1-model", default="google/gemma-4-E2B-it")
-    parser.add_argument("--parent2-model", default="Qwen/Qwen3-0.6B")
-    parser.add_argument("--system1-model", default="Qwen/Qwen3-0.6B-Base")
+    parser.add_argument("--parent2-model", default="Qwen/Qwen3.5-0.8B")
+    parser.add_argument("--system1-model", default="Qwen/Qwen3.5-0.8B-Base")
+    parser.add_argument("--decision-scorer-model", default=DEFAULT_DECISION_MODEL_ID)
+    parser.add_argument("--decision-scorer-revision", default=DEFAULT_DECISION_REVISION)
     parser.add_argument("--embedder-model", default="google/embeddinggemma-2")
+    parser.add_argument("--speech-protocol", choices=("legacy", "multiparty"), default="legacy")
+    parser.add_argument("--enable-elastic-loop", action="store_true")
     parser.add_argument("--dimension", type=int, default=768)
     parser.add_argument("--hirpa-layers", type=int, default=16)
     parser.add_argument("--max-passes", type=int, default=4)

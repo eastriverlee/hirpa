@@ -54,7 +54,7 @@ def main() -> None:
             "--quiet",
             "--no-cache-dir",
             "--upgrade",
-            "transformers>=5.2.0",
+            "transformers>=5.17.0",
             "accelerate",
             "sentence-transformers",
             "safetensors",
@@ -95,6 +95,8 @@ def main() -> None:
     print(f"DATA_DIR={data_dir} AMBIENT_TRAIN={ambient_train_file.name}", flush=True)
 
     enable_vision = os.environ.get("ENABLE_VISION", "1") == "1"
+    if os.environ.get("ENABLE_ELASTIC_LOOP", "1") == "1":
+        cmd.append("--enable-elastic-loop")
     if enable_vision:
         subprocess.run(
             ["bash", "-lc", "apt-get update -qq && apt-get install -y -qq fonts-nanum fonts-dejavu-core fonts-liberation"],
@@ -128,9 +130,12 @@ def main() -> None:
         "--pw-eval-limit", "180",
         "--rc-eval-count", "32",
         "--parent1-model", os.environ.get("PARENT1_MODEL", "google/gemma-4-E2B-it"),
-        "--parent2-model", os.environ.get("PARENT2_MODEL", "Qwen/Qwen3-0.6B"),
-        "--system1-model", os.environ.get("SYSTEM1_MODEL", "Qwen/Qwen3-0.6B-Base"),
+        "--parent2-model", os.environ.get("PARENT2_MODEL", "Qwen/Qwen3.5-0.8B"),
+        "--system1-model", os.environ.get("SYSTEM1_MODEL", "Qwen/Qwen3.5-0.8B-Base"),
+        "--decision-scorer-model", os.environ.get("DECISION_SCORER_MODEL", "zils-ai/z3-lite-weekly"),
+        "--decision-scorer-revision", os.environ.get("DECISION_SCORER_REVISION", "2026-w53"),
         "--embedder-model", "google/embeddinggemma-2",
+        "--speech-protocol", os.environ.get("SPEECH_PROTOCOL", "multiparty"),
         "--cycles", os.environ.get("CLS_CYCLES", "6"),
         "--episodes-per-cycle", os.environ.get("EPISODES_PER_CYCLE", "32"),
         "--overhear-dialogues", os.environ.get("OVERHEAR_DIALOGUES", "24"),
@@ -167,6 +172,8 @@ def main() -> None:
     ]
     if masked_files:
         cmd.extend(["--masked-templates", ",".join(masked_files)])
+    if os.environ.get("ENABLE_ELASTIC_LOOP", "1") == "1":
+        cmd.append("--enable-elastic-loop")
     if enable_vision:
         cmd.extend(["--enable-vision", "--visual-mix", os.environ.get("VISUAL_MIX", "0.18")])
         photo_dir = os.environ.get("VISUAL_PHOTO_DIR", "")
