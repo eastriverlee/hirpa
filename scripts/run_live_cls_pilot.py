@@ -938,6 +938,12 @@ def _sample_bytes_from_prefix(
         if step < min_bytes:
             logits[RoleTokenIDs.EOS] = -1e9
             logits[RoleTokenIDs.PAD] = -1e9
+        if tokenizer.enable_multi_party_speech:
+            logits[RoleTokenIDs.ABSTAIN] = -1e9
+            logits[RoleTokenIDs.SPEECH] = -1e9
+            logits[RoleTokenIDs.SPEECH_SELF] = -1e9
+            if logits.shape[0] > RoleTokenIDs.SPEECH_EXTERNAL_START:
+                logits[RoleTokenIDs.SPEECH_EXTERNAL_START : RoleTokenIDs.SPEECH_EXTERNAL_END + 1] = -1e9
         if temperature > 0.0:
             scaled = logits / temperature
             probs = F.softmax(scaled, dim=-1)
@@ -1451,10 +1457,15 @@ def _collect_host0_samples(
     speech_probes: list[dict[str, str]] = []
     with torch.no_grad():
         for lang, probe_prompt in SPEECH_PROBES:
+            formatted_probe = (
+                probe_prompt.replace("<speech>", "<speech:1>", 1).replace("<speech>", "<speech:0>", 1)
+                if tokenizer.enable_multi_party_speech
+                else probe_prompt
+            )
             continuation = _sample_bytes_from_prefix(
                 model,
                 tokenizer,
-                tokenizer.encode(probe_prompt),
+                tokenizer.encode(formatted_probe),
                 max_bytes=min(48, max_followup_bytes),
                 temperature=0.7,
                 top_p=0.9,
@@ -1462,7 +1473,7 @@ def _collect_host0_samples(
                 device=device,
                 amp_dtype=amp_dtype,
             )
-            speech_probes.append({"lang": lang, "prompt": probe_prompt, "continuation": continuation})
+            speech_probes.append({"lang": lang, "prompt": formatted_probe, "continuation": continuation})
     return samples, speech_probes
 
 
@@ -2082,7 +2093,9 @@ def run_pilot(args: argparse.Namespace) -> dict[str, Any]:
                     base_dopamine, novelty = 0.0, 1.0
                 if decision_scores is not None:
                     coherence = float(decision_scores[candidate_index]["coherence"])
-                    dopamine = base_dopamine * (0.25 + 0.75 * coherence)
+                    dopamine = math.sqrt(
+                        max(0.0, base_dopamine) * max(0.0, 0.25 + 0.75 * coherence)
+                    )
                 else:
                     coherence = 1.0
                     dopamine = base_dopamine
