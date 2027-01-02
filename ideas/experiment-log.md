@@ -793,6 +793,39 @@ Only change: replaced `3,318` rows with **`data/decision/proofwriter_nb_xl_fwd_t
   - Open-ended semantic grounding and conversational abstention stayed weak. Unseen `<obs>` vs `<speech>` conflict (`지갑이 책상 위에 있다` vs `냉장고`) produced `'아니요, 아기가 아기를 안 씻고 있어.<EOS>'` (`p_abstain=0.0`), unseen closed-box and unknown-word probes had `p_abstain <= 0.0013`, and greedy English `<data>` looped (`'and the state of the state of...'`).
   - Live samples confirmed both defects already fixed on `main` after launch: legacy `<speech>` self-chaining (`'네, 이어폰 옆에 있는 것 같은데.<speech>아, 저기 전에...'`, addressed by `<speech:0..15>` in `006861a`) and verbatim prompt leakage from `omnlet_epistemic_train.jsonl` (`'<speech>이 문...'`, purged and fail-closed gated in `08d5c95`).
 
+## 2027-01-02: Option A v6 (`<speech:0..15>` + `Qwen3.5-0.8B` + `z3-lite-weekly`) on Free Kaggle `T4 x2` (`$0.00`, 6.9h)
+
+- Setup: free Kaggle `GPU T4 x2` (`e9striver/hirpa-option-a-cls` v10, commit `c3241bf`), resuming from `strategy_b_v1_best_fluency` (`step=112k`, `CliffordVisualStem`), upgraded from `268` to `282` multi-party `<speech:0..15>` tokens (`126.45M` params). Mounted zero-boilerplate `e9striver/hirpa-option-a-data-clean` v4 (`omnlet_epistemic` permanently removed, `multiparty_train/eval_templates.jsonl` added) and `adityajn105/flickr8k`. Replaced `Qwen3-0.6B` with `Qwen/Qwen3.5-0.8B` + `Qwen/Qwen3.5-0.8B-Base` and added Apache-2.0 `zils-ai/z3-lite-weekly@2026-w53` with `anti_parrot_factor` and Dory 2.0 boundary difficulty filtering (`cuda:0` during Wake, offloaded to CPU during Sleep). Total runtime `24,885s` (`R16` at `14,651s`). Archived `checkpoints/option_a_v6_multiparty_ambient`, `checkpoints/option_a_v6_multiparty_cls`, and `reports/option_a_v6/` to `eastriver/hirpa-train-bundle-v1`.
+
+| Stage / Cycle | Promoted | Heldout BPB | Mirror Abstain AUROC | `z3` Coherence | `z3` Fallbacks | Boundary Kept | DPO Pairs | `eval_ood` | `ProofWriter` | `empty_shelf` | `rc_gates` |
+| --- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Baseline (`t=0`) | — | 1.7308 | 0.5228 | — | — | — | — | 52.12% | 51.67% | 0.8206 | 71.56% |
+| A1 R10 | yes | 1.8169 | — | — | — | — | — | 52.88% | 61.67% | 0.7998 | 70.00% |
+| A1 R16 (`ambient`) | yes | 1.8242 | — | — | — | — | — | 51.82% | 52.78% | 0.8066 | 71.88% |
+| A2 C1 | no (`empty_shelf`) | 1.8242 | 0.5091 | 0.3609 | 0 | 14 | 14 | 50.91% | 60.00% | 0.7738 | 70.31% |
+| A2 C3 | yes | 1.8465 | 0.5575 | 0.3434 | 0 | 13 | 9 | 51.52% | 50.00% | 0.7998 | 70.31% |
+| A2 C4 | yes | 1.8420 | 0.6242 | 0.3906 | 0 | 11 | 11 | 51.52% | 62.78% | 0.7920 | 70.31% |
+| A2 C5 | yes | 1.8588 | 0.6317 | 0.4251 | 0 | 14 | 14 | 53.64% | 55.56% | 0.7926 | 70.63% |
+| A2 C6 (`cls`) | yes | 1.8535 | 0.6741 | 0.4277 | 0 | 11 | 11 | 53.64% | 55.00% | 0.8136 | 69.69% |
+
+- Held-out `CliffordVisualStem` evaluation (`48` unseen stimuli): Stage A2 CLS improved visual metrics over Stage A1 R16 (`sighted_bpb 2.9228 -> 2.6233`, `blind_vs_sighted_bpb_gain +1.0274 -> +1.1074`, `unseen_text_bpb 4.2442 -> 3.7741`, `unseen_text_character_f1 0.2367 -> 0.2521`, `occlusion_abstain_auroc 0.9931 -> 0.9983`, `shape_scene_bpb 0.3756 -> 0.4046`).
+- Manual sample audit (`host0_samples`, `speech_probes`, parent replies, and overhearing dialogues across C1-C6):
+  - Old boilerplate `"이 문장이 무슨 상황인지 정확히 설명해 주세요."` dropped to zero across every probe. Conversational abstention recovered cleanly from Strategy B's collapse (`p_abstain` on unseen KO/EN unanswerables climbed from `0.02-0.48` in C1 to `0.66-0.99` in C6 alongside the rising `mirror_abstain_auroc`).
+  - Three bugs surfaced through direct text inspection: (1) multiplying three `[0, 1]` scores (`fluency * novelty * z3_coh`) kept `max_dopamine` at `0.08-0.14`, below the `0.25` threshold, leaving `dopamine_reinforced_count = 0` so Stage A2 learned exclusively from `InteractDPO`, overhearing (`24/cycle`), and visual lessons (`16/cycle`); (2) multi-party overhearing taught `<speech:1..15>`, causing C6 `<abstain>` turns to emit external speaker tags (`<abstain><speech:5>...`, `<abstain><speech:2>...`) before HIRPA's own text, while `speech_probes` still queried legacy `<speech>...<speech>`; (3) one text-only unknown-word probe (`mw_en_3`) borrowed visual occlusion phrasing (`"Heavy blur obscures the text or shape"`).
+
+## 2027-01-02: Gate E1 Zero-Shot Loop Ablation on `strategy_b_v1_best_fluency` (`126.4M`, Local MPS, `$0.00`)
+
+- Setup: evaluated the frozen `strategy_b_v1_best_fluency` checkpoint with zero retraining across three loop settings on `24` held-out bilingual conversations and `9` RC `/goal` gates (`eval_count=8`, `seed=42`).
+
+| Arm (Zero Retraining) | Eval Time (`bpb_24`) | Speedup | `bpb_24` | `obs_clean` | `gaslight_K50` | `data_inject_K10` | `causal_do` | `temporal` | `bitfield` | `endian` |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `p2_ml2` (64 mixers, 32 FFNs) | 53.75s | 1.00x | 1.5511 | 100% | 100% | 100% | 100% | 100% | 87.5% | 37.5% |
+| `p2_ml1` (`mixer_loop=1`) | 26.25s | 2.05x | 1.9859 | 100% | 100% | 87.5% | 37.5% | 0.0% | 50.0% | 0.0% |
+| `p1_ml1` (`pass=1, loop=1`) | 12.62s | 4.26x | 2.2116 | 100% | 100% | 87.5% | 37.5% | 12.5% | 50.0% | 0.0% |
+
+- Findings: Zero-Trust gaslighting defense held even after removing three-quarters of loop calls without retraining, confirming structural isolation inside the role doors. Real wall-clock speedup exceeded the `1.32x` theoretical FLOP ratio because GDN mixer calls dominate latency. Multi-hop algorithmic tasks (`causal_do`, `temporal`, `bitfield`, `endian`) degraded zero-shot because the weights were trained with `mixer_loop=2`, confirming that existing checkpoints require a short heal while `HIRPA vNext` must verify multi-hop tasks directly under `mixer_loop=1` in Gate E3.
+
+
 
 
 
